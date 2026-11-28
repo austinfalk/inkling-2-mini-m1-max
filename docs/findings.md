@@ -215,6 +215,54 @@ keys and up, 4 to a core. 128 keys a part and at most 64 parts:
 read is limited by arithmetic, not bandwidth (read bandwidth falls, the ALU
 limiter rises), so more parts help only a little.
 
+### mlx-serve 26.11.4 with namp's rebase, 2026-11-28
+
+Upstream's 26.11.4 (`45df50e9`) came out on 2026-11-27, and namp rebased the
+fork onto it the same day (`de6fddb2`). The rebase adds an NVFP4 prefill
+kernel for M1 and M2, unrolled attention, a W=8 tree verify for DFlash 2 and
+LoopCD. Upstream now pipelines draft rounds itself, so this repo's patch
+shrinks to its other two parts, which still apply after a rebase. Candidate A
+is the tag with namp's change, and B is A with this repo's two parts. Both run
+the live pack and flags, plus the two changes below. LoopCD was not tried: it
+changes the output distribution.
+
+Two changes are needed before the new build drafts at all:
+
+- **DFlash 2 inside the pack.** The new code looks for the drafter only in
+  the pack's `drafter/` or `dflash2/` folder. `INKLING_DFLASH2_DIR` is no
+  longer read, so the LaunchAgent's drafter does not load.
+- **`--warmup-full`.** Every load times the drafter's rounds with a
+  2,048-token request. Without the flag, that timing runs after the server
+  reports ready. A client request that waits 15 s behind it ends the timing,
+  and drafting then stays off until the next start. With the flag, the
+  timing runs first: the server is ready after 14-34 s instead of 4.
+
+`MLX_SERVE_INKLING2_TREE=0` turns the tree off and verifies a chain, as the
+live build does. One window, in this order:
+
+| Workload | Control | A | B, tree | B, chain | Control |
+|---|---|---|---|---|---|
+| Decode, greedy, short | 53.4 tok/s | 47.1 | 47.9 | 52.2 | 53.8 |
+| Decode, sampled as OpenCode asks | 51.8 | 44.5 | 45.8 | 48.8 | 52.7 |
+| Thinking at `medium` | 56.6 | 51.3 | 52.5 | 50.9 | 56.4 |
+| Decode after a 36K / 71K-token prompt | 40.9 / 36.1 | 38.2 / 27.2 | 39.4 / 28.8 | 39.2 / 34.7 | 39.4 / 36.5 |
+| Whole-file edits, greedy, 1-4K | 283 chars/s | 320 | 316 | 326 | 289 |
+| Two / four requests at once, together | 45.7 / 63.4 | 63.5 / 78.7 | 64.3 / 81.1 | 57.1 / 56.8 | 45.4 / 62.9 |
+| Prompt reading at 3K / 30K | 412 / 379 | 509 / 460 | 545 / 478 | 545 / 478 | 424 / 379 |
+| First token of a follow-up at 3K / 30K | 0.47 / 0.63 s | 0.28 / 0.47 | 0.28 / 0.47 | 0.28 / 0.48 | 0.46 / 0.65 |
+| Start to ready | 3.3 s | 33.5 | 14.3 | 14.3 | 4.3 |
+
+The new build reads prompts 20-32% faster, answers follow-ups 24-40% sooner,
+and edits 9-15% faster. With the tree it serves two and four requests 24-42%
+faster. One request decodes slower on every arm: the tree loses 7-16% short
+and 20-25% at 71K, and the chain loses 2-3% greedy, 6-7% sampled, 10% on
+thinking and 4-5% at 71K. In a first window where neither build loaded DFlash 2, B held 35.0
+tok/s at 71K where A fell to 30.9, so this repo's splits still pay on the new
+code. **Rejected**: one request is most of an agent's turn, and every arm
+loses it by more than 3%. A build that keeps the live decode path and adopts
+the prefill kernel and the faster follow-ups could pass. The release, the
+drafter and AtomicChat's adapter were unchanged.
+
 ### Splash 1.7.3-m1
 
 paperniuk's Splash port for M1 and M2 serves Inkling 2 Mini from 1.7.3-m1,
@@ -416,6 +464,7 @@ release.
 | The drafter at 4 bits, or at most 4 or 5 drafts | Inside the controls |
 | No draft the round after one that chose none | Inside the controls; it seldom took effect |
 | megakernel-zoo's Inkling 2 Mini engine for the M5 Max | Does not start on an M1: kernels of 576 threads a group, where the M1 allows 448 |
+| mlx-serve 26.11.4 with namp's `de6fddb2`, tree or chain | Faster prompt reading, follow-ups, edits and concurrency, but 2-25% slower decode for one request ([above](#mlx-serve-26114-with-namps-rebase-2026-11-28)) |
 
 The chunk, cache, checkpoint, concurrency and disk rows ran earlier the same
 day on the stock release with the 8-bit pack and full KV. What decided them,
