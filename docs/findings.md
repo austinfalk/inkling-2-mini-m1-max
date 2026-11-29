@@ -520,7 +520,7 @@ release.
 | Change | Result |
 |---|---|
 | `--kv-quant 4` | 4% faster short and 9% at 71K, but 0.02 KLD from the release where 8-bit costs 0.001 (above) |
-| Prefill chunk 8192 against 4096 | Equal reading speed; a 242K follow-up missed the cache |
+| Prefill chunk 8192 against 4096 | On 26.11.4, reading at the speed of 4096 up to 30K, but the GPU ran out of memory reading a 71K-token prompt and a 111K one (peak wired 46.8 GB against 37.8) |
 | Prefill chunk 2048 | 8-10% slower reading at 3K and 12K, and a 38K follow-up missed |
 | Prefix cache 8 GB, 4-bit KV | A 242K conversation did not fit, so its follow-up read cold for 20 min |
 | Prefix cache 24 GB, 8-bit KV | A cold 242K prompt behind two cached long conversations ran out of GPU memory |
@@ -544,10 +544,10 @@ release.
 | The drafter at 4 bits, on 26.11.4 | No gain: 50.4-53.4 tok/s greedy against the previous build's 52.8-53.6 |
 | LoopCD (namp's `--loopcd`) | Not tried: it changes the output distribution |
 
-The chunk, cache, checkpoint, concurrency and disk rows ran earlier the same
-day on the stock release with the 8-bit pack and full KV. What decided them,
-the cache's size against a conversation's and the sliding window against the
-chunk, does not depend on the engine or the pack.
+The cache, checkpoint, concurrency and disk rows ran earlier the same day on
+the stock release with the 8-bit pack and full KV. What decided them, the
+cache's size against a conversation's, does not depend on the engine or the
+pack. The 8192 chunk ran on 26.11.4 between two runs of 4096, on 2026-11-29.
 
 ## Reasoning effort
 
