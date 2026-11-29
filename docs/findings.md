@@ -15,7 +15,7 @@ parts, each chosen by measurement and replaceable by a faster one:
 
 | Part | Choice | Against |
 |---|---|---|
-| Engine | Upstream mlx-serve 26.11.4, built from source, with namp's M1/M2 patch and this repo's speed patch | The same build without each patch, the previous pin (26.11.4-pre-release.1), and Splash 1.7.3-m1 for M1/M2 |
+| Engine | Upstream mlx-serve 26.11.4, built from source, with namp's M1/M2 patch and this repo's speed patch | The same build without each patch, the previous pin (26.11.4-pre-release.1), and Splash 1.7.3-m1.1 for M1/M2 |
 | Model | Thinking Machines' release, converted 8-bit by upstream's converter with the experts as released, and AtomicChat's uncensoring merged in | OpenUncensored's uncensored release at 4- and 8-bit attention, the stock release at 4, 5, 6 and 8 bits |
 | Flags | A 262,144-token window, a 16 GB prefix cache, 4,096-token prefill chunks, 8-bit KV cache, larger MLX command buffers, the drafter timed before the server reports ready | mlx-serve's defaults, and 4-bit or full KV |
 
@@ -327,29 +327,34 @@ capped a round at 5 drafts (`INKLING_DRAFT_MAX=5`):
 
 The cap bought nothing, so the patch sets none.
 
-### Splash 1.7.3-m1
+### Splash 1.7.3-m1.1
 
-paperniuk's Splash port for M1 and M2 serves Inkling 2 Mini from 1.7.3-m1,
-with Inco's DFlash2 draft model. It serves the same converted pack, once its
+paperniuk's Splash port for M1 and M2 serves Inkling 2 Mini with Inco's
+DFlash2 draft model. It serves the same converted pack, once its
 `config.json` names `text_config.model_type` (`inkling2_loop_text`), which
-upstream's converter leaves out. Splash between two runs of the final setup,
-the same day:
+upstream's converter leaves out. Splash 1.7.3-m1.1 with 8-bit KV, a 256K
+window, no disk cache and `high` as the default effort, between two runs of
+the final setup on 2026-11-29:
 
-| Workload | Final setup | Splash 1.7.3-m1 |
+| Workload | Final setup | Splash 1.7.3-m1.1 |
 |---|---|---|
-| Decode, greedy / sampled as OpenCode asks, short | 55.8-56.2 / 55.8-56.0 tok/s | 45.0 / 41.7 |
-| Thinking at `medium` | 57.0-59.1 tok/s | 51.8 |
-| Whole-file edits, greedy, 1-4K of context | 275-277 chars/s | 308 |
-| Two / four requests at once, together | 48.1-48.2 / 68.2-68.3 tok/s | 64.3 / 84.1 |
-| Prompt reading at 3K / 10K / 30K | 425-427 / 421 / 380 tok/s | 547 / 516 / 412 |
-| First token of a follow-up at 3K / 10K / 30K | 0.45-0.46 / 0.50 / 0.61 s | 0.18 / 0.18 / 0.19 |
-| Decode after a 36K / 71K-token prompt | 45.8-46.0 / 39.3-39.4 tok/s | 43.1 / 30.2 |
+| Decode, greedy / sampled as OpenCode asks, short | 52.2-52.3 / 50.5-50.9 tok/s | 48.7 / 44.9 |
+| Thinking at the default effort, six asks | 57.5-58.1 tok/s | 51.1 |
+| Thinking at `medium`, three asks | 53.9-55.2 tok/s | 54.3 |
+| Whole-file edits, greedy, 1-4K of context | 320-331 chars/s | 365, one edit repeating |
+| Two / four requests at once, together | 67.8-68.0 / 82.4-82.5 tok/s | 70.5 / 92.3 |
+| Prompt reading at 3K / 10K / 30K | 547 / 533-534 / 478 tok/s | 593 / 582 / 517 |
+| First token of a follow-up at 3K / 10K / 30K | 0.29 / 0.33 / 0.47 s | 0.16 / 0.15 / 0.14 |
+| Decode after a 36K / 71K-token prompt | 40.9-42.6 / 35.1-35.9 tok/s | 45.8 / 38.9 |
+| Peak wired memory | 37.7-37.9 GB | 30.3 GB |
 
-Splash's draft runs 55-60 tok/s on code and 37-45 on prose. A one-row verify
-step costs it 38 ms, and 62 ms at 8 rows, against 19.5 and 63 ms here.
-mlx-serve is kept for one request at a time, which is most of an agent's
-turn: decode is 20-34% faster and 30% faster deep in a conversation. Splash
-reads prompts faster and answers follow-ups sooner.
+1.7.3-m1.1's decode gains are for experts in 4 bits or NVFP4; this pack's
+are in 8. Against 1.7.3-m1 on the previous setup's day (45.0 / 41.7 short,
+30.2 at 71K) it decodes 8% faster short and 29% faster at 71K. mlx-serve is
+kept for one request at a time, which is most of an agent's turn: it reasons
+13% faster at the default effort and decodes 7-13% faster short. Splash
+reads prompts faster, answers follow-ups sooner, serves four requests 12%
+faster, decodes 8-12% faster deep in a conversation and wires 7 GB less.
 
 ## The pack
 
