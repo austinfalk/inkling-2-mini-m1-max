@@ -24,7 +24,7 @@ parts, each chosen by measurement and replaceable by a faster one:
 The harness is in [`bench/`](../bench/README.md).
 
 - **The panel.** Six greedy decode prompts with thinking off (median of
-  six), three sampled prompts at the server's default effort, two requests
+  six), three coding asks at `medium`, six at the server's default effort, two requests
   at once, prompt reading at 0.8K, 2.9K, 10K and 30K tokens, the first token
   of a short prompt and of follow-ups at 2.9K, 10K and 30K tokens, and peak
   wired memory. Times are the client's: decode is tokens after the first over
@@ -33,7 +33,9 @@ The harness is in [`bench/`](../bench/README.md).
   at the pack's default: temperature 1.0, top-p 1.0, top-k 0. Six short
   prompts at that default; three whole-file edits, each renaming one function
   in a 2K- to 9K-character script of this repo and returning the file, diffed
-  against the expected file; and three coding asks at `medium`. mlx-serve's
+  against the expected file; three coding asks at `medium`; and, from
+  2026-11-28, six coding asks that name no effort, which think at the
+  template's `high` as an OpenCode turn does, 2,048 tokens each. mlx-serve's
   completion-token count for the same text varies by up to 2x between runs
   and builds, so edits are compared in characters per second.
 - **Tokens, from 2026-11-25.** Each reply is counted again with the model's
@@ -42,7 +44,9 @@ The harness is in [`bench/`](../bench/README.md).
   in length from run to run; the gates still sample.
 - **Controls.** Each candidate ran between two runs of the current best, and
   was kept only if it beat both on its metric and lost nothing else by more
-  than about 3%. Run-to-run noise on decode was under 1%.
+  than about 3%. Run-to-run noise on short decode was 1-2%; on the three
+  `medium` asks it reached 5% between runs of one build in one window, which
+  is why the default-effort workload has six.
 - **Depth.** Decode of 300 greedy tokens after a cold prompt of 8K, 36K and
   71K tokens, and after a needle prompt of 129K.
 - **Quality.** Upstream's `tests/inkling2_kld.py`: the top logprobs of
