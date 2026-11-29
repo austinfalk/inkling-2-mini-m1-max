@@ -113,7 +113,7 @@ Each step is a config, for a speed run, or one of:
 
 | Step | What it measures | Time |
 |---|---|---|
-| `CONFIG` | Decode (greedy and sampled, thinking off), whole-file edits, thinking, 2 and 4 at once, prefill at 3K/10K/30K, follow-ups, decode behind 32K and 64K. One line in `out/ledger.jsonl`; `python3 bench/bench.py show` lists them | ~15 min |
+| `CONFIG` | Decode (greedy and sampled, thinking off), whole-file edits, thinking at `medium` and at the server's default effort, 2 and 4 at once, prefill at 3K/10K/30K, follow-ups, decode behind 32K and 64K. One line in `out/ledger.jsonl`; `python3 bench/bench.py show` lists them | ~20 min |
 | `kld:CONFIG` | KLD and top-1 agreement against the release, short and long passes, with upstream's `tests/inkling2_kld.py` unmodified | ~15 min |
 | `gates:CONFIG` | The 16 graded follow-ups, the OpenCode-shaped follow-ups, two long cached sessions, and the needles at 129K and 242K with their follow-ups | ~60 min |
 | `longgates:CONFIG` | Only the long sessions and the needles | ~50 min |
