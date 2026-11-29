@@ -36,6 +36,10 @@
 		<string>8</string>
 		<string>--log-file</string>
 		<string>off</string>
+		<!-- Times the drafter's rounds before reporting ready. Without it the
+		     timing runs after, a request that waits 15 s behind it ends it,
+		     and drafting stays off until the next start (docs/findings.md). -->
+		<string>--warmup-full</string>
 	</array>
 	<!-- MLX starts a new Metal command buffer past 50 MB of referenced
 	     buffers or 50 ops on an M1 Max. Every expert projection references a
@@ -47,10 +51,6 @@
 		<string>1000000</string>
 		<key>MLX_MAX_OPS_PER_BUFFER</key>
 		<string>100</string>
-		<!-- namp's patch drafts with Inco's DFlash 2 model from here, not
-		     the pack's own draft head (docs/findings.md, "DFlash 2"). -->
-		<key>INKLING_DFLASH2_DIR</key>
-		<string>@LLM_DRAFT_DIR@</string>
 	</dict>
 	<key>RunAtLoad</key>
 	<true/>

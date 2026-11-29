@@ -38,17 +38,19 @@ When you finish:
 **What runs.** Three pinned parts, each chosen by measurement on an M1 Max
 ([findings](docs/findings.md)):
 
-- **mlx-serve** at upstream's tag **26.11.4-pre-release.1**, built from source
+- **mlx-serve** at upstream's tag **26.11.4**, built from source
   the way upstream builds its releases, with two patches.
   [`patches/inkling2-m1.patch`](patches/inkling2-m1.patch), from
   [namp/mlx-serve-inkling2-m1](https://github.com/namp/mlx-serve-inkling2-m1),
-  adds FP16, fused 4-bit-KV attention and drafting for M1 and M2 GPUs, and
-  fixes where streamed reasoning goes. The repo carries it as a diff against
+  adds FP16, fused KV-cache attention, an NVFP4 prefill kernel and drafting
+  for M1 and M2 GPUs. The repo carries it as a diff against
   upstream, so it can be dropped once upstream ships the same.
   [`patches/inkling2-m1-speed.patch`](patches/inkling2-m1-speed.patch), this
-  repo's own, goes on top: it hands each draft round to the GPU while the rest
-  of it is built, and lets a span copied from the prompt verify 16 rows at any
-  context, which needed a fix to the fused attention past 8 rows.
+  repo's own, goes on top: it keeps the MLX command-buffer split the
+  LaunchAgent sets for every decode step, verifies a single conversation's
+  drafts as a chain, lets the drafter's record fade back to its prior more
+  slowly, and lets a span copied from the prompt verify 16 rows at any
+  context.
 - **The model:** Thinking Machines'
   [Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini), a
   looped mixture of experts with 26.4B parameters, 3.4B of them active per
