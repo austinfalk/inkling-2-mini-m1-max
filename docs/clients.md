@@ -200,7 +200,7 @@ Why:
   the output limit. The output limit
   counts thinking, and mlx-serve keeps no room for the answer, so a reply cut
   off while thinking comes back empty (mlx-serve's
-  [reasoning notes](https://github.com/ddalcu/mlx-serve/blob/v26.11.4-pre-release.1/docs/reasoning-protocols.md)).
+  [reasoning notes](https://github.com/ddalcu/mlx-serve/blob/v26.11.4/docs/reasoning-protocols.md)).
   32,768 leaves room for both.
 - `agents`: OpenCode's docs do not say which model the hidden `title`,
   `summary` and `compaction` agents use by default, so each is pinned. Build

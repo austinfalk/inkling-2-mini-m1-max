@@ -260,4 +260,15 @@ else
 	ok "$LLM_MODEL_ID converted ($LLM_MODEL_DIR)"
 fi
 
+step "Draft model in the pack"
+# mlx-serve loads DFlash 2 only from the pack's drafter/ folder, so the pack
+# links to the checked download (docs/findings.md, "mlx-serve 26.11.4").
+link=$LLM_MODEL_DIR/drafter
+if [ "$(readlink "$link" 2>/dev/null)" != "$LLM_DRAFT_DIR" ]; then
+	rm -rf "$link"
+	ln -s "$LLM_DRAFT_DIR" "$link" || die "could not link $link to $LLM_DRAFT_DIR"
+fi
+[ -f "$link/model.safetensors" ] && [ -f "$link/config.json" ] || die "$link does not hold the drafter's model.safetensors and config.json"
+ok "$link -> $LLM_DRAFT_DIR"
+
 printf '\nNext: apply the tailnet policy (README step 2), then\n    sudo sh scripts/2-tailscale.sh\n'

@@ -263,7 +263,6 @@ render() {
 	( umask 077
 	  sed -e "s|@LLM_BATTERY_SHUTDOWN_PCT@|$LLM_BATTERY_SHUTDOWN_PCT|g" \
 	      -e "s|@LLM_MODEL_DIR@|$LLM_MODEL_DIR|g" \
-	      -e "s|@LLM_DRAFT_DIR@|$LLM_DRAFT_DIR|g" \
 	      -e "s|@LLM_MODEL_PIN@|$LLM_MODEL_PIN|g" \
 	      -e "s|@LLM_PORT@|$LLM_PORT|g" \
 	      -e "s|@KEY_FILE@|$KEY_FILE|g" \
