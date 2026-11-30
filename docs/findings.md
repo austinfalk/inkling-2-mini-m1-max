@@ -178,7 +178,9 @@ The plain step's 17.1 ms run is below what the projection's whole bandwidth
 gap allows (about 0.8 ms), so it is a noisy reading; the other four runs are
 18.7-19.1 ms. Gates passed on the candidate: graded edits, follow-ups with
 tools, the out-of-script count, long sessions, needles to 255K with their
-follow-ups, and memory with 0 MiB written to swap. **Kept** (r2).
+follow-ups, and memory with 0 MiB written to swap. The windows disagree on
+size: sampled decode gained about 4% in cand1 (two runs an arm) and 0.9% in
+cand2 (three), so the estimate is about 1-2%. **Kept** (r2).
 
 ### Accepted trades
 

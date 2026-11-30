@@ -11,8 +11,9 @@ Not yet released: cut after `verify.sh` passes on the merged build.
   group on M1 and M2, from upstream's open #1363. Byte-identical output.
 - **Patches:** `inkling2-m1.patch` unchanged. `inkling2-m1-speed.patch`,
   SHA-256 `ad3ddd2961f0503c8b92d040d49a445e0d95db21dcfa1f1607035768ff33e125`.
-- **Speed:** sampled decode 1.1-3.6% faster than r1 (paired 95%), other
-  workloads unchanged within their noise.
+- **Speed:** sampled decode about 1-2% faster than r1 and a plain step about
+  0.4 ms shorter. The pooled paired 95% interval is 1.1-3.6%, and the larger
+  of the two windows showed 0.9%. Other workloads unchanged within their noise.
 - **Quality:** gates passed; KLD 0.0092 short and 0.0109 long, as r1.
 
 ## r1, 2026-11-29
