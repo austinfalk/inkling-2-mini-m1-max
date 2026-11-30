@@ -126,10 +126,12 @@ it is where the open levers come from.
 
 The served step is about 11.0 ms of bytes at the read rate, 2.2 ms for the
 699 dependent steps, about 1.2 ms of idle, and about 4 ms of kernel time above
-the bytes. That 4 ms sits mostly in small one-row kernels (`norm`, `pre`,
-`mid`, `gate`, the router's `gemv`, `qkv`, `qkv_merge`, `prep`) whose grids
-fill 3-9 of the GPU's 32 cores and run 15-40 us each (inferred from a
-per-kernel ranking, not yet priced one by one). An earlier version of this
+the bytes. Priced one by one, by running each kernel's pass twice a visit,
+the eight small inkling2 kernels cost 5.65 ms of the step: the attention read
+(`qkv`) 1.60, `oproj` 0.90, `norm` 0.70, `pre` 0.65, `mid` 0.60, `prep` and
+`gate` 0.50 each, `qkv_merge` 0.20 (measured, `bench/out/decode/small/results/price-table.txt`).
+About 1.3 ms of that is dependent steps and 1.2 ms bytes; `oproj` reads at
+its bytes, and `qkv` runs at 5.7 times its. An earlier version of this
 table counted 568 dispatches at 9-12 us each. That count was command buffers,
 and the price was an empty launch's, so it overstated the dispatch term about
 three times. A version before that gave each kernel family a share of sampled
@@ -151,13 +153,11 @@ matches r0's 18.6-18.8), a one-row trunk kernel and fewer command buffers
 ([Tried and rejected](findings.md#tried-and-rejected),
 [Command buffers](findings.md#command-buffers)).
 
-1. **The small one-row kernels.** About 4 ms a step of kernel time above the
-   bytes, in passes that fill 3-9 of 32 cores. Price each with a
-   byte-identical duplicate-pass probe, then widen or merge the costliest.
-   Removing whole dependent steps is worth 3.2 us each: folding the KV
-   quantize into `prep` removed 49 a forward, byte-identical, and the served
-   step did not move beyond its 0.5 ms spread
-   ([Tried and rejected](findings.md#tried-and-rejected)).
+1. **The attention read's per-key work.** `qkv` costs 1.60 ms a step at 5.7
+   times its bytes. Three byte-identical rewrites of it and of `norm` did not
+   help ([Tried and rejected](findings.md#tried-and-rejected)): it is bound
+   by issuing its per-key dequantize and multiply. What is left changes the
+   output: 4-bit KV codes or more keys a split.
 2. **The ninth verified row.** A round's cost jumps about 8.3 ms at 9 rows.
    About 4.9 ms of it is MLX's `affine_qmv_mma` switching to 16 row slots,
    which is arithmetic, and cutting it changes the sums. The other 3.4 ms is

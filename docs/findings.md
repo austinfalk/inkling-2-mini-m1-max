@@ -294,8 +294,11 @@ scores the pack 0.0110 on r0's engine (window smoke,
 
 ### Command buffers
 
-MLX starts a new Metal command buffer past 50 MB of referenced buffers or 50
-operations on an M1 Max *(source: `mlx/backend/metal/device.cpp`)*. Each
+MLX starts a new Metal command buffer past a cap on referenced buffer bytes or
+50 operations *(source: `mlx/backend/metal/device.cpp`)*. The byte cap
+measured between 128 and 256 MB on this Mac (2026-11-30,
+`bench/out/decode/launch/results/q2-20261130-112047.log`), not the 50 MB an
+earlier version of this page gave. Each
 expert projection references a 573 MB bank, so a step closed about 107
 buffers, with the GPU idle about 32 us between them. On the previous pack
 (2026-11-23 to 11-25, raw data not kept):
@@ -438,6 +441,7 @@ an after-restart check pass with measured memory headroom.
 | A byte-identical kernel for verify rows (one weight read for R rows, in `qmv_fast`'s sum order) | 0.71 ms off a 2-row forward's projections, slower from 3 rows. The server never verifies 2 rows, because `rounds.chooseRows` picks 1, 4, 5, 8 or 16. MLX serves 3-8 rows at the read roofline. Every row count runs MLX's kernels: mlx-serve's `simd_qmm` needs bfloat16 activations and this model runs fp16 | `bench/out/decode/rows/`, runs 2026-11-30 11:51-12:01 | The row policy picks 2 rows |
 | Faster expert kernels (row and SIMD-group counts, wider loads, prefetch within and across visits) | Byte-identical variants measured with an A/A control: the best saves 0.03 ms a step. The kernels run within 2-9% of their bytes plus the launch floor and are not limited by arithmetic: dropping the decode and the products saves nothing | `bench/out/decode/experts/results/`, runs 2026-11-30 11:44-12:05 | The pack's expert format changes |
 | The KV cache's quantize folded into `prep` | 96 fewer dispatches and 49 fewer dependent steps a forward, byte-identical (element-wise, identical greedy logprobs). Served plain step 18.3-19.2 ms against r3's 18.4-18.9, six boots an arm: neutral, against a predicted 0.16 ms | `bench/out/decode/fuse/`, runs 2026-11-30 13:54-14:22 | The dependent-step price rises, or the code is touched for another reason |
+| Byte-identical rewrites of the small kernels: the attention read's merge with 2 barriers in place of 9, the attention read holding its query tiles in registers, the router's normed row staged once a threadgroup | Exact on 456-1,104 served launches each (every output element) and in greedy logprobs. Served plain step, six paired boots: +0.10 ms, +0.60 ms (slower in 6 of 6 pairs) and 0.00 ms | `bench/out/decode/small/results/candidates.txt`, runs 2026-11-30 15:15-16:00 | The kernels' tile shapes change |
 | `prep` reading joined projections in place | Inside the controls | 2026-11-25, raw data not kept | A trace shows `prep` on the critical path |
 | Splash 1.7.3-m1.1 | Reasoned at 51.1 tok/s against 57.5-58.1, decoded 48.7 greedy and 44.9 sampled against 52.2-52.3 and 50.5-50.9. Faster on prompts, follow-ups, four at once and depth. Its decode gains need 4-bit or NVFP4 experts, and this pack's are 8-bit. Splash 1.7.3-m1 on 2026-11-25 decoded 45.0 short (raw data not kept) | splash11b, ledger B rows 21-23 | A release gains on 8-bit experts |
 | megakernel-zoo's engine | Not run: kernels of 576 threads a group, over the 512 this GPU allows | 2026-11-25 | A port to groups of at most 512 threads |
