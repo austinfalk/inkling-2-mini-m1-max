@@ -147,9 +147,13 @@ matches r0's 18.6-18.8), a one-row trunk kernel and fewer command buffers
    weights save 11-15%, and an empty launch costs about 33 us when it binds the
    573 MB banks against 11 us for small ones (measured, 2026-11-30). The
    patch's bit-identical FP4 decode rewrite took about 1.3% off the plain step.
-2. **MLX's `qmv_mma` at 2 rows and at 9-16 rows**, where verified rows cost
-   most ([the row costs](findings.md#how-close-to-the-limit)). Estimate:
-   8-12% faster edits, 1-2% faster decode, at low cost.
+2. **The ninth verified row.** A round's cost jumps about 8.3 ms at 9 rows.
+   About 4.9 ms of it is MLX's `affine_qmv_mma` switching to 16 row slots,
+   which is arithmetic, and cutting it changes the sums. The other 3.4 ms is
+   in mlx-serve's own kernels and not yet attributed. Removing the whole step
+   would make copy rounds 7% faster at 0.90 acceptance and 17% at 0.95
+   (inferred from `rounds.chooseRows`). Estimate for the mlx-serve part:
+   3-6% faster edits.
 3. **The drafter's round cost.** A pruned-vocabulary head for DFlash 2's
    block rows, and no greedy sync in `adoptDrafted` (`plugin.zig`).
    Estimate: 2-4% faster reasoning.
