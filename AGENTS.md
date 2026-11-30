@@ -110,6 +110,12 @@ Each names its check. Until a check exists, do it by hand.
   `~/.mlx-serve/window.lock` and spoiled 322 of 680 rounds of another
   agent's run. Check: every script that boots a server or times the GPU
   takes the lock first, and its log says when.
+- **A cache prime that caused swapping.** Reading the whole 38 GB pack
+  before a timed run, when it was already cached, evicted everything else.
+  The plain step drifted from 18.9 to 24-33 ms, and a block-ordered A/B read
+  the drift as an effect. Check: prime only when the base arm reads slow,
+  and run boot-level A/Bs in neighbouring pairs, with free memory recorded
+  at each boot.
 - **A sampled trace split by kernel family.** Encoder-busy time counts the
   gaps between dispatches, so each family's share overstated it by about
   1.4 times, and three kernel studies chased time that was dispatch cost.
