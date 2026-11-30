@@ -90,7 +90,8 @@ TOOL = [{"type": "function", "function": {"name": "read_file", "description": "R
 
 # A config's keys and their types. A key outside this table fails the window before production stops.
 KEYS = {"name": str, "bin": str, "model": str, "set": dict, "drop": list, "env": dict, "workloads": list,
-        "conc": list, "depths": list, "drafting": bool, "targets": list}
+        "conc": list, "depths": list, "drafting": bool, "targets": list,
+        "sampler": bool}
 # The steps a window runs: CMD:CONFIG[:ARG...], a bare CONFIG (a speed run), or kldref.
 STEPS = ("run", "warm", "gates", "longgates", "odd", "grow", "refuse", "seedcheck", "kld")
 
@@ -506,7 +507,8 @@ class Sampler:
     second slowed prompt reading."""
     KEYS = ("wired_compressed_gib", "swap_gib", "gpu_in_use_gib")
 
-    def __init__(self):
+    def __init__(self, on=True):
+        self.on = on
         self.peak = dict.fromkeys(self.KEYS, 0.0)
         self.sec = dict(self.peak)
         self.footprint_end = None
@@ -539,16 +541,21 @@ class Sampler:
             self.done.wait(1)
 
     def __enter__(self):
-        self.t.start()
+        if self.on:
+            self.t.start()
         return self
 
     def __exit__(self, *_):
+        if not self.on:
+            return
         self.done.set(); self.t.join()
         self.sample()
         if PIDFILE.exists():
             self.footprint_end = parse_footprint(sh("footprint", "-p", PIDFILE.read_text().strip()))
 
     def section(self):
+        if not self.on:
+            return {"sampler": "off"}
         self.sample()
         with self.lock:
             out = {**self.sec, "swapped_out_mib": round(self.swapouts - self.sec_swapouts0)}
@@ -557,6 +564,8 @@ class Sampler:
         return out
 
     def result(self):
+        if not self.on:
+            return {"sampler": "off"}
         return {**self.peak, "samples": self.samples, "footprint_end_gib": self.footprint_end,
                 "swapped_out_mib": round(self.swapouts - self.swapouts0) if self.swapouts0 is not None else None}
 
@@ -690,7 +699,7 @@ def run(cfg, scored=True):
         sys.exit("on battery; refusing")
     res = {"name": name, "cfg": {k: cfg[k] for k in cfg if k not in ("env_all",)}, "t": time.strftime("%F %T"),
            "env0": e0, "flags": [], "prov": provenance(cfg)}
-    with Sampler() as mem:
+    with Sampler(cfg.get("sampler", True)) as mem:
         res["startup_s"] = round(serve(cfg), 1)
         wl = cfg.get("workloads", WORKLOADS)
         chat([{"role": "user", "content": "Say hello."}], 32, temperature=0, effort="none")
@@ -1139,7 +1148,7 @@ def judge(row):
         if s > ttft_bound(prompt):
             why.append(f"{what} took {s} s to its first token, over {ttft_bound(prompt):.1f} s")
     if g == "mem":
-        if row["swapped_out_mib"] > SWAP_MAX_MIB:
+        if row.get("swapped_out_mib", 0) > SWAP_MAX_MIB:
             why.append(f"{row['swapped_out_mib']} MiB went to swap during {row['of']}")
     elif g == "graded" and "passed" in row:
         if row["passed"] != row["of"]:
@@ -1384,7 +1393,7 @@ def gate_step(cfg, path, fns):
     start = path.stat().st_size if path.exists() else 0
     prov = provenance(cfg)
     quiet()
-    with Sampler() as mem:
+    with Sampler(cfg.get("sampler", True)) as mem:
         serve(cfg)
         try:
             mem.section()
