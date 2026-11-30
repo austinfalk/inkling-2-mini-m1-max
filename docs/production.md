@@ -19,7 +19,7 @@ compares each source with its pin.
 |---|---|---|---|
 | mlx-serve | `v26.11.4`, `45df50e9` | the commit, after the fetch | [releases](https://github.com/ddalcu/mlx-serve/releases) and commits to `main` |
 | [namp's patch](findings.md#namps-patch) | `de6fddb2`, SHA-256 `21f06b14` | `scripts/check-patch.sh` applies it to `src/` | [namp/mlx-serve-inkling2-m1](https://github.com/namp/mlx-serve-inkling2-m1) |
-| [This repo's patch](findings.md#this-repos-patch), six parts | SHA-256 `ad3ddd29` | `scripts/check-patch.sh` applies it on top | upstream fixes it carries |
+| [This repo's patch](findings.md#this-repos-patch), seven parts | SHA-256 `e1b175ea` | `scripts/check-patch.sh` applies it on top | upstream fixes it carries |
 | Zig | 0.17.0 | `ZIG_SHA256` | the version upstream's `fetch-zig.sh` names |
 | libllama | b12110 | `LLAMA_DYLIB_SHA256` | the tag upstream's `fetch-llama.sh` names |
 | The release | `thinkingmachines/Inkling-2-Mini` at `c9d02830` | `config/model-source.sha256` | the Hugging Face repo |
@@ -111,7 +111,7 @@ it is where the open levers come from.
 | Plain step on r0 | 18.6-18.8 ms | measured, `[spec-stats]` `plain_ms`, `bench/out/PLAN.md` 2026-11-28 15:09 |
 | Experts (`ups`, `downs`) | 8.73 ms for 1.84 GB, about 211 GB/s, against 5.0 ms at full bandwidth | measured, Metal System Trace of r1, 2026-11-29, `bench/out/decode/results/SUMMARY.md` |
 | Trunk and head matrix-vector products (`affine_qmv_fast`) | 7.12 ms for about 1.5 GB, about 210 GB/s, against 4.1 ms | measured, the same trace |
-| Output projection (`oproj`) | 1.84 ms for about 0.36 GB, against 1.0 ms | measured, the same trace; the six-part patch narrows it |
+| Output projection (`oproj`) | 1.84 ms for about 0.36 GB, against 1.0 ms | measured, the same trace; the patch narrows it |
 | Everything else | about 0.65 ms of kernels and 0.54 ms idle | measured, the same trace |
 
 **The current gap.** The plain step runs at 57% of the bandwidth floor, and
@@ -134,8 +134,8 @@ times the chance it closes. The estimates are guesses until measured.
 3. **The experts' memory access.** In isolation the expert kernels are not
    ALU-bound: dropping the decode math saves 3-6%, while cache-resident
    weights save 11-15%, and an empty launch costs about 33 us when it binds the
-   573 MB banks against 11 us for small ones (measured, 2026-11-30). A
-   bit-identical decode rewrite saves about 0.23 ms in that harness.
+   573 MB banks against 11 us for small ones (measured, 2026-11-30). The
+   patch's bit-identical FP4 decode rewrite took about 1.3% off the plain step.
 4. **MLX's `qmv_mma` at 2 rows and at 9-16 rows**, where verified rows cost
    most ([the row costs](findings.md#how-close-to-the-limit)). Estimate:
    8-12% faster edits, 1-2% faster decode, at low cost.

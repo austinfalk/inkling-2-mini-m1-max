@@ -7,13 +7,15 @@ first. Each entry is the release's notes on GitHub.
 
 Not yet released: cut after `verify.sh` passes on the merged build.
 
-- **Change:** the speed patch's sixth part, four output-projection rows a SIMD
-  group on M1 and M2, from upstream's open #1363. Byte-identical output.
+- **Changes:** the speed patch's sixth part, four output-projection rows a
+  SIMD group on M1 and M2, from upstream's open #1363; its seventh, an FP4
+  expert decode with one shift a field. Both byte-identical.
 - **Patches:** `inkling2-m1.patch` unchanged. `inkling2-m1-speed.patch`,
-  SHA-256 `ad3ddd2961f0503c8b92d040d49a445e0d95db21dcfa1f1607035768ff33e125`.
+  SHA-256 `e1b175ea546f0a9cee92ea5605fa095002a83899224296a3912379a7cd6ae44e`.
 - **Speed:** sampled decode about 1-2% faster than r1 and a plain step about
   0.4 ms shorter. The pooled paired 95% interval is 1.1-3.6%, and the larger
-  of the two windows showed 0.9%. Other workloads unchanged within their noise.
+  of the two windows showed 0.9%. The FP4 decode took about 1.3% more off the
+  plain step. Other workloads unchanged within their noise.
 - **Quality:** gates passed; KLD 0.0092 short and 0.0109 long, as r1.
 
 ## r1, 2026-11-29

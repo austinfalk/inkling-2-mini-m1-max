@@ -1,7 +1,16 @@
 diff --git c/src/kernels/digests.txt i/src/kernels/digests.txt
-index 9aca91c..359665a 100644
+index 9aca91c..d8c5136 100644
 --- c/src/kernels/digests.txt
 +++ i/src/kernels/digests.txt
+@@ -121,7 +121,7 @@ c6b95bfd6b133eae7064dc5ddd0163dbc3a358d168220890463c2ce005d51509  kernels/moe/mo
+ d4ceb2dab23351cf378608dcb0184904a849cf3d95ff94854fe77a927ab610b6  kernels/moe/moe_fp4_dot16.metal
+ bd197892b48dc29fe2e35791c98ce546f83fc14d629cb080a4c9a5cd351ec1c8  kernels/moe/moe_fp4_downred.metal
+ 127181a878777b98afa331ec8ed8b793d2f44fb6fc9d0d5226f109998b7324ad  kernels/moe/moe_fp4_e2m1_header.metal
+-2fa67b39b19601aa07c1028859734baa239367cce065216ede42d5022b2a5b7f  kernels/moe/moe_fp4_e2m1x2_header.metal
++2a6a890f4743bd6a1bec0864e09a08c98e5a41c9348432f6d929a87ba3e64756  kernels/moe/moe_fp4_e2m1x2_header.metal
+ 990c9d4fa54ac8f55737f644fb2a8e0395de2582a8cf80d4eca6ab03497a342f  kernels/moe/moe_fp4_gateup.metal
+ ef10abb92cd2bbefd97cd06ac0e78f059fd9a3ac14ab3bab49d9c66558f4a9ca  kernels/moe/moe_fp4_mx_scale.metal
+ 2d6fa671f5bc73f6bf8b6440cee9492d1f759f3fe11e1fba8c2ffe3f64c26d38  kernels/moe/moe_fp4_nv_scale.metal
 @@ -340,12 +340,12 @@ b4477a5e1a1912d0ef185510727f8a26ad3bb2ec2532078f0e8d579266452b13  plugins/inklin
  f30720dc9d360357d41ad8a231ff997e1b38b00ef69abd2009879354e48c64ab  plugins/inkling2/kernels/norm.metal
  44667ac5f7efee4c022b80f8bab900be1affad935af00c9224d24dca545cde5e  plugins/inkling2/kernels/nvfp4_plan.metal
@@ -17,6 +26,23 @@ index 9aca91c..359665a 100644
  a6d70e00bdc218f9a20b8fd9e410f079b84d9c07c27ccbf51fc51e95ca5002f3  plugins/inkling2/kernels/qkv_ink2_verify_merge.metal
  58257acc71f070a5c08eadac15135e438cc26f0a3ebc35ce56c859e2895c6a9b  plugins/inkling2/kernels/relattn.metal
  392e291b02a3abd9a85d9bee531d702c980662c1317ff0650b997d644f96026d  plugins/inkling2/kernels/relattn_nax.metal
+diff --git c/src/kernels/moe/moe_fp4_e2m1x2_header.metal i/src/kernels/moe/moe_fp4_e2m1x2_header.metal
+index 8e9f7e5..6520599 100644
+--- c/src/kernels/moe/moe_fp4_e2m1x2_header.metal
++++ i/src/kernels/moe/moe_fp4_e2m1x2_header.metal
+@@ -1,4 +1,10 @@
++// Nibble pair j of w (two e2m1 values, one per half word) as half2 with 2^14 left out. Each field takes one shift of
++// w and a mask, the same bits as shifting w by 4j first.
+ inline float2 mlxserve_e2m1x2(uint w, int j) {
+-  const uint v = w >> (4 * j);
+-  return float2(as_type<half2>(((v & 0x70007u) << 9) | ((v & 0x80008u) << 12)));
++  uint m, s;
++  if (j == 0) { m = w << 9; s = w << 12; }
++  else if (j == 1) { m = w << 5; s = w << 8; }
++  else if (j == 2) { m = w << 1; s = w << 4; }
++  else { m = w >> 3; s = w; }
++  return float2(as_type<half2>((m & 0x0E000E00u) | (s & 0x80008000u)));
+ }
 diff --git c/src/plugins/inkling2/contract.zig i/src/plugins/inkling2/contract.zig
 index a869b63..b32443b 100644
 --- c/src/plugins/inkling2/contract.zig

@@ -87,7 +87,7 @@ are in [production](production.md#gates-and-quality). **Kept** (r1).
 
 ### This repo's patch
 
-`patches/inkling2-m1-speed.patch` holds six parts.
+`patches/inkling2-m1-speed.patch` holds seven parts.
 
 **Copied spans verify 16 rows at any context.** Upstream proposes up to 15
 copied tokens, but the fused verify read attended only the first 8 rows. The
@@ -182,6 +182,32 @@ tools, the out-of-script count, long sessions, needles to 255K with their
 follow-ups, and memory with 0 MiB written to swap. The windows disagree on
 size: sampled decode gained about 4% in cand1 (two runs an arm) and 0.9% in
 cand2 (three), so the estimate is about 1-2%. **Kept** (r2).
+
+**The experts' FP4 decode takes one shift a field.** `mlxserve_e2m1x2`
+(`moe_fp4_e2m1x2_header.metal`) unpacks two E2M1 values into a `half2`. The
+patch shifts each 32-bit word once for the magnitudes and once for the signs,
+then masks both lanes together, in place of per-field shifts and selects. The
+result is the same bits: an exhaustive check over 5 million words for every
+field matched, and KLD from the release matched r1's, 0.0092 short and 0.0109
+long. Window hoist1 (2026-11-30, warm-up then A B A B A B A) ran three runs of
+the candidate against the r2 build; the keep rule pooled eight control runs
+from three windows:
+
+| Workload | Candidate | Control | Paired ratio, 95% |
+|---|---|---|---|
+| Plain step at start (target) | 16.8-18.7 ms | 17.1-19.1 | 1.003-1.128 |
+| Decode, sampled, thinking off (target) | 52.1-53.4 tok/s | 51.6-53.5 | 0.998-1.027 |
+| Decode, greedy (target) | 54.3-55.3 | 53.5-55.6 | 0.997-1.027 |
+| Reasoning at the default effort (target) | 57.0-58.7 | 56.2-58.5 | 0.973-1.052 |
+| Edits | 313-335 chars/s | 305-331 | 0.993-1.061 |
+| Four at once | 86.7-86.9 tok/s | 83.3-84.1 | 0.989-1.089 |
+| Prompt reading at 30K | 452-455 tok/s | 448-479 | 0.951-1.008 |
+
+Only the plain step's gain clears its noise (1.3%); the decode rows point the
+same way inside theirs. Prompt reading at 30K read 2.0% lower, under its 3%
+loss bar. Gates passed: graded edits, follow-ups with tools, the out-of-script
+count, long sessions, needles to 255K with their follow-ups, and memory with
+0 MiB written to swap. **Kept** (r2).
 
 ### Accepted trades
 
