@@ -1,3 +1,5 @@
+import contextlib
+import io
 #!/usr/bin/env python3
 """Tests for the harness's pure parts: config and step checks, log parsing, gate verdicts, the keep rule, the
 edit check, the nonce and the growth corpus. No server, no GPU, standard library only.
@@ -74,6 +76,11 @@ class Logs(unittest.TestCase):
         """Without --warmup-full's [rounds] line, the plain step is the median of the requests' plain_ms."""
         no_rounds = "\n".join(l for l in BOOT_OK.splitlines() if not l.startswith("[rounds]"))
         self.assertEqual(b.scores({"server": b.server_stats(no_rounds)})["plain_step_ms"], 19.37)
+
+    def test_a_run_without_the_sampler_prints(self):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            b.show_one({"name": "x", "flags": [], "mem_peak": {"sampler": "off"}})
+        self.assertIn("peak=off", out.getvalue())
 
     def test_memory_parsers(self):
         vm = ("Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 342180.\n"

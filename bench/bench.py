@@ -823,7 +823,7 @@ COLS = ["startup_s", "greedy_med", "t1_med", "t1_tot", "edit_chars_med", "think_
 
 def show_one(r):
     # Rows before the 1 Hz sampler carry `wired_peak_gib`: wired memory read after requests, not a peak.
-    mem = (f"peak={r['mem_peak']['wired_compressed_gib']}" if "mem_peak" in r
+    mem = (f"peak={r['mem_peak'].get('wired_compressed_gib', 'off')}" if "mem_peak" in r
            else f"wired_after={r.get('wired_after_gib', r.get('wired_peak_gib', '-'))}")
     print(r["name"], " ".join(f"{c.replace('_med', '')}={r.get(c, '-')}" for c in COLS), mem,
           "flags=" + ",".join(r["flags"]), "depth=" + str([(d["tokens"], d["decode"]) for d in r.get("depth", [])]),
