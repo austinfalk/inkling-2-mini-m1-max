@@ -1,0 +1,132 @@
+# Improving the setup
+
+How a candidate goes from an idea to a release: a new mlx-serve tag, a patch
+change, a flag, a pack or a draft model. The harness is in
+[bench/README.md](../bench/README.md). Do a step marked *(not yet)* by hand.
+
+## The candidate loop
+
+Stop at the first step a candidate fails.
+
+1. **Pick a candidate.** Take a new upstream revision from [checking the
+   sources](#checking-the-sources) (`bench/watch.sh` *(not yet)*), or the top
+   item in [open levers](production.md#open-levers). Rerun an entry of [tried
+   and rejected](findings.md#tried-and-rejected) only when its "Reopen if"
+   condition holds. Evidence: the queue in `NEXT.md`.
+2. **Build it beside production.** Build a code change with
+   `sh bench/build.sh NAME change.diff`, or a new tag with
+   [a pin bump](#a-pin-bump). Put a new pack under `~/.mlx-serve/models/local/`. Write a config that names what
+   changes. Never build or download while a window runs. Evidence: the config
+   in `bench/out/configs/`.
+3. **Measure it in a window** by [the method](../bench/README.md#the-method).
+   For a new pack, run `kld:` first. Then run one unscored control, the current
+   setup and the candidate in turn, each at least twice, then `gates:` on the
+   candidate, and `refuse:` for a new pack. Evidence: rows in
+   `bench/out/ledger.jsonl` and a line for each window in `bench/out/PLAN.md`,
+   with each gate's result.
+4. **Open a PR.** Write or update the decision's section in
+   [findings](findings.md), with ranges, the run count and a verdict line
+   (Kept, Rejected, Accepted trade or Not adopted). An adoption also updates
+   [production.md](production.md) and adds a draft
+   [CHANGELOG.md](../CHANGELOG.md) entry. A rejection is a findings-only PR.
+   The PR body states the one change, the window and its arms in run order,
+   each workload's ranges against the controls' and its noise row, the gates
+   and KLD, any accepted trade, and the date of the upstream check.
+5. **Install it.** The user merges on GitHub. Then run
+   `sh scripts/1-install.sh` and `sh scripts/3-services.sh`. Give the user
+   `sudo sh scripts/verify.sh` and its expected `0 failure(s)`. Run a
+   production panel and record it in `NEXT.md` as the new baseline.
+6. **Cut the release** by [cutting a release](#cutting-a-release).
+
+A harness change lands in its own PR. After it merges, run the current setup
+again before you compare it with older numbers.
+
+## Where a result goes
+
+| Place | Holds | Tracked |
+|---|---|---|
+| `bench/out/ledger.jsonl` | One raw row for each speed run | No |
+| `bench/out/gates-NAME.jsonl`, `refuse-NAME.jsonl`, `kld/` | Gate, refusal and KLD output | No |
+| `bench/out/PLAN.md` | A timestamped log: each window, its steps, each gate's result, and why | No |
+| `NEXT.md` | This machine's state, the baseline panel and the queue | No |
+| `docs/findings.md` | Each decision with ranges, run counts and a verdict | Yes |
+| `docs/production.md` | What production runs now. Rewritten in place each release | Yes |
+| `CHANGELOG.md` | One entry for each release | Yes |
+
+A result enters the repo only through a findings PR. A claim that rests on one
+run says so. Never paste raw ledger rows into a tracked file or a PR, because
+their `argv` holds home directory paths.
+
+## Checking the sources
+
+Run these from the repository's folder, and compare each line with [the
+pins](production.md#pins):
+
+```sh
+. scripts/pins.sh
+for r in thinkingmachines/Inkling-2-Mini incoai/Inkling-2-Mini-DFlash2 AtomicChat/Inkling-2-Mini-Uncensored-GGUF; do
+	curl -s "https://huggingface.co/api/models/$r" | jq -r '"\(.id) \(.sha) \(.lastModified)"'
+done
+gh release list -R ddalcu/mlx-serve -L 3
+gh api "repos/ddalcu/mlx-serve/compare/$MLX_SERVE_COMMIT...main" --jq '.commits[] | "\(.sha[:8]) \(.commit.message | split("\n")[0])"' | grep -i -E 'fix|inkling|sampl|m1'
+gh api repos/namp/mlx-serve-inkling2-m1/commits --jq '.[:3][] | "\(.sha[:8]) \(.commit.committer.date) \(.commit.message | split("\n")[0])"'
+for r in paperniuk/splash incoai/splash; do gh release list -R "$r" -L 2; done
+```
+
+A new AtomicChat commit counts only if the LoRA file changed. Compare
+`config/adapter-source.sha256` with the `lfs.oid` that
+`https://huggingface.co/api/models/AtomicChat/Inkling-2-Mini-Uncensored-GGUF/tree/main`
+lists for `Inkling-2-Mini-Uncensored-LoRA.gguf`. An upstream fix to Inkling,
+sampling or M1 after the pin goes into the `NEXT.md` queue before a release
+ships it. Any MLX pack of Inkling 2 Mini is a conversion of the release, so
+build it here from the release and compare.
+
+## A pin bump
+
+Read the [release notes](https://github.com/ddalcu/mlx-serve/releases) first,
+especially anything about Inkling, M1 and M2, or the LaunchAgent's flags.
+
+1. In `scripts/pins.sh`, set `MLX_SERVE_TAG` to the new tag and
+   `MLX_SERVE_COMMIT` to its commit. Get the commit with
+   `git ls-remote https://github.com/ddalcu/mlx-serve.git refs/tags/<tag>`.
+2. If upstream's `fetch-zig.sh` changed version, set `ZIG_VERSION` and
+   `ZIG_SHA256` from [ziglang.org](https://ziglang.org/download/). If
+   `fetch-llama.sh` changed, `1-install.sh` stops at the new libllama's
+   checksum. Check its release, then set `LLAMA_DYLIB_SHA256` to it.
+3. Run `sh scripts/check-patch.sh`. If a patch no longer applies, rebase it on
+   the new tag, namp's patch first. Drop each part that upstream now ships.
+4. Build it beside production with `sh scripts/1-install.sh`. Do not run
+   `3-services.sh` yet, because the candidate goes through a window first.
+5. Bisect any slowdown with `decode-fwd-ubench` before you reject a bump.
+   Upstream can override the LaunchAgent's environment, as 26.11.4 did with
+   [the command-buffer split](findings.md#this-repos-patch).
+6. Continue at step 3 of [the candidate loop](#the-candidate-loop).
+
+If the bump is rejected, put the old values back in `scripts/pins.sh`.
+
+## Cutting a release
+
+A release is a merge to `main` that changes what production runs:
+`scripts/pins.sh`, `patches/`, an installed `config/` template, or a script's
+installed state. A docs-only merge is not a release. The agent cuts it after
+the user merges and reports that `sudo sh scripts/verify.sh` passed. Tags are
+`rN` on the merge commit, so they do not look like upstream's `v26.11.4`.
+
+The notes are the release's `CHANGELOG.md` entry, shaped like r1's: the build,
+the patches and their SHA-256, the model, the flags, the speed ranges with a
+findings link, the quality checks, the accepted trades and the known issues.
+
+1. Write the entry to a file outside the repository, such as
+   `~/release-notes/r2.md`.
+2. Check it. `sh scripts/check-public.sh` scans tracked files only, so read the
+   notes for usernames, hostnames, tailnet names, addresses and home paths by
+   eye. A mode that scans one file is *(not yet)*.
+3. Create the release on the merge commit:
+
+   ```sh
+   gh release create r2 --target <merge-commit-sha> --title "r2, <date>: <one-line summary>" --notes-file ~/release-notes/r2.md --latest
+   gh release view r2
+   ```
+
+Compare two releases with `git diff r1 r2 -- scripts/pins.sh patches config`.
+`release-notes.sh`, to write the entry from the pins, is *(not yet)*.
