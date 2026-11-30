@@ -1,8 +1,12 @@
 # inkling-2-mini-m1-max
 
-**A private model server on an Apple Silicon Mac.**
+**The goal:** Inkling 2 Mini decoding on an M1 Max with 64 GB as fast as its
+memory bandwidth and KV cache allow, with speculative decoding on, for agent
+clients such as OpenCode and pi. [AGENTS.md](AGENTS.md#the-goal) states it in
+full, and [production](docs/production.md#distance-to-the-goal) says how close
+the setup is.
 
-These scripts turn a Mac with 64 GB into a model server that your other
+These scripts turn the Mac into a model server that your other
 devices reach over [Tailscale](https://tailscale.com) with an API key. It
 serves Inkling 2 Mini Uncensored on the Mac's GPU with
 [mlx-serve](https://github.com/ddalcu/mlx-serve), which speaks the OpenAI,

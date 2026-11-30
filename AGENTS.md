@@ -13,7 +13,7 @@ ours or none) and the model (stock or uncensored) each change when a
 measurement shows the change gets closer. Use anyone's work. Serve MLX
 weights only. Convert a model that ships in another format, and never serve
 a GGUF.
-[The current gap](docs/production.md#the-ceiling) names the next lever.
+[The current gap](docs/production.md#distance-to-the-goal) names the next lever.
 
 **On a client machine**, follow [docs/clients.md](docs/clients.md) step by
 step. The server's scripts do not run there.
