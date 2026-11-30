@@ -3,20 +3,43 @@
 One entry for each [release](docs/improving.md#cutting-a-release), newest
 first. Each entry is the release's notes on GitHub.
 
-## r2 (draft)
+## r3 (draft)
 
 Not yet released: cut after `verify.sh` passes on the merged build.
 
-- **Changes:** the speed patch's sixth part, four output-projection rows a
-  SIMD group on M1 and M2, from upstream's open #1363; its seventh, an FP4
-  expert decode with one shift a field. Both byte-identical.
+- **Change:** the speed patch's seventh part, an FP4 expert decode with one
+  shift a field. Byte-identical output.
 - **Patches:** `inkling2-m1.patch` unchanged. `inkling2-m1-speed.patch`,
   SHA-256 `e1b175ea546f0a9cee92ea5605fa095002a83899224296a3912379a7cd6ae44e`.
-- **Speed:** sampled decode about 1-2% faster than r1 and a plain step about
-  0.4 ms shorter. The pooled paired 95% interval is 1.1-3.6%, and the larger
-  of the two windows showed 0.9%. The FP4 decode took about 1.3% more off the
-  plain step. Other workloads unchanged within their noise.
-- **Quality:** gates passed; KLD 0.0092 short and 0.0109 long, as r1.
+- **Speed:** a plain step about 1.3% shorter than r2; decode rows point the
+  same way inside their noise
+  ([findings](docs/findings.md#this-repos-patch)).
+- **Quality:** gates passed; KLD 0.0092 short and 0.0109 long, as r2.
+
+## r2, 2026-11-30
+
+Merge commit `6e08154` (PR #50). r1 with one more part in the speed patch:
+the output projection serves four rows a SIMD group on M1 and M2, from
+upstream's open [#1363](https://github.com/ddalcu/mlx-serve/pull/1363).
+Byte-identical output.
+
+- **Build:** `26.11.4-inkling2-m1-f8ed14dc`, from mlx-serve `v26.11.4`
+  (`45df50e9adf7975bf31ee198c7440ec511c6162e`).
+- **Patches:** `inkling2-m1.patch` unchanged, SHA-256
+  `21f06b14df4fa85a276bd4ff7ab7f138f83d6591ffdd80298fb0275371657ee9`.
+  `inkling2-m1-speed.patch`, six parts, SHA-256
+  `ad3ddd2961f0503c8b92d040d49a445e0d95db21dcfa1f1607035768ff33e125`.
+- **Model:** r1's pack and drafter.
+- **Flags:** r1's.
+- **Speed:** greedy 53.5-55.6 tok/s, sampled 51.6-53.5, default effort
+  56.2-58.5 over 8 panels of the same code (build `dev-p1363`, windows cand1,
+  cand2 and hoist1). Sampled decode about 1-2% faster than r1 and a plain step
+  about 0.4 ms shorter; the A/B is in
+  [findings](docs/findings.md#this-repos-patch).
+- **Quality:** gates passed, needles to 255K; KLD 0.0092 short and 0.0109
+  long from the release, as r1. `verify.sh` passed on the installed build.
+- **Accepted trades:** none beyond r1's.
+- **Known issues:** as r1.
 
 ## r1, 2026-11-29
 

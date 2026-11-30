@@ -207,7 +207,7 @@ Only the plain step's gain clears its noise (1.3%); the decode rows point the
 same way inside theirs. Prompt reading at 30K read 2.0% lower, under its 3%
 loss bar. Gates passed: graded edits, follow-ups with tools, the out-of-script
 count, long sessions, needles to 255K with their follow-ups, and memory with
-0 MiB written to swap. **Kept** (r2).
+0 MiB written to swap. **Kept** (r3).
 
 ### Accepted trades
 
