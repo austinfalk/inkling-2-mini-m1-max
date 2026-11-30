@@ -101,6 +101,19 @@ Each names its check. Until a check exists, do it by hand.
   asks for a rerun (`CONFIRM`), `bench.py plan` sizes the window, and
   `compare` prints each metric's interval and minimum detectable effect
   ([the method](bench/README.md#the-method)).
+- **A microbenchmark that measured the GPU's power state.** Thirty kernel
+  variants timed in one process spread 12.9% across ten copies of one
+  kernel. Check: three to five arms a process, rotated each round, with two
+  copies of the production kernel as an A/A pair, as in
+  `bench/out/decode/experts/xf.py`. Read a gap only above the A/A spread.
+- **A GPU job without the lock.** An agent's test servers ran without
+  `~/.mlx-serve/window.lock` and spoiled 322 of 680 rounds of another
+  agent's run. Check: every script that boots a server or times the GPU
+  takes the lock first, and its log says when.
+- **A sampled trace split by kernel family.** Encoder-busy time counts the
+  gaps between dispatches, so each family's share overstated it by about
+  1.4 times, and three kernel studies chased time that was dispatch cost.
+  Check: count dispatches and price an empty one before blaming a kernel.
 - **A loaded machine.** A run started under high load entered a median.
   Check: a step waits for the load average to fall under 4, and `compare`
   leaves out an older row that started over it.
