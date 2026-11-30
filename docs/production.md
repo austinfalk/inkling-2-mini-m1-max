@@ -118,19 +118,24 @@ it is where the open levers come from.
 | Plain step on r3 | 18.8 ms at each of three starts, 53.2 tok/s | measured, the server's `[rounds]` line, window base-r3 `logs/control.log` |
 | Plain step on r1 | 19.1-19.4 ms, median 19.3, 51.8 tok/s | measured, the server's `[rounds]` line at each start, ledger B `logs/control.log` and `logs/f5-ctl.log` |
 | Plain step on r0 | 18.6-18.8 ms | measured, `[spec-stats]` `plain_ms`, `bench/out/PLAN.md` 2026-11-28 15:09 |
-| Experts (`ups`, `downs`) | 8.73 ms for 1.84 GB, about 211 GB/s, against 5.0 ms at full bandwidth | measured, Metal System Trace of r1, 2026-11-29, `bench/out/decode/results/SUMMARY.md` |
-| Trunk and head matrix-vector products (`affine_qmv_fast`) | 7.12 ms for about 1.5 GB, about 210 GB/s, against 4.1 ms | measured, the same trace |
-| Output projection (`oproj`) | 1.84 ms for about 0.36 GB, against 1.0 ms | measured, the same trace; the patch narrows it |
-| Everything else | about 0.65 ms of kernels and 0.54 ms idle | measured, the same trace |
+| GPU busy a forward | 17.54 ms | measured, Metal System Trace of r3 at production's caps, 2026-11-30, `bench/out/decode/budget/` |
+| Dispatches a forward | about 568, 252 of them under 20 us | measured, one command buffer a dispatch, the same folder |
+| Fixed cost a dispatch | 9.0 us empty, 10.7-12.1 us over each dispatch's bytes in the forward | measured; the second figure is a residual, the same on two halves of the forward |
+| Idle at the 12 command-buffer boundaries | 0.53 ms | measured, the same trace |
+| Idle between steps | 0.6-0.7 ms | measured, r1's served trace: the GPU is busy 96.6% of a served window |
+
+The served step is 11.0 ms of bytes at the read rate, 5.1-6.5 ms of fixed
+dispatch cost, and about 1.2 ms of idle. In isolation the trunk's 121
+launches and the experts' 96 each run near their bytes plus that floor. An
+earlier version of this table gave each kernel family a share of sampled
+shader time (experts 8.73 ms, trunk 7.12, `oproj` 1.84). Those shares counted
+the gaps between dispatches as busy, so each overstated its family by about
+1.4 times.
 
 **The current gap.** The plain step runs at 59% of the bandwidth floor, and
-greedy decode at 54.9 against 91 tok/s. The step is kernel-bound: the GPU is
-busy 96.6% of a served window. The largest terms are the experts, 3.7 ms over
-their floor, and the trunk's matrix-vector products, 3.0 ms over theirs in
-the trace. In isolation the trunk's 121 launches take 5.0 ms, their bytes at
-365 GB/s plus the launch floor, so the rest of the trace's figure is not in
-that kernel. A
-drafted round yields more than one token, so 91 tok/s is not the limit
+greedy decode at 54.9 against 91 tok/s. The largest term over the floor is
+the count of dispatches, not any kernel. A drafted round yields more than one
+token, so 91 tok/s is not the limit
 ([How close to the limit](findings.md#how-close-to-the-limit)).
 
 ## Open levers
@@ -142,11 +147,10 @@ matches r0's 18.6-18.8), a one-row trunk kernel and fewer command buffers
 ([Tried and rejected](findings.md#tried-and-rejected),
 [Command buffers](findings.md#command-buffers)).
 
-1. **The experts' memory access.** In isolation the expert kernels are not
-   ALU-bound: dropping the decode math saves 3-6%, while cache-resident
-   weights save 11-15%, and an empty launch costs about 33 us when it binds the
-   573 MB banks against 11 us for small ones (measured, 2026-11-30). The
-   patch's bit-identical FP4 decode rewrite took about 0.5% off the plain step.
+1. **Fewer dispatches a forward.** 252 of the 568 dispatches run under
+   20 us each, about five a visit over 48 visits. Fusing them saves their
+   fixed cost: about 1.7-2.3 ms a step, 10-14% more plain decode (inferred
+   from the budget above). Which kernels they are is being measured.
 2. **The ninth verified row.** A round's cost jumps about 8.3 ms at 9 rows.
    About 4.9 ms of it is MLX's `affine_qmv_mma` switching to 16 row slots,
    which is arithmetic, and cutting it changes the sums. The other 3.4 ms is
