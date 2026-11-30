@@ -119,22 +119,26 @@ it is where the open levers come from.
 | Plain step on r1 | 19.1-19.4 ms, median 19.3, 51.8 tok/s | measured, the server's `[rounds]` line at each start, ledger B `logs/control.log` and `logs/f5-ctl.log` |
 | Plain step on r0 | 18.6-18.8 ms | measured, `[spec-stats]` `plain_ms`, `bench/out/PLAN.md` 2026-11-28 15:09 |
 | GPU busy a forward | 17.54 ms | measured, Metal System Trace of r3 at production's caps, 2026-11-30, `bench/out/decode/budget/` |
-| Dispatches a forward | about 568, 252 of them under 20 us | measured, one command buffer a dispatch, the same folder |
-| Fixed cost a dispatch | 9.0 us empty, 10.7-12.1 us over each dispatch's bytes in the forward | measured; the second figure is a residual, the same on two halves of the forward |
+| Dispatches a forward | 1,153, of which 699 wait on a barrier for the one before | measured by kernel name, MLX's dispatch log, `bench/out/decode/fuse/results/table-named-dispatches.txt` |
+| Cost of one more dependent step in a visit | 3.1-3.3 us | measured: byte-identical dummy steps added 0, 2 and 4 a visit, served plain step, two ladders, `bench/out/decode/fuse/results/probe-*` |
 | Idle at the 12 command-buffer boundaries | 0.53 ms | measured, the same trace |
 | Idle between steps | 0.6-0.7 ms | measured, r1's served trace: the GPU is busy 96.6% of a served window |
 
-The served step is 11.0 ms of bytes at the read rate, 5.1-6.5 ms of fixed
-dispatch cost, and about 1.2 ms of idle. In isolation the trunk's 121
-launches and the experts' 96 each run near their bytes plus that floor. An
-earlier version of this table gave each kernel family a share of sampled
-shader time (experts 8.73 ms, trunk 7.12, `oproj` 1.84). Those shares counted
-the gaps between dispatches as busy, so each overstated its family by about
-1.4 times.
+The served step is about 11.0 ms of bytes at the read rate, 2.2 ms for the
+699 dependent steps, about 1.2 ms of idle, and about 4 ms of kernel time above
+the bytes. That 4 ms sits mostly in small one-row kernels (`norm`, `pre`,
+`mid`, `gate`, the router's `gemv`, `qkv`, `qkv_merge`, `prep`) whose grids
+fill 3-9 of the GPU's 32 cores and run 15-40 us each (inferred from a
+per-kernel ranking, not yet priced one by one). An earlier version of this
+table counted 568 dispatches at 9-12 us each. That count was command buffers,
+and the price was an empty launch's, so it overstated the dispatch term about
+three times. A version before that gave each kernel family a share of sampled
+shader time (experts 8.73 ms, trunk 7.12, `oproj` 1.84), which counted the
+gaps between dispatches as busy.
 
 **The current gap.** The plain step runs at 59% of the bandwidth floor, and
 greedy decode at 54.9 against 91 tok/s. The largest term over the floor is
-the count of dispatches, not any kernel. A drafted round yields more than one
+the small one-row kernels' own time, then the chain of dependent steps. A drafted round yields more than one
 token, so 91 tok/s is not the limit
 ([How close to the limit](findings.md#how-close-to-the-limit)).
 
@@ -147,10 +151,13 @@ matches r0's 18.6-18.8), a one-row trunk kernel and fewer command buffers
 ([Tried and rejected](findings.md#tried-and-rejected),
 [Command buffers](findings.md#command-buffers)).
 
-1. **Fewer dispatches a forward.** 252 of the 568 dispatches run under
-   20 us each, about five a visit over 48 visits. Fusing them saves their
-   fixed cost: about 1.7-2.3 ms a step, 10-14% more plain decode (inferred
-   from the budget above). Which kernels they are is being measured.
+1. **The small one-row kernels.** About 4 ms a step of kernel time above the
+   bytes, in passes that fill 3-9 of 32 cores. Price each with a
+   byte-identical duplicate-pass probe, then widen or merge the costliest.
+   Removing whole dependent steps is worth 3.2 us each: folding the KV
+   quantize into `prep` removed 49 a forward, byte-identical, and the served
+   step did not move beyond its 0.5 ms spread
+   ([Tried and rejected](findings.md#tried-and-rejected)).
 2. **The ninth verified row.** A round's cost jumps about 8.3 ms at 9 rows.
    About 4.9 ms of it is MLX's `affine_qmv_mma` switching to 16 row slots,
    which is arithmetic, and cutting it changes the sums. The other 3.4 ms is
