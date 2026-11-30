@@ -118,18 +118,23 @@ installed state. A docs-only merge is not a release. The user decides when to
 cut one. The agent writes the notes and proposes the release after the user
 reports that `sudo sh scripts/verify.sh` passed, and creates it only when the
 user says to. Tags are
-`rN` on the merge commit, so they do not look like upstream's `v26.11.4`.
+`rN` on the merge commit of the release's docs PR, so they do not look like upstream's `v26.11.4`.
 
 The notes are the release's `CHANGELOG.md` entry, shaped like r1's: the build,
 the patches and their SHA-256, the model, the flags, the speed ranges with a
 findings link, the quality checks, the accepted trades and the known issues.
 
-1. Write the entry to a file outside the repository, such as
+1. Rewrite `docs/production.md` for the release (its build, speed panels on
+   the installed build, gates, plain step) and date its `CHANGELOG.md` entry,
+   in one docs PR. The release is tagged on that PR's merge commit, so the
+   tagged tree describes itself. r2's tag predates this step: its tree's
+   `production.md` still describes r1.
+2. Write the entry to a file outside the repository, such as
    `~/release-notes/r2.md`.
-2. Check it. `sh scripts/check-public.sh` scans tracked files only, so read the
+3. Check it. `sh scripts/check-public.sh` scans tracked files only, so read the
    notes for usernames, hostnames, tailnet names, addresses and home paths by
    eye. A mode that scans one file is *(not yet)*.
-3. Create the release on the merge commit:
+4. Ask the user. Create the release only when they say to:
 
    ```sh
    gh release create r2 --target <merge-commit-sha> --title "r2, <date>: <one-line summary>" --notes-file ~/release-notes/r2.md --latest
