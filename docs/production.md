@@ -146,7 +146,7 @@ matches r0's 18.6-18.8), a one-row trunk kernel and fewer command buffers
    ALU-bound: dropping the decode math saves 3-6%, while cache-resident
    weights save 11-15%, and an empty launch costs about 33 us when it binds the
    573 MB banks against 11 us for small ones (measured, 2026-11-30). The
-   patch's bit-identical FP4 decode rewrite took about 1.3% off the plain step.
+   patch's bit-identical FP4 decode rewrite took about 0.5% off the plain step.
 2. **The ninth verified row.** A round's cost jumps about 8.3 ms at 9 rows.
    About 4.9 ms of it is MLX's `affine_qmv_mma` switching to 16 row slots,
    which is arithmetic, and cutting it changes the sums. The other 3.4 ms is
