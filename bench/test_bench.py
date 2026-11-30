@@ -7,7 +7,7 @@ edit check, the nonce and the growth corpus. No server, no GPU, standard library
 With BENCH_EVIDENCE set to a folder holding a window's saved logs/ and gates-*.jsonl, it also checks the parsers
 against those files.
 """
-import json, os, re, subprocess, sys, tempfile, time, unittest, warnings
+import json, os, re, statistics, subprocess, sys, tempfile, time, unittest, warnings
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -68,6 +68,12 @@ class Logs(unittest.TestCase):
         self.assertEqual(s["spec"]["accepted_per_round"], 2.49)
         self.assertEqual(s["spec"]["plain_ticks"], 72)
         self.assertEqual(s["spec"]["modes"], ["dspark"])
+        self.assertEqual(b.scores({"server": s}), {"plain_step_ms": 19.4, "drafted_per_round": 2.489, "plain_share": 0.45})
+
+    def test_mechanism_without_rounds_line(self):
+        """Without --warmup-full's [rounds] line, the plain step is the median of the requests' plain_ms."""
+        no_rounds = "\n".join(l for l in BOOT_OK.splitlines() if not l.startswith("[rounds]"))
+        self.assertEqual(b.scores({"server": b.server_stats(no_rounds)})["plain_step_ms"], 19.37)
 
     def test_memory_parsers(self):
         vm = ("Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 342180.\n"
@@ -96,7 +102,18 @@ class Logs(unittest.TestCase):
                     if good:
                         s = b.server_stats(boot)
                         self.assertTrue(s["plain_step_ms"] and s["hot_cache_mb"] and s["spec"]["rounds"])
+                        sp = s["spec"]
+                        self.assertEqual(sp["rounds"], sp["drafted_rounds"] + sp["copy_rounds"])
+                        if sp["requests"] == 46:  # a full speed panel: every mechanism metric, in its range
+                            m = b.scores({"server": s})
+                            self.assertTrue(15 < m["plain_step_ms"] < 25 and 2.3 < m["drafted_per_round"] < 2.9
+                                            and 13 < m["copy_per_round"] < 15 and 0.5 < m["plain_share"] < 0.8, m)
         self.assertGreater(seen, 0)
+        if (logs / "f5-ctl.log").exists():  # ledger B row 15, the first f5-ctl panel
+            boot = re.split(r"(?m)^(?=mlx-serve \d)", (logs / "f5-ctl.log").read_text(errors="replace"))[1]
+            self.assertEqual(b.scores({"server": b.server_stats(boot)}),
+                             {"plain_step_ms": 19.2, "drafted_per_round": 2.553, "copy_per_round": 14.099,
+                              "plain_share": 0.616})
 
 
 class Steps(unittest.TestCase):
@@ -120,6 +137,9 @@ class Steps(unittest.TestCase):
         self.assertTrue(any("unknown workload 'decode'" in e for e in errs))
         self.assertTrue(any("name flags" in e for e in errs))
         self.assertEqual(len(b.check_config(self.d / "notjson.json")), 1)
+        (self.d / "target.json").write_text('{"targets": ["plain_step_ms", "speed"]}')
+        self.assertEqual(b.check_config(self.d / "target.json"),
+                         [f"{self.d / 'target.json'}: unknown target 'speed' (known: {', '.join(b.MECHANISM)})"])
 
     def test_parse_step(self):
         self.assertEqual(b.parse_step("configs/control.json"), ("run", "configs/control.json", []))
@@ -144,6 +164,8 @@ class Steps(unittest.TestCase):
         self.assertFalse(ok("grow:good.json"))
         self.assertFalse(ok("grow:good.json:720k:reboot"))
         self.assertTrue(ok("odd:good.json:12"))
+        self.assertTrue(ok("seedcheck:good.json"))
+        self.assertFalse(ok("seedcheck:good.json:3"))
         self.assertFalse(ok("odd:good.json:x"))
         self.assertFalse(ok("gates:good.json:extra"))
         self.assertFalse(ok("gates:typo.json"))
@@ -215,7 +237,7 @@ class Prompts(unittest.TestCase):
 # A stand-in for mlx-serve: it prints a boot log, answers /health, and streams one canned reply whose shape the
 # MODE argument picks. It listens on the port it is given, never 8000 or 8001.
 FAKE = r"""
-import json, sys
+import json, random, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 port, mode, boot = int(sys.argv[1]), sys.argv[2], sys.argv[3]
 print(open(boot).read(), flush=True)
@@ -229,11 +251,15 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200); self.end_headers(); self.wfile.write(b"ok")
     def do_POST(self):
-        self.rfile.read(int(self.headers["Content-Length"]))
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if mode == "404":
             self.send_response(404); self.end_headers(); return
         self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
-        for e in EVENTS.get(mode, EVENTS["ok"]):
+        sampled = random.Random(body["seed"]) if mode == "seed" and "seed" in body else random
+        events = EVENTS.get(mode, EVENTS["ok"])
+        if mode.startswith("seed"):  # a sampled answer: the same under one seed only where the mode honours it
+            events = [{"choices": [{"delta": {"content": str(sampled.random())}}]}, EVENTS["ok"][1]]
+        for e in events:
             self.wfile.write(b"data: " + json.dumps(e).encode() + b"\n\n")
         self.wfile.write(b"data: [DONE]\n\n")
 HTTPServer(("127.0.0.1", port), H).serve_forever()
@@ -318,6 +344,21 @@ class Server(unittest.TestCase):
                 with self.assertRaises(b.StreamError):
                     b.chat([{"role": "user", "content": "x"}], 4)
 
+
+    def test_seedcheck(self):
+        """seedcheck reports honoured from a server whose sampling follows `seed`, and ignored from one whose
+        sampling does not."""
+        (self.d / "boot.txt").write_text(BOOT_OK)
+        for mode, want in (("seed", "honoured"), ("seed-ignored", "ignored")):
+            with self.subTest(mode=mode):
+                cfg = {"name": f"fake-{mode}", "argv": [sys.executable, "-I", str(self.d / "fake.py"), str(self.port),
+                                                       mode, str(self.d / "boot.txt"), "--model", str(self.d),
+                                                       "--warmup-full"], "env_all": {}}
+                b.seedcheck(cfg)
+                out = rows((self.d / f"seedcheck-fake-{mode}.jsonl").read_text())
+                self.assertEqual([r.get("seed") for r in out[:4]], [b.SEED, b.SEED, None, None])
+                self.assertEqual(out[-1]["verdict"], want)
+        self.assertEqual(b.seed_verdict(["a", "a"], ["b", "b"]), "inconclusive")
 
     def test_gate_step_fails_loudly(self):
         """A gate step prints a verdict line per gate, records the run's provenance, server stats and memory peak,
@@ -405,6 +446,26 @@ def row(name, flags=(), load=1.5, **scores):
     return {"name": name, "t": "-", "flags": list(flags), "env0": {"load1": load}, **scores}
 
 
+# Ledger B row 12's six thinkdef rates, the shape of a sampled workload.
+THINKDEF_RATES = [53.3, 53.2, 55.1, 76.1, 57.5, 55.6]
+# Ten runs whose speeds spread as thinkdef's do: the normal quantiles of 5%, 15% ... 95%, times its noise.
+Z10 = [-1.645, -1.036, -0.674, -0.385, -0.126, 0.126, 0.385, 0.674, 1.036, 1.645]
+
+
+def thinkdef_row(name, scale):
+    rates = [round(v * scale, 2) for v in THINKDEF_RATES]
+    return row(name, thinkdef_med=statistics.median(rates), thinkdef=[{"decode": v} for v in rates])
+
+
+def mech_row(name, plain, **kw):
+    return {**row(name, **kw), "server": {"plain_step_ms": plain, "spec": {"drafted_per_round": 2.57}}}
+
+
+def run_compare(ledger, *args):
+    return subprocess.run([sys.executable, str(HERE / "bench.py"), "compare", "--ledger", str(ledger), *args],
+                          capture_output=True, text=True)
+
+
 class KeepRule(unittest.TestCase):
     # Ledger values from the 2026-11-28 decode window: ctl-dec3 three times, h100 and h090 twice each.
     CTRL = [row("ctl-dec3", greedy_med=53.8, t1_med=52.3), row("ctl-dec3", greedy_med=52.8, t1_med=51.9),
@@ -412,43 +473,93 @@ class KeepRule(unittest.TestCase):
     H100 = [row("h100", greedy_med=54.4, t1_med=53.3), row("h100", greedy_med=54.5, t1_med=53.5)]
     H090 = [row("h090", greedy_med=53.0, t1_med=50.2), row("h090", greedy_med=53.5, t1_med=49.6)]
 
-    def verdicts(self, ctrl, cand):
-        lines, verdict = b.keep_rule(ctrl, cand)
+    def verdicts(self, ctrl, cand, targets=()):
+        lines, verdict = b.keep_rule(ctrl, cand, targets)
         return {l.split()[0]: l.split()[1] for l in lines}, verdict
 
+    def line(self, ctrl, cand, metric):
+        return next(l for l in b.keep_rule(ctrl, cand)[0] if l.startswith(metric + " "))
+
     def test_gain_on_both(self):
-        self.assertEqual(self.verdicts(self.CTRL, self.H100), ({"greedy_med": "KEEP", "t1_med": "KEEP"}, "KEEP"))
+        """h100 beat every control on both: each interval lies above 1, at 1.6% and 1.4% MDE."""
+        self.assertEqual(self.verdicts(self.CTRL, self.H100), ({"greedy_med": "GAIN", "t1_med": "GAIN"}, "KEEP"))
 
     def test_loss_over_the_bar(self):
-        """h090's sampled decode lost 3.3%, over max(3%, t1's 2% noise); its greedy stayed within the controls."""
-        self.assertEqual(self.verdicts(self.CTRL, self.H090), ({"greedy_med": "-", "t1_med": "REJECT"}, "REJECT"))
+        """h090's sampled decode lost 3.9% of the median, over max(3%, its 1.6% MDE)."""
+        self.assertEqual(self.verdicts(self.CTRL, self.H090), ({"greedy_med": "-", "t1_med": "LOSS"}, "REJECT"))
 
     def test_trade(self):
         cand = [row("x", greedy_med=54.4, t1_med=49.0), row("x", greedy_med=54.6, t1_med=49.5)]
         self.assertEqual(self.verdicts(self.CTRL, cand)[1], "TRADE")
 
-    def test_loss_inside_noise(self):
-        """td-1.0's reasoning ran 5.5% under its controls: inside thinkdef's 10% noise, so not a counted loss."""
+    def test_td_loss(self):
+        """td-1.0's reasoning ran 6% under its controls. The old rule's 10% bar (the range of 13 panels) let it
+        pass; thinkdef's noise is 2.9% a run, so at 2 v 3 runs the bar is max(3%, 5.3% MDE) and it counts."""
         ctrl = [row("ctl-td", thinkdef_med=v) for v in (55.2, 56.0, 56.0)]
         cand = [row("td-1.0", thinkdef_med=v) for v in (52.5, 52.8)]
-        self.assertEqual(self.verdicts(ctrl, cand), ({"thinkdef_med": "-"}, "NEUTRAL"))
+        self.assertEqual(self.verdicts(ctrl, cand), ({"thinkdef_med": "LOSS"}, "REJECT"))
+        self.assertIn("loss bar 5.3%", self.line(ctrl, cand, "thinkdef_med"))
 
     def test_lower_is_better(self):
         ctrl = [row("c", follow_p3k_s=0.46), row("c", follow_p3k_s=0.47)]
         cand = [row("x", follow_p3k_s=0.28), row("x", follow_p3k_s=0.29)]
-        self.assertEqual(self.verdicts(ctrl, cand), ({"follow_p3k_s": "KEEP"}, "KEEP"))
-        self.assertEqual(self.verdicts(cand, ctrl), ({"follow_p3k_s": "REJECT"}, "REJECT"))
+        self.assertEqual(self.verdicts(ctrl, cand), ({"follow_p3k_s": "GAIN"}, "KEEP"))
+        self.assertEqual(self.verdicts(cand, ctrl), ({"follow_p3k_s": "LOSS"}, "REJECT"))
 
     def test_one_run_an_arm_decides_nothing(self):
         lines, verdict = b.keep_rule(self.CTRL, self.H100[:1])
         self.assertTrue(all("too few runs" in l for l in lines))
+        self.assertIn("MDE 2.5% at 1 v 3; 3% needs 2 an arm", lines[0])
+        self.assertEqual(verdict, "NEUTRAL")
+
+    def test_thinkdef_gain_at_two_runs_is_neutral(self):
+        """A real 3% thinkdef gain at 2 runs an arm cannot show: the MDE is 5.8%, and compare says 8 would do."""
+        ctrl = [thinkdef_row("c", s) for s in (0.98, 1.02)]
+        cand = [thinkdef_row("x", 1.03 * s) for s in (0.98, 1.02)]
+        v, verdict = self.verdicts(ctrl, cand)
+        self.assertEqual((v["thinkdef_med"], verdict), ("-", "NEUTRAL"))
+        line = self.line(ctrl, cand, "thinkdef_med")
+        self.assertIn("ratio 1.030", line)
+        self.assertIn("paired by prompt", line)
+        self.assertIn("MDE 5.8% at 2 v 2; 3% needs 8 an arm", line)
+
+    def test_thinkdef_gain_at_ten_runs(self):
+        """The same 3% gain at 10 runs an arm, each arm spread by thinkdef's noise: its interval clears 1."""
+        ctrl = [thinkdef_row("c", 1 + b.NOISE["thinkdef_med"] * z) for z in Z10]
+        cand = [thinkdef_row("x", 1.03 * (1 + b.NOISE["thinkdef_med"] * z)) for z in Z10]
+        v, verdict = self.verdicts(ctrl, cand)
+        self.assertEqual((v["thinkdef_med"], verdict), ("GAIN", "KEEP"))
+        self.assertIn("MDE 2.6% at 10 v 10", self.line(ctrl, cand, "thinkdef_med"))
+
+    def test_targeted_mechanism(self):
+        """A 2.6% faster plain step clears its 1.0% MDE at 2 v 2: a gain only when the change targets it. A
+        mechanism gain with a tok/s loss is a trade."""
+        ctrl = [mech_row("c", 19.3), mech_row("c", 19.4)]
+        cand = [mech_row("x", 18.8), mech_row("x", 18.9)]
+        self.assertEqual(self.verdicts(ctrl, cand, ["plain_step_ms"]),
+                         ({"plain_step_ms": "GAIN", "drafted_per_round": "info"}, "KEEP"))
+        self.assertEqual(self.verdicts(ctrl, cand)[1], "NEUTRAL")
+        ctrl = [mech_row("c", 19.3, t1_med=51.9), mech_row("c", 19.4, t1_med=52.3)]
+        cand = [mech_row("x", 18.8, t1_med=49.6), mech_row("x", 18.9, t1_med=50.2)]
+        self.assertEqual(self.verdicts(ctrl, cand, ["plain_step_ms"])[1], "TRADE")
+
+    def test_mechanism_needs_the_same_workloads(self):
+        ctrl = [{**mech_row("c", 19.3), "cfg": {}} for _ in range(2)]
+        cand = [{**mech_row("x", 18.8), "cfg": {"workloads": ["greedy"]}} for _ in range(2)]
+        lines, verdict = b.keep_rule(ctrl, cand, ["plain_step_ms"])
+        self.assertTrue(all("not comparable" in l for l in lines))
         self.assertEqual(verdict, "NEUTRAL")
 
     def test_depth_and_totals(self):
         ctrl = [{**row("c", thinkdef_tot=50.0), "depth": [{"decode": 41.0}, {"decode": 36.0}]} for _ in range(2)]
         cand = [{**row("x", thinkdef_tot=56.0), "depth": [{"decode": d}, {"decode": 30.0}]} for d in (41.2, 40.8)]
         v, verdict = self.verdicts(ctrl, cand)
-        self.assertEqual((v["thinkdef_tot"], v["depth_0"], v["depth_1"], verdict), ("KEEP", "-", "REJECT", "TRADE"))
+        self.assertEqual((v["thinkdef_tot"], v["depth_0"], v["depth_1"], verdict), ("GAIN", "-", "LOSS", "TRADE"))
+
+    def test_tot_from_requests(self):
+        """A row from before KEY_tot scores it from its requests: every token after the first over every second."""
+        r = row("old", t1=[{"n": 385, "decode": 48.0}, {"n": 193, "decode": 64.0, "gen_s": 3.0}])
+        self.assertEqual(b.scores(r)["t1_tot"], round((384 + 192) / (8.0 + 3.0), 1))
 
     def test_startup_decides_nothing(self):
         ctrl = [row("c", greedy_med=53.0, startup_s=2.2), row("c", greedy_med=53.1, startup_s=3.3)]
@@ -466,29 +577,58 @@ class KeepRule(unittest.TestCase):
             ledger.write_text("".join(json.dumps(r) + "\n" for r in
                                       [self.CTRL[0], self.H090[0], self.CTRL[1], self.H090[1], self.CTRL[2],
                                        row("ctl-dec3", ["BACKUP_RUNNING"], greedy_med=40.0, t1_med=40.0)]))
-            r = subprocess.run([sys.executable, str(HERE / "bench.py"), "compare", "--ledger", str(ledger),
-                                "1", "3", "-2", "-1", "vs", "h090"], capture_output=True, text=True)
+            r = run_compare(ledger, "1", "3", "-2", "-1", "vs", "h090")
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("row 6 ctl-dec3 -: VOID, BACKUP_RUNNING", r.stdout)
+            self.assertNotIn("seed:", r.stdout)
             self.assertTrue(r.stdout.rstrip().endswith("VERDICT REJECT"))
+            r = run_compare(ledger, "--effect", "1%", "1", "3", "vs", "h090")
+            self.assertIn("1% needs 10 an arm", r.stdout)
+            (Path(t) / "seedcheck-control.jsonl").write_text(
+                json.dumps({"gate": "seedcheck", "seed": 1234, "sha256": "x"}) + "\n" +
+                json.dumps({"gate": "seedcheck", "name": "control", "t": "2026-11-30 10:00:00", "verdict": "honoured"}) + "\n")
+            self.assertIn("can use the paired interval", run_compare(ledger, "1", "3", "vs", "h090").stdout)
 
-    def test_noise_matches_production_md(self):
-        """NOISE is the Spread column of docs/production.md's Speed table, row by row."""
-        labels = {"Decode, greedy, short": "greedy_med", "Decode, sampled at the pack's defaults, thinking off": "t1_med",
-                  "Reasoning at the default effort, six asks": "thinkdef_med", "Reasoning at `medium`, three asks": "think_med",
-                  "Whole-file edits, 1-4K of context": "edit_chars_med", "Two requests at once": "c2_aggregate",
-                  "Four requests at once": "c4_aggregate", "Prompt reading at 3K": "p3k_med",
-                  "Prompt reading at 12K": "p10k_med", "Prompt reading at 38K": "p30k_med",
-                  "First token of a follow-up at 3K": "follow_p3k_s", "First token of a follow-up at 12K": "follow_p10k_s",
-                  "First token of a follow-up at 38K": "follow_p30k_s", "Decode after a 36K prompt": "depth_0",
-                  "Decode after a 71K prompt": "depth_1", "Start to ready": "startup_s"}
-        doc = (HERE.parent / "docs" / "production.md").read_text()
-        table = re.search(r"## Speed\n(.*?)\n## ", doc, re.S)[1]
-        found = {}
-        for label, spread in re.findall(r"^\| ([^|]+?) \|[^|]+\|[^|]+\| (\d+)% \|$", table, re.M):
-            if label in labels:
-                found[labels[label]] = int(spread) / 100
-        self.assertEqual(found, b.NOISE)
+    def test_plan(self):
+        r = subprocess.run([sys.executable, str(HERE / "bench.py"), "plan", "3%", "thinkdef", "edit_chars_med"],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        need = {l.split()[0]: int(l.split()[2]) for l in r.stdout.splitlines()[1:-1]}
+        self.assertEqual(need, {"thinkdef_med": 8, "thinkdef_tot": 7, "edit_chars_med": 6})
+        self.assertIn("8 runs an arm", r.stdout)
+        self.assertEqual(b.runs_for("greedy_med", 0.03), b.MIN_RUNS)
+
+    def test_noise_of(self):
+        rows_ = [row("c", greedy_med=v) for v in (52.0, 53.0, 54.0)]
+        self.assertEqual(b.noise_of(rows_), {"greedy_med": (round(1 / 53, 3), 3)})
+
+    def test_noise_rows_are_known(self):
+        self.assertEqual(set(b.NOISE), {m for m, _ in b.METRICS})
+
+    @unittest.skipUnless(os.environ.get("BENCH_EVIDENCE"), "set BENCH_EVIDENCE to a window's folder")
+    def test_saved_ledger(self):
+        """On ledger B's own rows, paired by prompt: td-1.0 loses to ctl-td, and two arms of the r1 code
+        (f5-ctl, row 18 void for load) come out neutral."""
+        ledger = Path(os.environ["BENCH_EVIDENCE"]) / "ledger.jsonl"
+        r = run_compare(ledger, "ctl-td", "vs", "td-1.0")
+        self.assertTrue(r.stdout.rstrip().endswith("VERDICT REJECT"), r.stdout)
+        self.assertIn("paired by prompt", r.stdout)
+        r = run_compare(ledger, "15", "17", "18", "19", "vs", "21", "23")
+        self.assertIn("row 18 f5-ctl", r.stdout)
+        self.assertTrue(r.stdout.rstrip().endswith("VERDICT NEUTRAL"), r.stdout)
+
+    @unittest.skipUnless(os.environ.get("BENCH_EVIDENCE") and
+                         (Path(os.environ.get("BENCH_EVIDENCE", "/")).parent / "ledger.jsonl").exists(),
+                         "set BENCH_EVIDENCE to ledger B's folder, beside ledger A")
+    def test_noise_from_the_ledgers(self):
+        """NOISE's tok/s rows are noise_of() over the 14 admitted r1 panels it cites."""
+        ev = Path(os.environ["BENCH_EVIDENCE"])
+        pick = lambda path, ns: [json.loads(l) for i, l in enumerate(path.read_text().splitlines(), 1) if i in ns]
+        rows_ = pick(ev.parent / "ledger.jsonl", {74, 75, 77, 79}) + \
+            pick(ev / "ledger.jsonl", {12, 15, 17, 19, 21, 23, 24, 26, 27, 29})
+        self.assertFalse(any(b.void(r) for r in rows_))
+        got = {m: cv for m, (cv, n) in b.noise_of(rows_).items()}
+        self.assertEqual(got, {m: v for m, v in b.NOISE.items() if m not in b.MECHANISM})
 
 
 if __name__ == "__main__":

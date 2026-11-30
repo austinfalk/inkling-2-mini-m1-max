@@ -75,7 +75,8 @@ the same drafter.
 | Wired memory after the panel's requests, not a peak | 37.7-38.2 GiB | 37.8 | 1% |
 
 The spread is the highest run over the lowest, less one. The
-[keep rule](../bench/README.md#the-method) compares a loss with it. The trades
+[keep rule](../bench/README.md#the-method) uses each metric's run-to-run
+noise instead, a standard deviation over 14 of these panels. The trades
 r1 accepted against r0 are in [findings](findings.md#accepted-trades).
 
 ## Gates and quality

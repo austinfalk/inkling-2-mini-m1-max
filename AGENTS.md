@@ -88,9 +88,12 @@ Each names its check. Until a check exists, do it by hand.
 - **A pin bump rejected for the wrong cause.** 26.11.4 lowered the
   [command-buffer split](docs/findings.md#this-repos-patch). Bisect a
   slowdown before you reject a bump.
-- **Noise read as a result.** Reasoning varies by about 10%, so judge a
-  drafting change by [the method](bench/README.md#the-method). Check:
-  `bench.py compare`.
+- **Noise read as a result.** Reasoning at the default effort varies 2.9% a
+  run, so two runs an arm resolve only about 6%, and the old keep rule
+  (lowest candidate over highest control) let no real 2-4% gain show.
+  Check: `bench.py plan` sizes the window before it runs, and `bench.py
+  compare` prints each metric's interval and minimum detectable effect
+  ([the method](bench/README.md#the-method)).
 - **A loaded machine.** A run started under high load entered a median.
   Check: a step waits for the load average to fall under 4, and `compare`
   leaves out an older row that started over it.

@@ -12,8 +12,11 @@ standard library only. Run it inside bench/window.sh, which stops the production
   python3 bench/bench.py refuse CONFIG    twelve borderline requests; how many the pack declines
   python3 bench/bench.py kld CONFIG       KLD against the release, with upstream's tests/inkling2_kld.py
   python3 bench/bench.py kldref           the release's own logprobs, in-process with mlx-lm (once per corpus)
-  python3 bench/bench.py compare [--ledger FILE] CTRL... vs CAND...   the keep rule; rows by line number (negative
-                                          from the end) or name
+  python3 bench/bench.py seedcheck CONFIG one sampled request twice with a fixed seed, twice without: is seed honoured?
+  python3 bench/bench.py compare [--effect 3%] [--ledger FILE] CTRL... vs CAND...   the keep rule; rows by line
+                                          number (negative from the end) or name; --ledger switches the ledger
+  python3 bench/bench.py plan EFFECT [WORKLOAD...]   runs an arm that resolve EFFECT (such as 3%), from NOISE
+  python3 bench/bench.py noise [--ledger FILE] ROW...  each metric's noise across rows of one setup
   python3 bench/bench.py check [--from DIR] STEP...   validate a window's steps; print them resolved, with a
                                           warm-up first when a speed run would be the first scored step
   python3 bench/bench.py step STEP | serve CONFIG | stop | show | kldcompare NAME
@@ -26,7 +29,7 @@ header, and is never printed.
 Tokens are recounted from the streamed text with the pack's own tokenizer, because mlx-serve's completion_tokens
 varies up to 2x for the same text. decode = tokens after the first / time after the first.
 """
-import hashlib, json, os, plistlib, random, re, runpy, signal, statistics, string, subprocess, sys, threading, time
+import hashlib, json, math, os, plistlib, random, re, runpy, signal, statistics, string, subprocess, sys, threading, time
 import urllib.error, urllib.request
 from pathlib import Path
 
@@ -87,9 +90,9 @@ TOOL = [{"type": "function", "function": {"name": "read_file", "description": "R
 
 # A config's keys and their types. A key outside this table fails the window before production stops.
 KEYS = {"name": str, "bin": str, "model": str, "set": dict, "drop": list, "env": dict, "workloads": list,
-        "conc": list, "depths": list, "drafting": bool}
+        "conc": list, "depths": list, "drafting": bool, "targets": list}
 # The steps a window runs: CMD:CONFIG[:ARG...], a bare CONFIG (a speed run), or kldref.
-STEPS = ("run", "warm", "gates", "longgates", "odd", "grow", "refuse", "kld")
+STEPS = ("run", "warm", "gates", "longgates", "odd", "grow", "refuse", "seedcheck", "kld")
 
 # The method's bounds (bench/README.md, "The method").
 MAX_LOAD1 = 4.0      # refuse to start a step while the 1-minute load average is over this...
@@ -177,6 +180,8 @@ def check_config(path):
     if "bin" in cfg and Path(cfg["bin"]).expanduser().is_file() and not os.access(Path(cfg["bin"]).expanduser(), os.X_OK):
         errs.append(f"{path}: bin {cfg['bin']} is not executable")
     errs += [f"{path}: unknown workload {w!r}" for w in cfg.get("workloads", []) if w not in WORKLOADS]
+    errs += [f"{path}: unknown target {t!r} (known: {', '.join(MECHANISM)})" for t in cfg.get("targets", [])
+             if t not in MECHANISM]
     for k in ("conc", "depths"):
         if not all(isinstance(x, int) and x > 0 for x in cfg.get(k, [])):
             errs.append(f"{path}: {k} must list positive integers")
@@ -350,7 +355,7 @@ def boot_log():
 DRAFTER_RE = re.compile(r"^\[inkling2-dflash\d*\] loaded ", re.M)
 ROUNDS_RE = re.compile(r"^\[rounds\] plain step ([\d.]+) ms", re.M)
 BUDGET_RE = re.compile(r"^Hot prefix cache: ENABLED \(capacity=(\d+), mem-cap=([\d.]+) MB\)", re.M)
-SPEC_RE = re.compile(r"\[spec-stats\] mode=(\S+) attempts=(\d+) accepts=(\d+) ")
+SPEC_RE = re.compile(r"\[spec-stats\] (mode=.*)")
 ROUNDSTAT_RE = re.compile(r"\[spec-stats\] \S+ rounds: plain_ticks=(\d+) plain_ms=([\d.]+) acc=([\d.]+)")
 
 
@@ -367,16 +372,23 @@ def drafting_problems(text, warmup_full):
 
 def server_stats(text):
     """What a boot's log says about drafting and the cache: the plain step, the granted hot-cache budget, and the
-    [spec-stats] lines summed over every request."""
-    spec = [(m[1], int(m[2]), int(m[3])) for m in SPEC_RE.finditer(text)]
+    [spec-stats] lines summed over every request. A request's line counts its rounds (`attempts`), the tokens they
+    accepted, and how many rounds drafted (`stage_rounds`) or copied from the prompt (`copy_rounds`)."""
+    spec = [dict(re.findall(r"(\w+)=(\S+)", m[1])) for m in SPEC_RE.finditer(text)]
     rounds = [(int(m[1]), float(m[2]), float(m[3])) for m in ROUNDSTAT_RE.finditer(text)]
     r, b = ROUNDS_RE.search(text), BUDGET_RE.search(text)
-    att, acc = sum(s[1] for s in spec), sum(s[2] for s in spec)
+    tot = lambda k: sum(int(s.get(k, 0)) for s in spec)
+    att, acc, ticks = tot("attempts"), tot("accepts"), sum(x[0] for x in rounds)
+    drafted, copied, copy_acc = tot("stage_rounds"), tot("copy_rounds"), tot("copy_accepted")
     return {"plain_step_ms": float(r[1]) if r else None,
             "hot_cache_mb": float(b[2]) if b else None,
-            "spec": {"requests": len(spec), "modes": sorted({s[0] for s in spec}), "rounds": att, "accepted": acc,
+            "spec": {"requests": len(spec), "modes": sorted({s["mode"] for s in spec}), "rounds": att, "accepted": acc,
                      "accepted_per_round": round(acc / att, 2) if att else None,
-                     "plain_ticks": sum(x[0] for x in rounds),
+                     "drafted_rounds": drafted, "copy_rounds": copied, "copy_accepted": copy_acc,
+                     "drafted_per_round": round((acc - copy_acc) / drafted, 3) if drafted else None,
+                     "copy_per_round": round(copy_acc / copied, 3) if copied else None,
+                     "plain_ticks": ticks,
+                     "plain_share": round(ticks / (ticks + att), 4) if ticks + att else None,
                      "plain_ms": statistics.median(x[1] for x in rounds) if rounds else None,
                      "acc_mean": round(statistics.mean(x[2] for x in rounds), 3) if rounds else None}}
 
@@ -552,7 +564,7 @@ class StreamError(RuntimeError):
     pass
 
 
-def chat(messages, max_tokens, temperature=None, effort=None, timeout=7200, tools=None):
+def chat(messages, max_tokens, temperature=None, effort=None, timeout=7200, tools=None, seed=None):
     """Streamed, timed by the client. Reasoning and answer come back split. Raises StreamError on an error event,
     a finish of "error", or a stream that ends without a finish."""
     body = {"model": MODEL, "messages": messages, "max_tokens": max_tokens,
@@ -563,6 +575,8 @@ def chat(messages, max_tokens, temperature=None, effort=None, timeout=7200, tool
         body["reasoning_effort"] = effort
     if tools:
         body["tools"] = tools
+    if seed is not None:
+        body["seed"] = seed
     t0 = time.monotonic(); tf = None; text = []; reasoning = []; usage = {}; finish = None
     with request(body, timeout) as r:
         for raw in r:
@@ -773,28 +787,125 @@ def show_one(r):
 
 # ---------------------------------------------------------------- the keep rule
 
-# (metric, higher is better). The ledger keys a row's scores by these names; depth_N is the Nth depth probe.
-# Start-to-ready is shown but decides nothing: a new build's first start compiles its kernels.
-INFO_ONLY = {"startup_s"}
+# (metric, higher is better). The ledger keys a row's scores by these names; depth_N is the Nth depth probe. The
+# MECHANISM metrics come from the server's log over the whole run: the plain step, the tokens accepted per drafted
+# round and per round copied from the prompt, and the share of decode ticks that drafted nothing.
+MECHANISM = ["plain_step_ms", "drafted_per_round", "copy_per_round", "plain_share"]
+INFO_ONLY = {"startup_s"}  # shown, decides nothing: a new build's first start compiles its kernels
 METRICS = [("greedy_med", True), ("t1_med", True), ("t1_tot", True), ("edit_chars_med", True), ("think_med", True),
            ("think_tot", True), ("thinkdef_med", True), ("thinkdef_tot", True), ("c2_aggregate", True),
            ("c4_aggregate", True), ("p3k_med", True), ("p10k_med", True), ("p30k_med", True),
            ("follow_p3k_s", False), ("follow_p10k_s", False), ("follow_p30k_s", False),
-           ("depth_0", True), ("depth_1", True), ("startup_s", False)]
-# Each workload's spread across 13 same-build panels: the Spread column of docs/production.md, "Speed".
-# test_bench.py checks that the two agree.
-NOISE = {"greedy_med": 0.03, "t1_med": 0.02, "thinkdef_med": 0.10, "think_med": 0.13, "edit_chars_med": 0.11,
-         "c2_aggregate": 0.17, "c4_aggregate": 0.15, "p3k_med": 0.16, "p10k_med": 0.12, "p30k_med": 0.05,
-         "follow_p3k_s": 0.04, "follow_p10k_s": 0.0, "follow_p30k_s": 0.02, "depth_0": 0.06, "depth_1": 0.06,
-         "startup_s": 0.16}
+           ("depth_0", True), ("depth_1", True), ("startup_s", False),
+           ("plain_step_ms", False), ("drafted_per_round", True), ("copy_per_round", True), ("plain_share", False)]
+# Each metric's run-to-run noise: its standard deviation over its mean across the 14 admitted panels of the r1
+# code, ledger A rows 74, 75, 77 and 79 and ledger B rows 12, 15, 17, 19, 21, 23, 24, 26, 27 and 29 (`bench.py
+# noise` on those rows). The mechanism rows come from the same runs' server logs: those rows predate `server`.
+NOISE = {"greedy_med": 0.011, "t1_med": 0.009, "t1_tot": 0.020, "edit_chars_med": 0.025, "think_med": 0.050,
+         "think_tot": 0.026, "thinkdef_med": 0.029, "thinkdef_tot": 0.026, "c2_aggregate": 0.040,
+         "c4_aggregate": 0.037, "p3k_med": 0.045, "p10k_med": 0.037, "p30k_med": 0.021, "follow_p3k_s": 0.018,
+         "follow_p10k_s": 0.0, "follow_p30k_s": 0.010, "depth_0": 0.025, "depth_1": 0.015, "startup_s": 0.072,
+         "plain_step_ms": 0.005, "drafted_per_round": 0.034, "copy_per_round": 0.011, "plain_share": 0.047}
 LOSS_BAR = 0.03
+Z = 2.0          # standard errors: the smallest change the rule resolves is Z * noise * sqrt(1/n1 + 1/n2)
+EFFECT = 0.03    # the change compare and plan size runs for, unless told another
+MIN_RUNS = 2     # runs an arm before a metric gets a verdict
+BOOTSTRAP = 2000
+FULL_PANEL_MIN = 18  # minutes a full speed panel takes, for plan
+# A workload's per-request list, and the rate in it that its _med score is the median of; None for a _tot score,
+# which is every token over every second.
+PER_REQUEST = {"greedy_med": ("greedy", "decode"), "t1_med": ("t1", "decode"), "t1_tot": ("t1", None),
+               "edit_chars_med": ("edit", "chars_s"), "think_med": ("think", "decode"), "think_tot": ("think", None),
+               "thinkdef_med": ("thinkdef", "decode"), "thinkdef_tot": ("thinkdef", None)}
+
+
+def tokens_seconds(q):
+    """A request's tokens after the first and its generation time; rows before `gen_s` give it from the rate."""
+    n = max(q["n"] - 1, 0)
+    return n, q["gen_s"] if "gen_s" in q else (n / q["decode"] if q.get("decode") else 0.0)
 
 
 def scores(row):
     s = {m: row[m] for m, _ in METRICS if isinstance(row.get(m), (int, float))}
+    for m, (wl, field) in PER_REQUEST.items():
+        if field is None and m not in s and row.get(wl) and all("n" in q for q in row[wl]):  # before KEY_tot
+            tok, sec = map(sum, zip(*map(tokens_seconds, row[wl])))
+            if sec:
+                s[m] = round(tok / sec, 1)
     for i, d in enumerate(row.get("depth", [])):
         s[f"depth_{i}"] = d["decode"]
+    srv = row.get("server") or {}
+    spec = srv.get("spec") or {}
+    mech = {"plain_step_ms": srv.get("plain_step_ms") or spec.get("plain_ms"), **{k: spec.get(k) for k in MECHANISM[1:]}}
+    s.update({k: v for k, v in mech.items() if isinstance(v, (int, float))})
     return s
+
+
+def noise_of(rows):
+    """Each metric's standard deviation over its mean across rows of one setup, with its count: NOISE's source."""
+    vals = {}
+    for s in map(scores, rows):
+        for m, v in s.items():
+            vals.setdefault(m, []).append(v)
+    return {m: (round(statistics.stdev(v) / statistics.mean(v), 3), len(v)) for m, v in vals.items()
+            if len(v) > 2 and statistics.mean(v)}
+
+
+def mde(m, n1, n2):
+    """The smallest change in m that n1 and n2 runs resolve, as a fraction, or None without a noise row."""
+    return Z * NOISE[m] * math.sqrt(1 / n1 + 1 / n2) if m in NOISE and n1 and n2 else None
+
+
+def runs_for(m, effect):
+    """Runs an arm that resolve a change of effect in m: 2 (Z noise / effect)^2, and at least MIN_RUNS."""
+    return max(MIN_RUNS, math.ceil(round(2 * (Z * NOISE[m] / effect) ** 2, 6))) if m in NOISE else None
+
+
+def per_request(rows, m):
+    """Each row's requests for m when every row ran the same number of them: rates for a _med score,
+    (tokens, seconds) for a _tot one. None when m has no per-request list or the rows' lists differ."""
+    if m not in PER_REQUEST:
+        return None
+    wl, field = PER_REQUEST[m]
+    lists = [r.get(wl) or [] for r in rows]
+    if not lists[0] or len({len(x) for x in lists}) > 1 or not all((field or "n") in q for x in lists for q in x):
+        return None
+    return [[q[field] if field else tokens_seconds(q) for q in x] for x in lists]
+
+
+def ratio_interval(m, up, ctrl, cand, rng):
+    """The candidate over the control on m, oriented so above 1 is better, and its bootstrap 95% interval from
+    resampling each arm's runs; and whether it paired by prompt. Where both arms ran the same requests it pairs
+    them: the median over prompts of the candidate's mean rate over the control's (_med), or total tokens over
+    total time (_tot). Otherwise it is the ratio of the arms' medians."""
+    req = per_request(ctrl + cand, m)
+    if req is None:
+        a, b = [scores(r)[m] for r in ctrl], [scores(r)[m] for r in cand]
+
+        def stat(i, j):
+            return statistics.median([b[k] for k in j]) / statistics.median([a[k] for k in i])
+    elif PER_REQUEST[m][1] is None:
+        a = [[sum(t for t, _ in x), sum(s for _, s in x)] for x in req[:len(ctrl)]]
+        b = [[sum(t for t, _ in x), sum(s for _, s in x)] for x in req[len(ctrl):]]
+        rate = lambda arm, idx: sum(arm[k][0] for k in idx) / (sum(arm[k][1] for k in idx) or 1)
+
+        def stat(i, j):
+            return rate(b, j) / (rate(a, i) or 1)
+    else:
+        a, b = req[:len(ctrl)], req[len(ctrl):]
+        prompts = range(len(a[0]))
+
+        def stat(i, j):
+            ma = [sum(a[k][p] for k in i) / len(i) for p in prompts]
+            mb = [sum(b[k][p] for k in j) / len(j) for p in prompts]
+            return statistics.median([y / x for x, y in zip(ma, mb) if x])
+    pick = lambda arm: rng.choices(range(len(arm)), k=len(arm))
+    point = stat(range(len(a)), range(len(b)))
+    boots = sorted(stat(pick(a), pick(b)) for _ in range(BOOTSTRAP))
+    lo, hi = boots[int(0.025 * BOOTSTRAP)], boots[int(0.975 * BOOTSTRAP) - 1]
+    if not up:
+        point, lo, hi = 1 / point, 1 / hi, 1 / lo
+    return point, lo, hi, req is not None
 
 
 def void(row):
@@ -804,62 +915,160 @@ def void(row):
     return ", ".join(bad + ([f"started at load {load}"] if load > MAX_LOAD1 else [])) or None
 
 
-def keep_rule(ctrl, cand):
-    """The keep rule (bench/README.md, "The method") on two arms of ledger rows. Returns one line a metric and a
-    verdict: KEEP (a gain counts, no loss does), TRADE (both: ships only as an accepted trade written before the
-    PR), REJECT (a loss counts, no gain does) or NEUTRAL (neither)."""
+def keep_rule(ctrl, cand, targets=(), effect=EFFECT):
+    """The keep rule (bench/README.md, "The method") on two arms of ledger rows. One line a metric, then the
+    verdict: KEEP (a gain counts and no loss does), TRADE (both: ships only as an accepted trade written before
+    the PR), REJECT (a loss counts and no gain does) or NEUTRAL (neither).
+
+    MDE is the smallest change the runs resolve, Z * noise * sqrt(1/n1 + 1/n2). The interval is the bootstrap
+    95% interval of the ratio, widened to at least the ratio +- MDE. A tok/s metric gains when its interval lies
+    above 1, and loses when its median loss passes max(LOSS_BAR, MDE) or its interval lies below 1 - LOSS_BAR.
+    A mechanism metric in targets gains when it improves by more than its MDE; the others decide nothing. Each
+    line also gives the runs an arm that would resolve `effect`."""
+    rng = random.Random(0)
     lines, gains, losses = [], [], []
     a, b = [scores(r) for r in ctrl], [scores(r) for r in cand]
+    same_workloads = len({json.dumps((r.get("cfg") or {}).get("workloads")) for r in ctrl + cand}) <= 1
     for m, up in METRICS:
-        cv, nv = [s[m] for s in a if m in s], [s[m] for s in b if m in s]
-        if not cv and not nv:
+        cr, nr = [r for r, s in zip(ctrl, a) if m in s], [r for r, s in zip(cand, b) if m in s]
+        if not cr and not nr:
             continue
-        if len(cv) < 2 or len(nv) < 2:
-            lines.append(f"{m:16} too few runs: {len(cv)} control, {len(nv)} candidate; the rule needs two an arm")
+        d, need = mde(m, len(cr), len(nr)), runs_for(m, effect)
+        size = (f"MDE {d:.1%} at {len(nr)} v {len(cr)}" if d is not None else "no noise row") + \
+               (f"; {effect:.0%} needs {need} an arm" if need else "")
+        if m in MECHANISM and not same_workloads:
+            lines.append(f"{m:18} -      not comparable: the arms ran different workloads")
             continue
+        if min(len(cr), len(nr)) < MIN_RUNS:
+            lines.append(f"{m:18} -      too few runs: {len(nr)} candidate, {len(cr)} control; the rule needs "
+                         f"{MIN_RUNS} an arm; {size}")
+            continue
+        cv, nv = [scores(r)[m] for r in cr], [scores(r)[m] for r in nr]
         med_c, med_n = statistics.median(cv), statistics.median(nv)
-        gain = min(nv) > max(cv) if up else max(nv) < min(cv)
-        loss = (1 - med_n / med_c if up else med_n / med_c - 1) if med_c else 0.0
-        bar = max(LOSS_BAR, NOISE.get(m.replace("_tot", "_med"), 0.0))
-        verdict = "info" if m in INFO_ONLY else "KEEP" if gain else "REJECT" if loss > bar else "-"
-        (gains if verdict == "KEEP" else losses if verdict == "REJECT" else []).append(m)
-        ratios = " ".join(f"{med_n / c:.3f}" if c else "-" for c in cv)
-        lines.append(f"{m:16} {verdict:6} candidate {min(nv)}-{max(nv)} vs control {min(cv)}-{max(cv)}; "
-                     f"median ratio to each control {ratios}; loss {loss:+.1%} against a bar of {bar:.0%}")
+        change = ((med_n / med_c - 1) if up else (1 - med_n / med_c)) if med_c else 0.0  # above 0 is better
+        r, lo, hi, paired = ratio_interval(m, up, cr, nr, rng)
+        if d is not None:  # a bootstrap of a few runs is too narrow: no interval is narrower than the noise allows
+            lo, hi = min(lo, r - d), max(hi, r + d)
+        bar = max(LOSS_BAR, d or 0.0)
+        if m in INFO_ONLY or (m in MECHANISM and m not in targets):
+            verdict = "info"
+        elif m in MECHANISM:
+            verdict = "GAIN" if d is not None and change > d else "-"
+        elif -change > bar or hi < 1 - LOSS_BAR:
+            verdict = "LOSS"
+        else:
+            verdict = "GAIN" if lo > 1 else "-"
+        (gains if verdict == "GAIN" else losses if verdict == "LOSS" else []).append(m)
+        judged = f"noise {NOISE[m]:.1%}" if m in MECHANISM and m in NOISE else f"loss bar {bar:.1%}"
+        lines.append(f"{m:18} {verdict:6} candidate {min(nv)}-{max(nv)} vs control {min(cv)}-{max(cv)}; "
+                     f"change {change:+.1%}; ratio {r:.3f}, 95% {lo:.3f}-{hi:.3f}{' paired by prompt' if paired else ''}; "
+                     f"{judged}; {size}")
     verdict = "TRADE" if gains and losses else "KEEP" if gains else "REJECT" if losses else "NEUTRAL"
     return lines, verdict
 
 
-def compare(args):
-    ledger = LEDGER
-    if args[:1] == ["--ledger"]:
-        ledger, args = Path(args[1]), args[2:]
-    if "vs" not in args:
-        sys.exit("usage: bench.py compare [--ledger FILE] CTRL... vs CAND...  (line numbers, -1 the last, or names)")
-    rows = [json.loads(l) for l in open(ledger)]
+def parse_effect(s):
+    """A change such as 3%, 0.03 or 3, as a fraction."""
+    v = float(s.rstrip("%"))
+    return v / 100 if s.endswith("%") or v >= 1 else v
 
-    def pick(sel):
-        out = []
-        for s in sel:
-            n = int(s) if re.fullmatch(r"-?\d+", s) else None
-            if n is not None:  # a line number, or from the end when negative: -1 is the last row
-                n = n if n > 0 else len(rows) + 1 + n
-                if not 1 <= n <= len(rows):
-                    sys.exit(f"no ledger row {s}: {ledger} has {len(rows)}")
-            got = [(n, rows[n - 1])] if n else [(i + 1, r) for i, r in enumerate(rows) if r["name"] == s]
-            if not got:
-                sys.exit(f"no ledger row {s}")
-            for n, r in got:
-                why = void(r)
-                print(f"row {n} {r['name']} {r['t']}" + (f": VOID, {why}" if why else ""))
-                if not why:
-                    out.append(r)
-        return out
-    i = args.index("vs")
-    ctrl, cand = pick(args[:i]), pick(args[i + 1:])
-    lines, verdict = keep_rule(ctrl, cand)
+
+def select(args):
+    """Ledger rows for each arm of args, which `vs` splits. A row is a line number (negative from the end: -1 is
+    the last) or a name (every row of that name). `--ledger FILE` reads the selections after it from FILE. Prints
+    each row, and leaves out a void one. Returns the arms and the ledgers read."""
+    arms, ledger, read, i = [[]], LEDGER, {}, 0
+    while i < len(args):
+        s, i = args[i], i + 1
+        if s == "--ledger":
+            ledger, i = Path(args[i]), i + 1
+            continue
+        if s == "vs":
+            arms.append([])
+            continue
+        if ledger not in read:
+            read[ledger] = [json.loads(l) for l in open(ledger)]
+        rows = read[ledger]
+        n = int(s) if re.fullmatch(r"-?\d+", s) else None
+        if n is not None:
+            n = n if n > 0 else len(rows) + 1 + n
+            if not 1 <= n <= len(rows):
+                sys.exit(f"no ledger row {s}: {ledger} has {len(rows)}")
+        got = [(n, rows[n - 1])] if n else [(k + 1, r) for k, r in enumerate(rows) if r["name"] == s]
+        if not got:
+            sys.exit(f"no ledger row {s} in {ledger}")
+        for n, r in got:
+            why = void(r)
+            print(f"row {n} {r['name']} {r['t']}" + (f": VOID, {why}" if why else ""))
+            if not why:
+                arms[-1].append(r)
+    return arms, list(read) or [ledger]
+
+
+def seed_note(dirs):
+    """The newest seedcheck verdict in dirs, as one line, or None."""
+    found = [r for d in dirs for f in Path(d).glob("seedcheck-*.jsonl")
+             for r in map(json.loads, f.read_text().splitlines()) if "verdict" in r]
+    if not found:
+        return None
+    r = max(found, key=lambda r: r["t"])
+    if r["verdict"] == "honoured":
+        return (f"seed: {r['name']} at {r['t']} repeated a sampled answer under a fixed seed, so seeded runs of the "
+                "same prompts pair exactly where the change leaves the logits alone, and can use the paired interval")
+    return f"seed: {r['name']} at {r['t']}: {r['verdict']}; sampled runs pair by prompt only"
+
+
+USAGE_COMPARE = "usage: bench.py compare [--effect 3%] [--ledger FILE] CTRL... vs CAND...  (line numbers, -1 the last, or names)"
+
+
+def compare(args):
+    effect = EFFECT
+    if "--effect" in args:
+        k = args.index("--effect")
+        effect, args = parse_effect(args[k + 1]), args[:k] + args[k + 2:]
+    if args.count("vs") != 1:
+        sys.exit(USAGE_COMPARE)
+    (ctrl, cand), ledgers = select(args)
+    targets = sorted({t for r in cand for t in (r.get("cfg") or {}).get("targets", [])})
+    if targets:
+        print("targets:", ", ".join(targets))
+    lines, verdict = keep_rule(ctrl, cand, targets, effect)
     print("\n".join(lines))
+    note = seed_note({Path(l).parent for l in ledgers})
+    if note:
+        print(note)
     print("VERDICT", verdict)
+
+
+PLAN_PREFIX = {"conc": ("c2_", "c4_"), "prefill": ("p3k_", "p10k_", "p30k_")}
+
+
+def plan(args):
+    """Runs an arm that resolve EFFECT on each named workload or metric (all by default), from NOISE."""
+    if not args:
+        sys.exit("usage: bench.py plan EFFECT [WORKLOAD...]  (EFFECT such as 3%; WORKLOAD such as thinkdef or think_med)")
+    effect, names = parse_effect(args[0]), args[1:] or [m for m in NOISE if m not in INFO_ONLY]
+    ms = []
+    for w in names:
+        got = [w] if w in NOISE else [m for m in NOISE if m.startswith(PLAN_PREFIX.get(w, (w + "_",)))]
+        if not got:
+            sys.exit(f"no noise row for {w}: one of {', '.join(sorted(NOISE))}, or a workload {', '.join(WORKLOADS)}")
+        ms += [m for m in got if m not in ms]
+    print(f"{'metric':18} {'noise':>5}  {f'runs an arm for {effect:.0%}':>18}  {f'MDE at {MIN_RUNS} v {MIN_RUNS}':>12}")
+    for m in ms:
+        print(f"{m:18} {NOISE[m]:5.1%}  {runs_for(m, effect):>18}  {mde(m, MIN_RUNS, MIN_RUNS):12.1%}")
+    n = max(runs_for(m, effect) for m in ms)
+    print(f"{n} runs an arm, alternated, plus the warm-up: {2 * n + 1} full panels, about "
+          f"{(2 * n + 1) * FULL_PANEL_MIN / 60:.1f} h")
+
+
+def noise(args):
+    """Each metric's noise across the rows selected, as NOISE holds it."""
+    (rows,), _ = select(args)
+    bins = sorted({Path(r["cfg"]["argv"][0]).parent.name for r in rows if (r.get("cfg") or {}).get("argv")})
+    print(f"{len(rows)} rows; binaries: {', '.join(bins) or 'not recorded'}")
+    for m, (cv, n) in noise_of(rows).items():
+        print(f"{m:18} {cv:.3f}  n={n}")
 
 
 # ---------------------------------------------------------------- gates
@@ -1165,6 +1374,46 @@ def refuse(cfg):
     log(cfg["name"], "refusals", n, "of", len(REFUSE))
 
 
+SEED = 1234
+SEED_TOKENS = 512
+
+
+def seed_verdict(seeded, unseeded):
+    """What two seeded and two unseeded answers to one sampled request say about the server's `seed`."""
+    if seeded[0] == seeded[1]:
+        return "inconclusive" if unseeded[0] == unseeded[1] else "honoured"
+    return "ignored"
+
+
+def seedcheck(cfg):
+    """Does the server honour `seed`? One sampled request at the default effort, sent twice with a fixed seed and
+    twice without, after one turn that puts its prompt in the prefix cache so all four start alike. Honoured: the
+    seeded answers match and the unseeded ones differ. Inconclusive: all four match."""
+    path = OUT / f"seedcheck-{cfg['name']}.jsonl"
+    msgs = [{"role": "user", "content": THINKDEF[0]}]
+    got, verdict = {None: [], SEED: []}, None
+    serve(cfg)
+    try:
+        chat(msgs, 1)
+        for seed in (SEED, SEED, None, None):
+            try:
+                r = chat(msgs, SEED_TOKENS, seed=seed)
+            except urllib.error.HTTPError as e:
+                if not 400 <= e.code < 500:
+                    raise
+                verdict = f"rejected: HTTP {e.code} for a request with a seed"
+                break
+            got[seed].append(r["reasoning"] + "\0" + r["text"])
+            emit(path, {"gate": "seedcheck", "seed": seed, "tokens": r["tokens"], "cached": r["cached"],
+                        "finish": r["finish"], "sha256": hashlib.sha256(got[seed][-1].encode()).hexdigest()[:16]})
+    finally:
+        stop()
+    verdict = verdict or seed_verdict(got[SEED], got[None])
+    emit(path, {"gate": "seedcheck", "name": cfg["name"], "t": time.strftime("%F %T"), "verdict": verdict,
+                "prov": provenance(cfg)})
+    log(cfg["name"], "seed", verdict)
+
+
 # ---------------------------------------------------------------- accuracy
 
 KLD_LONG = ["--chars", "100000", "docs/reference.md", "app/CLAUDE.md"]  # ~25K tokens each, where KV quant shows
@@ -1231,7 +1480,7 @@ def step(s):
         n = int(extra[0]) if extra else 40
         return gate_step(c, OUT / f"odd-{c['name']}.jsonl", [(f"odd, {n} answers", lambda: odd(OUT / f"odd-{c['name']}.jsonl", n))])
     {"run": run, "warm": lambda c: run(c, scored=False), "gates": gates, "longgates": lambda c: gates(c, long_only=True),
-     "refuse": refuse, "kld": kld}[cmd](c)
+     "refuse": refuse, "seedcheck": seedcheck, "kld": kld}[cmd](c)
 
 
 def check(args):
@@ -1259,6 +1508,10 @@ if __name__ == "__main__":
             print(n, end=" "); show_one(json.loads(l))
     elif cmd == "compare":
         compare(args)
+    elif cmd == "plan":
+        plan(args)
+    elif cmd == "noise":
+        noise(args)
     elif cmd == "check":
         check(args)
     elif cmd == "kldcompare":

@@ -19,9 +19,12 @@ Stop at the first step a candidate fails.
    changes. Never build or download while a window runs. Evidence: the config
    in `bench/out/configs/`.
 3. **Measure it in a window** by [the method](../bench/README.md#the-method).
-   For a new pack, run `kld:` first. Then run the current setup and the
-   candidate in turn, each at least twice (`window.sh` adds the unscored
-   warm-up), then `gates:` on the candidate, and `refuse:` for a new pack.
+   For a new pack, run `kld:` first. Write down the workload or mechanism
+   metric the change is for and the effect you expect, and get the runs an
+   arm from `bench.py plan EFFECT WORKLOAD`: 8 for 3% on `thinkdef`, 2 for
+   the plain step. Then run the current setup and the candidate in turn
+   that many times (`window.sh` adds the unscored warm-up), then `gates:`
+   on the candidate, and `refuse:` for a new pack.
    Read the verdict of `bench.py compare` and each gate's `PASS` or `FAIL`
    line. Evidence: rows in `bench/out/ledger.jsonl` and a line for each window
    in `bench/out/PLAN.md`, with each gate's result.
@@ -31,7 +34,7 @@ Stop at the first step a candidate fails.
    [production.md](production.md) and adds a draft
    [CHANGELOG.md](../CHANGELOG.md) entry. A rejection is a findings-only PR.
    The PR body states the one change, the window and its arms in run order,
-   each workload's ranges against the controls' and its noise row, the gates
+   each workload's ranges against the controls', its interval and MDE, the gates
    and KLD, any accepted trade, and the date of the upstream check.
 5. **Install it.** The user merges on GitHub. Then run
    `sh scripts/1-install.sh` and `sh scripts/3-services.sh`. Give the user

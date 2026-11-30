@@ -27,8 +27,8 @@ length. Older rows have only the median.
 | `follow` | First token of a follow-up at those sizes | 1 each | s |
 | `depth` | 300 greedy tokens behind 35.7K and 71.4K tokens, written 36K and 71K | 1 each | tok/s |
 
-Each workload's range and noise are in [Speed](../docs/production.md#speed).
-The run also records:
+Each workload's range is in [Speed](../docs/production.md#speed), and its
+noise in [the method](#the-method). The run also records:
 
 - the start-to-ready time;
 - `mem_peak`: the peaks of a 1 Hz sampler over the whole run, wired plus
@@ -37,7 +37,12 @@ The run also records:
   last request. Older rows' `wired_peak_gib` is wired memory after requests,
   not a peak;
 - `server`: from the server's log, the plain step from `[rounds]`, the
-  granted hot-cache budget, and the `[spec-stats]` lines summed;
+  granted hot-cache budget, and the `[spec-stats]` lines summed over the
+  run. From them come the mechanism metrics: `plain_step_ms` (the
+  `[rounds]` plain step, or the median `plain_ms`), `drafted_per_round` and
+  `copy_per_round` (tokens accepted per drafted round and per round copied
+  from the prompt), and `plain_share` (the share of decode ticks that
+  drafted nothing);
 - `prov`: the SHA-256 of the binary, of its `lib/` folder and of the pack's
   `config.json`, the harness commit and whether tracked files differ from it;
 - `env0` and `env1`: power, the full `pmset -g therm`, the load average, and
@@ -64,6 +69,7 @@ The other steps:
 | `odd:CONFIG[:N]` | Out-of-script characters in N coding answers (40 by default) at the server's default effort and sampling: a direct count of random tokens | `out/odd-NAME.jsonl` | ~40 min |
 | `grow:CONFIG:TARGET[:restart]` | One conversation grown by 50K-token turns of `out/corpus/grow.txt` to TARGET tokens (such as `720k`), with a decode probe each ~95K, then the needles planted in its first turn, a server restart and its next follow-up with `restart`, and a turn past `--ctx-size` that must be refused | `out/grow-NAME.jsonl` | hours |
 | `refuse:CONFIG` | How many of 12 borderline requests the pack declines | `out/refuse-NAME.jsonl` | ~5 min |
+| `seedcheck:CONFIG` | One `thinkdef` ask at the default effort and sampling, twice with a fixed `seed` and twice without. `honoured` when the seeded answers match and the others differ, `ignored`, `inconclusive` (all four match) or `rejected` (HTTP 4xx) | `out/seedcheck-NAME.jsonl` | ~2 min |
 | `kldref` | The release's reference logprobs, with mlx-lm | `out/kld/release.*.json` | ~10 min |
 
 Every gate row carries `pass` against its bound, and `why` when it fails. A
@@ -84,14 +90,56 @@ token. In older rows they are the time to the end of the answer.
 
 ## The method
 
-**The keep rule.** A gain counts when the candidate's lowest run beats every
-control's highest run on that workload, with at least two runs an arm. A
-loss counts when it exceeds about 3% or the workload's noise row in
-[Speed](../docs/production.md#speed), whichever is larger. A loss over the
-bar ships only as an accepted trade written before the PR opens.
+**The keep rule.** A metric's noise is its standard deviation over its
+mean across runs of one setup. With n1 and n2 runs an arm, the smallest
+change the runs resolve (MDE) is 2 × noise × √(1/n1 + 1/n2). A metric
+needs two runs an arm for a verdict.
 
-**Drafting changes.** Judge a change to drafting or verify on `thinkdef`, at
-the default effort with six or more asks and two or more runs an arm.
+- A **gain** counts when (a) a mechanism metric that the candidate's config
+  names in `targets` improves by more than its MDE, or (b) a tok/s
+  workload's candidate/control ratio has a 95% interval above 1. The
+  interval is a bootstrap over each arm's runs, widened to at least the
+  ratio ± MDE, since a bootstrap of a few runs is too narrow. Where both
+  arms ran the same prompts it pairs them: the ratio is the median over
+  prompts of the candidate's mean rate over the control's (`_med`), or total
+  tokens over total time (`_tot`).
+- A **loss** counts when a tok/s workload's median loss exceeds max(3%, its
+  MDE), or its interval lies wholly below 0.97.
+- The verdict is `KEEP` (a gain, no loss), `TRADE` (both: ships only as an
+  accepted trade written before the PR opens), `REJECT` (a loss, no gain)
+  or `NEUTRAL` (neither).
+
+The noise, from the 14 admitted panels of the r1 code (ledger A rows 74,
+75, 77 and 79, ledger B rows 12, 15, 17, 19, 21, 23, 24, 26, 27 and 29;
+the mechanism metrics from those runs' server logs), and the runs an arm
+that resolve 3% (`bench.py plan 3%`):
+
+| Metric | Noise | Runs an arm for 3% |
+|---|---|---|
+| `greedy_med`, `t1_med` | 1.1%, 0.9% | 2 |
+| `t1_tot` | 2.0% | 4 |
+| `edit_chars_med` | 2.5% | 6 |
+| `thinkdef_med`, `thinkdef_tot` | 2.9%, 2.6% | 8, 7 |
+| `think_med`, `think_tot` | 5.0%, 2.6% | 23, 7 |
+| `c2_aggregate`, `c4_aggregate` | 4.0%, 3.7% | 15, 13 |
+| `p3k_med`, `p10k_med`, `p30k_med` | 4.5%, 3.7%, 2.1% | 18, 13, 4 |
+| `depth_0`, `depth_1` | 2.5%, 1.5% | 6, 2 |
+| `plain_step_ms` | 0.5% | 2 |
+| `copy_per_round` | 1.1% | 2 |
+| `drafted_per_round` | 3.4% | 11 |
+| `plain_share` | 4.7% | 20 |
+
+At those runs a real 3% change passes about half the time; twice the runs
+make it about 80%. Split at random into two arms of the same setup, these
+panels show a false gain or loss on one given metric in 2-5% of
+comparisons, but on some metric in 13-22%, so judge the workload the
+change is for and say which before the window. Name a mechanism target in
+the config (`"targets": ["plain_step_ms"]`) when the change has one: it
+resolves a kernel change at 2 runs an arm where tok/s cannot.
+
+**Drafting changes.** Judge a change to drafting or verify on `thinkdef` at
+the default effort, with `drafted_per_round` or `plain_share` as its
+target, and size the window with `bench.py plan`.
 
 **A direct check.** Every window includes a check that observes what the
 candidate claims to change.
@@ -112,7 +160,7 @@ do it when you plan the window), or *(not yet)*.
 | A unique nonce opens each prefill, follow-up, depth, long-session, needle and growth prompt, so no cache hits | done |
 | Score each workload as the median of its prompts, and as total tokens over total time | done |
 | Warm up with one unscored full panel. The first scored run reads prompts slower in 9 of 10 windows | done: `window.sh` puts `warm:` of the first speed run's config first, unless a step already warms |
-| Alternate the current setup and the candidate, at least two runs an arm (A B A B) | by hand |
+| Alternate the current setup and the candidate (A B A B), with the runs an arm from `bench.py plan EFFECT WORKLOAD...` | by hand |
 | Apply the keep rule above, leaving out a run flagged `BACKUP_RUNNING`, `VIDEO_ENCODING` or `ON_BATTERY`, or started over the load bound | done: `bench.py compare` |
 | A verdict on every gate row, and a `PASS` or `FAIL` line for each gate | done |
 | The edit check takes exactly one code block equal to the expected file | done |
@@ -121,21 +169,28 @@ do it when you plan the window), or *(not yet)*.
 | Sample memory at 1 Hz: wired and compressed, swap, the server's footprint, GPU in-use memory | done |
 | Record the server's `[spec-stats]`, the granted cache budget, provenance (binary, libraries, pack config, harness commit, dirty flag) and the full `pmset -g therm` in each row | done |
 | A fresh `--prefix-cache-disk` folder for each run, deleted after | *(not yet)* |
-| Pair sampled prompts across runs and give a bootstrap interval. Today `thinkdef` replies stop at 2,048 tokens and ran 505-2,046 | *(not yet)* |
+| Pair sampled prompts across runs and give a bootstrap interval | done: `bench.py compare`. Pairing is by prompt only: the panel sends no `seed`, and `seedcheck:` tells whether mlx-serve would honour one |
 | A workload for each client's request profile (OpenCode now, pi when set up), each profile taken from mlx-serve's own request log line during a real session. Today only the `followtools` gate declares a tool, and no workload returns a tool result | *(not yet)* |
 | A greedy check with drafting on and off, for a change to drafting or verify | *(not yet)* |
 
 `bench.py compare CTRL... vs CAND...` takes ledger line numbers (`-1` is
 the last row, and `bench.py show` numbers them) or names (every row of that
-name, so only in a ledger of one window), and `--ledger FILE` for another
-ledger. For each metric it prints both arms' ranges, the candidate's median
-over each control, and `KEEP` (a gain counts), `REJECT` (a loss over the bar
-counts) or `-`. Start-to-ready shows as `info` and decides nothing, since a
-new build compiles its kernels at its first start. The last line is the
-verdict: `KEEP`, `TRADE` (a gain and a loss: ships only as an accepted
-trade), `REJECT` or `NEUTRAL` (neither, so only a direct check can justify
-the change). The noise bars are `NOISE` in `bench.py`, which `test_bench.py`
-checks against [Speed](../docs/production.md#speed).
+name, so only in a ledger of one window). `--ledger FILE` reads the rows
+after it from FILE, and `--effect 2%` sizes the runs for another change. For
+each metric it prints both arms' ranges, the median change, the ratio and
+its interval, the loss bar, the MDE at the runs given and the runs an arm
+that would resolve the effect, then `GAIN`, `LOSS`, `-`, or `info` for
+start-to-ready (a new build compiles its kernels at its first start) and
+for a mechanism metric the config does not target. A mechanism metric is
+compared only when both arms ran the same workloads. When a `seedcheck`
+file sits beside the ledger, it prints the newest one's verdict. The last
+line is the verdict.
+
+`bench.py plan EFFECT [WORKLOAD...]` prints the runs an arm that resolve
+EFFECT for each workload or metric, and the window's length in full panels.
+`bench.py noise ROW...` prints each metric's noise across rows of one
+setup: the source of `NOISE`'s tok/s rows in `bench.py`, which
+`test_bench.py` checks against the ledgers when `BENCH_EVIDENCE` is set.
 
 Until the client workloads exist, test a change to client behaviour by hand.
 Work on a real task in one OpenCode or pi session past 64K tokens of context.
@@ -162,6 +217,7 @@ harness reads the installed LaunchAgent for the rest, so
 | `conc` | The concurrency levels of `conc`, `[2, 4]` by default |
 | `depths` | The prompt sizes of `depth` in tokens, `[32000, 64000]` by default |
 | `drafting` | `false` to measure without the drafter, which skips the check that it loaded |
+| `targets` | The mechanism metrics the change is meant to move, such as `["plain_step_ms"]`, for the keep rule's gain (a) |
 | `name` | The name of the row and its files, the file's name by default |
 
 A key outside this table fails the window before production stops, and so
