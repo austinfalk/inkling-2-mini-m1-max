@@ -27,7 +27,7 @@ step. The server's scripts do not run there.
    Do not repeat an entry unless its "Reopen if" condition holds.
 4. [The candidate loop](docs/improving.md#the-candidate-loop) and
    [where a result goes](docs/improving.md#where-a-result-goes). Run the
-   loop's source checks at the start of each session.
+   loop's source checks (`sh bench/watch.sh`) at the start of each session.
 
 ## Rules
 
@@ -71,35 +71,49 @@ step. The server's scripts do not run there.
 Each names its check. Until a check exists, do it by hand.
 
 - **A missed upstream fix.** Upstream's sampler fix (#1350) merged while
-  windows ran on a build without it. Run the source checks at session start.
+  windows ran on a build without it. Check: `sh bench/watch.sh` at session
+  start.
 - **An unstated trade.** r1 lost 3.4% of sampled decode while its text said
   "1-3%". Write the trade down before the PR opens.
 - **A cold first run.** A window's first scored run reads prompts slower.
-  Run one extra control first and discard it.
+  Check: `window.sh` runs an unscored `warm:` step first.
 - **A fix with no direct check of its claim.** The sampler fix's window
   checked only speed and greedy output. A count of random tokens, added
   late, showed the bug absent here, so the fix was not carried. Observe what
-  the candidate claims to change in every window.
-- **No drafter.** A window was void because DFlash 2 never loaded. Read the
-  server log for the drafter and its round timing. Check: `bench.py` fails a
-  run with drafting off *(not yet)*.
+  the candidate claims to change in every window. For random tokens: the
+  `odd` gate and the `ODD:` flag.
+- **No drafter.** A window was void because DFlash 2 never loaded. Check:
+  `bench.py` fails a step whose server log shows no drafter or no round
+  timing.
 - **A pin bump rejected for the wrong cause.** 26.11.4 lowered the
   [command-buffer split](docs/findings.md#this-repos-patch). Bisect a
   slowdown before you reject a bump.
-- **Noise read as a result.** Reasoning varies by about 10%, so judge a
-  drafting change by [the method](bench/README.md#the-method). Check:
-  `bench.py compare` *(not yet)*.
+- **Noise read as a result.** Reasoning at the default effort varies 2.9% a
+  run, so two runs an arm resolve only about 6%, and the old keep rule
+  (lowest candidate over highest control) let no real 2-4% gain show.
+  Judged on any of 19 metrics, a neutral change also showed a false gain
+  or loss on one of them in 13-22% of same-setup splits. Check: a
+  candidate config declares its `targets` before the window (`bench.py
+  check` warns), only a target's gain counts, a lone weak loss elsewhere
+  asks for a rerun (`CONFIRM`), `bench.py plan` sizes the window, and
+  `compare` prints each metric's interval and minimum detectable effect
+  ([the method](bench/README.md#the-method)).
 - **A loaded machine.** A run started under high load entered a median.
-  Discard it. Check: a load bound in `bench.py` *(not yet)*.
+  Check: a step waits for the load average to fall under 4, and `compare`
+  leaves out an older row that started over it.
 - **A repetitive corpus.** Long sessions grown from `.zig-cache` overstated
-  decode at depth. Grow them from the pinned corpus.
+  decode at depth. Check: `grow:` reads only the pinned `grow.txt`.
 - **A false peak.** Wired memory was read after the requests, once after an
-  out-of-memory error. Report it as "after requests". Check: a 1 Hz sampler
-  *(not yet)*.
-- **An unread gate.** "Smoke OK" was logged while every needle failed. Read
-  each gate row. Check: gate verdicts *(not yet)*.
+  out-of-memory error, and swap left from days earlier was read as
+  swapping. Check: a 1 Hz sampler records `mem_peak`, with
+  `swapped_out_mib` for what the run wrote to swap.
+- **An unread gate.** "Smoke OK" was logged while every needle failed.
+  Check: each gate row has a verdict, and a failed gate fails its step.
 - **Retries on a 4xx.** A 404 at start cost 30 minutes of retries. Check:
-  `serve()` stops on an HTTP 4xx *(not yet)*.
+  `serve()` stops on an HTTP 4xx.
+- **A typo in a step.** A failed step stops the window, so a bad config
+  would cost a window. Check: `window.sh` checks every config before
+  production stops.
 
 ## Scripts
 
@@ -119,7 +133,8 @@ Each names its check. Until a check exists, do it by hand.
 - Before you commit, run what CI runs:
 
   ```sh
-  shellcheck -x -s sh scripts/*.sh config/*.sh
+  shellcheck -x -s sh scripts/*.sh config/*.sh bench/*.sh
+  python3 bench/test_bench.py
   sh scripts/check-patch.sh
   sh scripts/check-public.sh
   ```

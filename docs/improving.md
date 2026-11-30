@@ -9,7 +9,7 @@ change, a flag, a pack or a draft model. The harness is in
 Stop at the first step a candidate fails.
 
 1. **Pick a candidate.** Take a new upstream revision from [checking the
-   sources](#checking-the-sources) (`bench/watch.sh` *(not yet)*), or the top
+   sources](#checking-the-sources) (`sh bench/watch.sh`), or the top
    item in [open levers](production.md#open-levers). Rerun an entry of [tried
    and rejected](findings.md#tried-and-rejected) only when its "Reopen if"
    condition holds. Evidence: the queue in `NEXT.md`.
@@ -19,18 +19,23 @@ Stop at the first step a candidate fails.
    changes. Never build or download while a window runs. Evidence: the config
    in `bench/out/configs/`.
 3. **Measure it in a window** by [the method](../bench/README.md#the-method).
-   For a new pack, run `kld:` first. Then run one unscored control, the current
-   setup and the candidate in turn, each at least twice, then `gates:` on the
-   candidate, and `refuse:` for a new pack. Evidence: rows in
-   `bench/out/ledger.jsonl` and a line for each window in `bench/out/PLAN.md`,
-   with each gate's result.
+   For a new pack, run `kld:` first. Declare the workload or mechanism
+   metric the change is for in the config's `targets`, write down the effect
+   you expect, and get the runs an
+   arm from `bench.py plan EFFECT WORKLOAD`: 8 for 3% on `thinkdef`, 2 for
+   the plain step. Then run the current setup and the candidate in turn
+   that many times (`window.sh` adds the unscored warm-up), then `gates:`
+   on the candidate, and `refuse:` for a new pack.
+   Read the verdict of `bench.py compare` and each gate's `PASS` or `FAIL`
+   line. Evidence: rows in `bench/out/ledger.jsonl` and a line for each window
+   in `bench/out/PLAN.md`, with each gate's result.
 4. **Open a PR.** Write or update the decision's section in
    [findings](findings.md), with ranges, the run count and a verdict line
    (Kept, Rejected, Accepted trade or Not adopted). An adoption also updates
    [production.md](production.md) and adds a draft
    [CHANGELOG.md](../CHANGELOG.md) entry. A rejection is a findings-only PR.
    The PR body states the one change, the window and its arms in run order,
-   each workload's ranges against the controls' and its noise row, the gates
+   each workload's ranges against the controls', its interval and MDE, the gates
    and KLD, any accepted trade, and the date of the upstream check.
 5. **Install it.** The user merges on GitHub. Then run
    `sh scripts/1-install.sh` and `sh scripts/3-services.sh`. Give the user
@@ -46,7 +51,7 @@ again before you compare it with older numbers.
 | Place | Holds | Tracked |
 |---|---|---|
 | `bench/out/ledger.jsonl` | One raw row for each speed run | No |
-| `bench/out/gates-NAME.jsonl`, `refuse-NAME.jsonl`, `kld/` | Gate, refusal and KLD output | No |
+| `bench/out/gates-NAME.jsonl`, `odd-NAME.jsonl`, `grow-NAME.jsonl`, `refuse-NAME.jsonl`, `kld/` | Gate, growth, refusal and KLD output, each gate row with its verdict | No |
 | `bench/out/PLAN.md` | A timestamped log: each window, its steps, each gate's result, and why | No |
 | `NEXT.md` | This machine's state, the baseline panel and the queue | No |
 | `docs/findings.md` | Each decision with ranges, run counts and a verdict | Yes |
@@ -59,8 +64,9 @@ their `argv` holds home directory paths.
 
 ## Checking the sources
 
-Run these from the repository's folder, and compare each line with [the
-pins](production.md#pins):
+Run `sh bench/watch.sh` from the repository's folder. It prints each source
+below against [the pins](production.md#pins) and marks a new revision `NEW`,
+from these calls:
 
 ```sh
 . scripts/pins.sh
@@ -68,13 +74,13 @@ for r in thinkingmachines/Inkling-2-Mini incoai/Inkling-2-Mini-DFlash2 AtomicCha
 	curl -s "https://huggingface.co/api/models/$r" | jq -r '"\(.id) \(.sha) \(.lastModified)"'
 done
 gh release list -R ddalcu/mlx-serve -L 3
-gh api "repos/ddalcu/mlx-serve/compare/$MLX_SERVE_COMMIT...main" --jq '.commits[] | "\(.sha[:8]) \(.commit.message | split("\n")[0])"' | grep -i -E 'fix|inkling|sampl|m1'
+gh api "repos/ddalcu/mlx-serve/compare/$MLX_SERVE_COMMIT...main" --jq '.commits[] | "\(.sha[:8]) \(.commit.message | split("\n")[0])"' | grep -i -E 'fix|inkling|sampl|m1|spec'
 gh api repos/namp/mlx-serve-inkling2-m1/commits --jq '.[:3][] | "\(.sha[:8]) \(.commit.committer.date) \(.commit.message | split("\n")[0])"'
 for r in paperniuk/splash incoai/splash; do gh release list -R "$r" -L 2; done
 ```
 
-A new AtomicChat commit counts only if the LoRA file changed. Compare
-`config/adapter-source.sha256` with the `lfs.oid` that
+A new AtomicChat commit counts only if the LoRA file changed, so `watch.sh`
+also compares `config/adapter-source.sha256` with the `lfs.oid` that
 `https://huggingface.co/api/models/AtomicChat/Inkling-2-Mini-Uncensored-GGUF/tree/main`
 lists for `Inkling-2-Mini-Uncensored-LoRA.gguf`. An upstream fix to Inkling,
 sampling or M1 after the pin goes into the `NEXT.md` queue before a release

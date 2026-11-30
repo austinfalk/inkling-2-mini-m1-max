@@ -3,6 +3,9 @@
 
 - gate.txt: this repo's own files at GATE_COMMIT, joined, repeated to 1.5 MB. The prompts for prefill, follow-ups,
   depth and the needles are cut from it.
+- grow.txt: mlx-serve's own source at UPSTREAM_COMMIT, every tracked file with a GROW_EXT suffix outside a dot
+  folder, sorted by path, each under a `=== path ===` header: about 37 MB of distinct text, which `grow` feeds to a
+  conversation 50K tokens a turn. A build tree is no substitute: its sorted dot folders put .zig-cache first.
 - kld/: the eight files upstream's tests/inkling2_kld.py reads, from mlx-serve at UPSTREAM_COMMIT with this repo's
   two patches as of PATCH_COMMIT applied. inkling2_kld.py refuses a corpus that changed between two runs, so the
   texts stay pinned while the repo moves on.
@@ -26,10 +29,18 @@ UPSTREAM_COMMIT = "2fe9be8"
 PATCH_COMMIT = "7f56c5d"
 KLD_FILES = ["docs/reference.md", "src/plugins/inkling2/kernels.zig", "CHANGELOG.md", "tests/convert_inkling2.py",
              "app/CLAUDE.md", "README.md", "src/host/chat/AGENTS.md", "docs/recipes/add-a-model.md"]
+GROW_EXT = (".zig", ".md", ".py", ".metal", ".c", ".h", ".cpp")
 
 
 def git(repo, *args, **kw):
     return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, **kw).stdout
+
+
+def source_text(root):
+    """Every GROW_EXT file under root outside a dot folder, sorted by path, each under a header."""
+    files = sorted(p for p in root.rglob("*") if p.is_file() and p.suffix in GROW_EXT
+                   and not any(part.startswith(".") for part in p.relative_to(root).parts))
+    return "".join(f"\n=== {p.relative_to(root)} ===\n" + p.read_text(errors="replace") for p in files)
 
 
 def main():
@@ -41,6 +52,7 @@ def main():
         t = Path(tmp)
         tar = git(SRC, "archive", UPSTREAM_COMMIT)
         subprocess.run(["tar", "-x", "-C", tmp], input=tar, check=True)
+        (OUT / "grow.txt").write_text(source_text(t))
         for p in ("inkling2-m1.patch", "inkling2-m1-speed.patch"):
             diff = git(REPO, "show", f"{PATCH_COMMIT}:patches/{p}")
             subprocess.run(["patch", "-s", "-p1", "-d", tmp], input=diff, check=True, stdout=subprocess.DEVNULL)

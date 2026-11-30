@@ -1,27 +1,53 @@
 #!/bin/sh
 # A measuring window: stop the production server, run each step in turn on
-# :8001, then start production again, even when a step fails.
+# :8001, then start production again. A step that fails stops the window,
+# and production comes back either way.
 #
 #   sh bench/window.sh NAME STEP...            in this shell
 #   sh bench/window.sh --detach NAME STEP...   as a launchd job, so it
 #                                              survives the terminal closing
 #
-# A STEP is a config (a speed run), or CMD:CONFIG with CMD one of gates,
-# longgates, refuse, kld, or kldref alone. Example, a candidate between two
-# controls:
+# A STEP is a config (a speed run), CMD:CONFIG with CMD one of warm, gates,
+# longgates, odd, refuse, seedcheck or kld, grow:CONFIG:TARGET[:restart], or kldref
+# alone. Each config is checked (it exists, its keys are known) before
+# production stops. A path resolves against the folder you call from, then
+# bench/. Example, a warm-up and a candidate between controls:
 #
-#   sh bench/window.sh --detach kv4 configs/control.json \
-#       configs/kv4.json configs/control.json
+#   sh bench/window.sh --detach kv4 warm:configs/control.json \
+#       configs/control.json configs/kv4.json configs/control.json configs/kv4.json
 #
 # The log is bench/out/logs/window-NAME.log. If the window dies with the
 # server stopped, start it again with: sh scripts/3-services.sh
+caller=$(pwd)
 cd "$(dirname "$0")" || exit 1
 H=$(pwd)
 mkdir -p out/logs
 
+detach=no
 if [ "${1:-}" = --detach ]; then
+	detach=yes
 	shift
-	name=$1
+fi
+if [ $# -lt 2 ]; then
+	echo "usage: sh bench/window.sh [--detach] NAME STEP..."
+	exit 2
+fi
+name=$1
+shift
+steps=$(python3 bench.py check --from "$caller" "$@") || {
+	echo "window $name not started: production still runs"
+	exit 1
+}
+nl='
+'
+set -f
+IFS=$nl
+# shellcheck disable=SC2086 # one resolved step a line
+set -- $steps
+unset IFS
+set +f
+
+if [ $detach = yes ]; then
 	L=com.llmserver.bench-window
 	P=$H/out/logs/$L.plist
 	launchctl bootout "gui/$(id -u)/$L" 2>/dev/null
@@ -29,7 +55,7 @@ if [ "${1:-}" = --detach ]; then
 	{
 		printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
 		printf '<plist version="1.0"><dict><key>Label</key><string>%s</string><key>ProgramArguments</key><array>' "$L"
-		printf '<string>/bin/sh</string><string>%s/window.sh</string>' "$H"
+		printf '<string>/bin/sh</string><string>%s/window.sh</string><string>%s</string>' "$H" "$name"
 		for a in "$@"; do printf '<string>%s</string>' "$a"; done
 		# Interactive, like production's LaunchAgent: launchd throttles other jobs.
 		printf '</array><key>WorkingDirectory</key><string>%s</string><key>RunAtLoad</key><true/><key>ProcessType</key><string>Interactive</string>' "$H"
@@ -41,17 +67,18 @@ if [ "${1:-}" = --detach ]; then
 	exit
 fi
 
-name=$1
-shift
 D=gui/$(id -u)
 L=com.llmserver.mlx-serve
 P=$HOME/Library/LaunchAgents/$L.plist
-mkdir out/window.lock 2>/dev/null || {
-	echo "another window holds bench/out/window.lock"
+# One lock for the machine, not the checkout: a window run from a worktree must block one run from main.
+LOCK=$HOME/.mlx-serve/window.lock
+mkdir -p "$HOME/.mlx-serve"
+mkdir "$LOCK" 2>/dev/null || {
+	echo "another window holds $LOCK"
 	exit 1
 }
 restore() {
-	rmdir out/window.lock
+	rmdir "$LOCK"
 	python3 bench.py stop
 	launchctl bootstrap "$D" "$P" 2>/dev/null || {
 		sleep 3
@@ -76,13 +103,15 @@ while launchctl print "$D/$L" >/dev/null 2>&1 && [ $n -lt 60 ]; do
 done
 while pgrep -x mlx-serve >/dev/null; do sleep 1; done
 sleep 5
-for s in "$@"; do
+while [ $# -gt 0 ]; do
+	s=$1
+	shift
 	echo "$(date +%T) step $s"
-	case $s in
-	kldref) python3 bench.py kldref ;;
-	gates:* | longgates:* | refuse:* | kld:*) python3 bench.py "${s%%:*}" "${s#*:}" ;;
-	*) python3 bench.py run "$s" ;;
-	esac || echo "$(date +%T) FAIL $s"
+	if ! python3 bench.py step "$s"; then
+		echo "$(date +%T) FAIL $s"
+		[ $# -eq 0 ] || echo "$(date +%T) window $name stopped; not run: $*"
+		exit 1
+	fi
 	sleep 10
 done
 echo "$(date +%T) WINDOW_DONE $name"

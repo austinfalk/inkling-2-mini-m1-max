@@ -15,7 +15,9 @@ MLX_SERVE_COMMIT=45df50e9adf7975bf31ee198c7440ec511c6162e
 # patches/inkling2-m1.patch is namp/mlx-serve-inkling2-m1's change to src/,
 # `git diff 45df50e9 de6fddb2 -- src`: namp's rebase onto this tag.
 # patches/inkling2-m1-speed.patch is this repo's change on top of it
-# (docs/findings.md, "This repo's patch").
+# (docs/findings.md, "This repo's patch"). bench/watch.sh compares namp's
+# newest commit with this one.
+NAMP_PATCH_COMMIT=de6fddb2671458a8818fb4ae3b4862e08b4ad9d0
 
 # Zig, which upstream's scripts/fetch-zig.sh downloads without a checksum.
 # 1-install.sh downloads and checks it first, so fetch-zig.sh finds it staged.

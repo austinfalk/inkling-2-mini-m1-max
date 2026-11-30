@@ -10,8 +10,9 @@ rebase](#mlx-serve-26114-with-namps-rebase).
 
 Every verdict uses the [keep rule](../bench/README.md#the-method), whose
 *(not yet)* rows are the harness's known limits. A window that ran one run an
-arm (A B A) says so. Each workload's noise is the Spread column of
-[Speed](production.md#speed).
+arm (A B A) says so. Verdicts before 2026-11-30 used the older rule: the
+candidate's lowest run over every control's highest, with a loss bar of
+the Spread column of [Speed](production.md#speed).
 
 A number is *measured* unless labelled, cited as window, date and ledger
 rows, or "raw data not kept" from before the ledger. *Inferred* shows its

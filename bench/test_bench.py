@@ -1,0 +1,704 @@
+import contextlib
+import io
+#!/usr/bin/env python3
+"""Tests for the harness's pure parts: config and step checks, log parsing, gate verdicts, the keep rule, the
+edit check, the nonce and the growth corpus. No server, no GPU, standard library only.
+
+  python3 bench/test_bench.py
+
+With BENCH_EVIDENCE set to a folder holding a window's saved logs/ and gates-*.jsonl, it also checks the parsers
+against those files.
+"""
+import json, os, re, statistics, subprocess, sys, tempfile, time, unittest, warnings
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import bench as b  # noqa: E402
+import corpus  # noqa: E402
+
+# A production boot, cut from a server log: the drafter loads and --warmup-full times its rounds.
+BOOT_OK = """\
+mlx-serve 26.11.4-dev-final5 (MLX 0.32.5)
+[args] drafter: <none>
+[preflight] drafter ~0.49 GB at ~/.mlx-serve/models/local/pack-df2/drafter
+[inkling2-dflash2] loaded ~/.mlx-serve/models/local/pack-df2/drafter: layers=5 block=8 tree_w1=8 window=2048 bits=8
+[plugin] inkling2: the drafter at ~/.mlx-serve/models/local/pack-df2/drafter needs the plugin's trunk_weight and layer capture: served without it
+Warmup complete (2335 ms).
+  spec=dspark (stochastic; inkling2_loop native draft stages, block=8)
+[rounds] plain step 19.4 ms; a round by its drafts: copied 21.0/35.1; drafted 27.4/41.6
+Model ready (loaded on inference thread).
+Hot prefix cache: ENABLED (capacity=32, mem-cap=9200.1 MB) [hybrid: SSM checkpoints]
+  [spec-stats] mode=dspark attempts=1 accepts=0 avg_per_round=0.00 stage_rounds=1 copy_rounds=0 copy_drafted=0 copy_accepted=0 group_rounds=0
+  [spec-stats] dspark rounds: plain_ticks=0 plain_ms=19.37 acc=0.90 acc_pos= rows_hist=1:1
+  [spec-stats] mode=dspark attempts=87 accepts=219 avg_per_round=2.52 stage_rounds=87 copy_rounds=0 copy_drafted=0 copy_accepted=0 group_rounds=0
+  [spec-stats] dspark rounds: plain_ticks=72 plain_ms=19.37 acc=0.88 acc_pos=0.82/0.80 rows_hist=1:9,8:34
+"""
+# The void window's boot: the drafter's folder is found, but it never loads and no round is timed.
+BOOT_NODRAFT = """\
+mlx-serve 26.11.4-dev-namp4s3 (MLX 0.32.5)
+[args] drafter: <none>
+[preflight] drafter ~0.49 GB at ~/.mlx-serve/models/local/pack-df2/drafter
+[plugin] inkling2: the drafter at ~/.mlx-serve/models/local/pack-df2/drafter needs the plugin's trunk_weight and layer capture: served without it
+Warmup complete (1105 ms).
+Model ready (loaded on inference thread).
+Hot prefix cache: ENABLED (capacity=32, mem-cap=16384.0 MB) [hybrid: SSM checkpoints]
+"""
+
+
+class Logs(unittest.TestCase):
+    def test_drafting_on(self):
+        self.assertEqual(b.drafting_problems(BOOT_OK, warmup_full=True), [])
+
+    def test_no_drafter_fails(self):
+        p = b.drafting_problems(BOOT_NODRAFT, warmup_full=True)
+        self.assertEqual(len(p), 2)
+        self.assertIn("drafter did not load", p[0])
+        self.assertIn("round timing", p[1])
+
+    def test_rounds_only_with_warmup_full(self):
+        no_rounds = "\n".join(l for l in BOOT_OK.splitlines() if not l.startswith("[rounds]"))
+        self.assertEqual(b.drafting_problems(no_rounds, warmup_full=False), [])
+        self.assertEqual(len(b.drafting_problems(no_rounds, warmup_full=True)), 1)
+
+    def test_server_stats(self):
+        s = b.server_stats(BOOT_OK)
+        self.assertEqual(s["plain_step_ms"], 19.4)
+        self.assertEqual(s["hot_cache_mb"], 9200.1)
+        self.assertEqual(s["spec"]["requests"], 2)
+        self.assertEqual((s["spec"]["rounds"], s["spec"]["accepted"]), (88, 219))
+        self.assertEqual(s["spec"]["accepted_per_round"], 2.49)
+        self.assertEqual(s["spec"]["plain_ticks"], 72)
+        self.assertEqual(s["spec"]["modes"], ["dspark"])
+        self.assertEqual(b.scores({"server": s}), {"plain_step_ms": 19.4, "drafted_per_round": 2.489, "plain_share": 0.45})
+
+    def test_mechanism_without_rounds_line(self):
+        """Without --warmup-full's [rounds] line, the plain step is the median of the requests' plain_ms."""
+        no_rounds = "\n".join(l for l in BOOT_OK.splitlines() if not l.startswith("[rounds]"))
+        self.assertEqual(b.scores({"server": b.server_stats(no_rounds)})["plain_step_ms"], 19.37)
+
+    def test_a_run_without_the_sampler_prints(self):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            b.show_one({"name": "x", "flags": [], "mem_peak": {"sampler": "off"}})
+        self.assertIn("peak=off", out.getvalue())
+
+    def test_memory_parsers(self):
+        vm = ("Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 342180.\n"
+              "Pages wired down:                            1693418.\nPages occupied by compressor:   86499.\n")
+        self.assertAlmostEqual(b.parse_vm_stat(vm), (1693418 + 86499) * 16384 / 2**30, places=2)
+        self.assertEqual(b.parse_swapouts(vm + "Swapouts:                                    1171383.\n"), 1171383 / 64)
+        self.assertEqual(b.parse_swap("vm.swapusage: total = 3072.00M  used = 2279.81M  free = 792.19M  (encrypted)"), 2.23)
+        self.assertEqual(b.parse_footprint("zsh [56581]: 64-bit    Footprint: 1936 KB (16384 bytes per page)"), 0.0)
+        self.assertEqual(b.parse_footprint("mlx-serve [1]: 64-bit    Footprint: 17 GB (16384 bytes per page)"), 17.0)
+        self.assertEqual(b.parse_ioreg('"Alloc system memory"=28035940352,"In use system memory"=24794710016'), 23.09)
+        self.assertIsNone(b.parse_ioreg(""))
+
+    @unittest.skipUnless(os.environ.get("BENCH_EVIDENCE"), "set BENCH_EVIDENCE to a window's folder")
+    def test_saved_logs(self):
+        """Every boot of a window run with --warmup-full and DFlash 2 passes; every boot of the void no-drafter
+        window (b3-nodraft) fails. Logs append boot after boot, each opening with the version line."""
+        logs = Path(os.environ["BENCH_EVIDENCE"]) / "logs"
+        seen = 0
+        for name, good in (("final5.log", True), ("f5-ctl.log", True), ("lc720.log", True), ("b3-nodraft.log", False)):
+            if not (logs / name).exists():
+                continue
+            boots = re.split(r"(?m)^(?=mlx-serve \d)", (logs / name).read_text(errors="replace"))[1:]
+            for i, boot in enumerate(boots):
+                with self.subTest(log=name, boot=i):
+                    seen += 1
+                    self.assertEqual(b.drafting_problems(boot, warmup_full=True) == [], good)
+                    if good:
+                        s = b.server_stats(boot)
+                        self.assertTrue(s["plain_step_ms"] and s["hot_cache_mb"] and s["spec"]["rounds"])
+                        sp = s["spec"]
+                        self.assertEqual(sp["rounds"], sp["drafted_rounds"] + sp["copy_rounds"])
+                        if sp["requests"] == 46:  # a full speed panel: every mechanism metric, in its range
+                            m = b.scores({"server": s})
+                            self.assertTrue(15 < m["plain_step_ms"] < 25 and 2.3 < m["drafted_per_round"] < 2.9
+                                            and 13 < m["copy_per_round"] < 15 and 0.5 < m["plain_share"] < 0.8, m)
+        self.assertGreater(seen, 0)
+        if (logs / "f5-ctl.log").exists():  # ledger B row 15, the first f5-ctl panel
+            boot = re.split(r"(?m)^(?=mlx-serve \d)", (logs / "f5-ctl.log").read_text(errors="replace"))[1]
+            self.assertEqual(b.scores({"server": b.server_stats(boot)}),
+                             {"plain_step_ms": 19.2, "drafted_per_round": 2.553, "copy_per_round": 14.099,
+                              "plain_share": 0.616})
+
+
+class Steps(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = Path(self.tmp.name)
+        (self.d / "good.json").write_text('{"set": {"--kv-quant": "4"}, "workloads": ["greedy"]}')
+        (self.d / "typo.json").write_text('{"sett": {"--kv-quant": "4"}}')
+        (self.d / "badbin.json").write_text('{"bin": "/nonexistent/mlx-serve"}')
+        (self.d / "badwl.json").write_text('{"workloads": ["greedy", "decode"], "set": {"kv-quant": "4"}}')
+        (self.d / "notjson.json").write_text('{"set": ')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_configs(self):
+        self.assertEqual(b.check_config(self.d / "good.json"), [])
+        self.assertIn("unknown key 'sett'", b.check_config(self.d / "typo.json")[0])
+        self.assertIn("does not exist", b.check_config(self.d / "badbin.json")[0])
+        errs = b.check_config(self.d / "badwl.json")
+        self.assertTrue(any("unknown workload 'decode'" in e for e in errs))
+        self.assertTrue(any("name flags" in e for e in errs))
+        self.assertEqual(len(b.check_config(self.d / "notjson.json")), 1)
+        (self.d / "target.json").write_text('{"targets": ["plain_step_ms", "speed"]}')
+        self.assertEqual(b.check_config(self.d / "target.json"),
+                         [f"{self.d / 'target.json'}: unknown target 'speed' (known: {', '.join(b.TARGETS)})"])
+
+    def test_parse_step(self):
+        self.assertEqual(b.parse_step("configs/control.json"), ("run", "configs/control.json", []))
+        self.assertEqual(b.parse_step("gates:c.json"), ("gates", "c.json", []))
+        self.assertEqual(b.parse_step("grow:c.json:720k:restart"), ("grow", "c.json", ["720k", "restart"]))
+        self.assertEqual(b.parse_step("kldref"), ("kldref", None, []))
+        self.assertEqual(b.parse_target("720k"), 720000)
+        self.assertIsNone(b.parse_target("big"))
+
+    def test_resolution(self):
+        """A path resolves against the caller's folder first, then bench/."""
+        s, errs = b.check_step("good.json", [self.d, HERE])
+        self.assertEqual((s, errs), (f"run:{(self.d / 'good.json').resolve()}", []))
+        s, errs = b.check_step("warm:configs/control.json", [self.d, HERE])
+        self.assertEqual((s, errs), (f"warm:{HERE / 'configs' / 'control.json'}", []))
+        self.assertIn("no config", b.check_step("gates:missing.json", [self.d, HERE])[1][0])
+
+    def test_step_arguments(self):
+        ok = lambda s: b.check_step(s, [self.d])[1] == []
+        self.assertTrue(ok("grow:good.json:720000"))
+        self.assertTrue(ok("grow:good.json:720k:restart"))
+        self.assertFalse(ok("grow:good.json"))
+        self.assertFalse(ok("grow:good.json:720k:reboot"))
+        self.assertTrue(ok("odd:good.json:12"))
+        self.assertTrue(ok("seedcheck:good.json"))
+        self.assertFalse(ok("seedcheck:good.json:3"))
+        self.assertFalse(ok("odd:good.json:x"))
+        self.assertFalse(ok("gates:good.json:extra"))
+        self.assertFalse(ok("gates:typo.json"))
+
+    def test_check_command(self):
+        """`bench.py check` prints the resolved steps, or fails with every problem and prints none."""
+        run = lambda *a: subprocess.run([sys.executable, str(HERE / "bench.py"), "check", "--from", str(self.d), *a],
+                                        capture_output=True, text=True)
+        good = (self.d / "good.json").resolve()
+        r = run("good.json", "kldref", "gates:good.json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"warning: {good} changes production and declares no `targets`", r.stderr)
+        self.assertEqual(r.stdout.splitlines(), [f"warm:{good}", f"run:{good}", "kldref", f"gates:{good}"])
+        (self.d / "aimed.json").write_text('{"set": {"--kv-quant": "4"}, "targets": ["thinkdef_med"]}')
+        r = run("configs/control.json", "aimed.json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("warning", r.stderr)
+        r = run("warm:good.json", "good.json")
+        self.assertEqual(r.stdout.splitlines(), [f"warm:{good}", f"run:{good}"])
+        r = run("kld:good.json", "gates:good.json")
+        self.assertEqual(r.stdout.splitlines(), [f"kld:{good}", f"gates:{good}"])
+        self.assertNotIn("warning", r.stderr)
+        r = run("good.json", "typo.json", "missing.json")
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.stdout, "")
+        self.assertIn("unknown key 'sett'", r.stderr)
+        self.assertIn("no config missing.json", r.stderr)
+
+    def test_tracked_configs_pass(self):
+        for f in sorted((HERE / "configs").glob("*.json")):
+            with self.subTest(config=f.name):
+                self.assertEqual(b.check_config(f), [])
+
+
+class Prompts(unittest.TestCase):
+    def test_nonce_opens_each_prompt(self):
+        a, c = b.fresh("same text"), b.fresh("same text")
+        self.assertNotEqual(a[:24], c[:24])
+        self.assertTrue(a.startswith("Session ") and a.endswith(". same text"))
+
+    def test_plant(self):
+        body = "\n".join(f"line {i}" for i in range(1000))
+        codes = ["AAAA1111", "BBBB2222", "CCCC3333"]
+        out = b.plant(body, codes)
+        at = [out.index(f"The secret code number {i + 1} is {c}.") / len(out) for i, c in enumerate(codes)]
+        self.assertEqual(at, sorted(at))
+        self.assertTrue(0.05 < at[0] < 0.15 and 0.45 < at[1] < 0.55 and 0.85 < at[2] < 0.95)
+
+    def test_edit_check(self):
+        want = "#!/bin/sh\nhalt_job() { :; }\n"
+        one = f"```sh\n{want}```"
+        self.assertTrue(b.edit_ok(one, want))
+        self.assertTrue(b.edit_ok(f"Here it is:\n\n{one}\n", want))
+        self.assertFalse(b.edit_ok(one + "\n\n" + one, want))  # a doubled reply
+        self.assertFalse(b.edit_ok(f"```sh\n{want}extra\n```", want))
+        self.assertFalse(b.edit_ok(want, want))
+
+    def test_odd_characters(self):
+        self.assertEqual(b.ODD.findall("def f(x):\n    return x  # O(1), naïve, café, — “quoted” → ok"), [])
+        self.assertEqual(len(b.ODD.findall("return 结果 or значение or λ")), 2 + 8 + 1)
+
+    def test_growth_corpus(self):
+        """grow.txt holds tracked source only: no dot folder such as .zig-cache, sorted, each file once."""
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            for p, s in {".zig-cache/o/x.zig": "cached", "src/b.zig": "const b = 1;", "a.md": "# A",
+                         "src/c.txt": "skip", "src/.hidden/d.py": "hidden", "lib/e.h": "int e;"}.items():
+                (t / p).parent.mkdir(parents=True, exist_ok=True)
+                (t / p).write_text(s)
+            text = corpus.source_text(t)
+            self.assertEqual(re.findall(r"=== (.*) ===", text), ["a.md", "lib/e.h", "src/b.zig"])
+            self.assertNotIn("cached", text)
+
+
+# A stand-in for mlx-serve: it prints a boot log, answers /health, and streams one canned reply whose shape the
+# MODE argument picks. It listens on the port it is given, never 8000 or 8001.
+FAKE = r"""
+import json, random, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+port, mode, boot = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+print(open(boot).read(), flush=True)
+EVENTS = {"ok": [{"choices": [{"delta": {"content": "Hi"}}]}, {"choices": [{"delta": {}, "finish_reason": "length"}]}],
+          "error-event": [{"choices": [{"delta": {"content": "Hi"}}]}, {"error": {"message": "GenerationOutOfMemory"}}],
+          "no-finish": [{"choices": [{"delta": {"content": "Hi"}}]}],
+          "finish-error": [{"choices": [{"delta": {"content": "Hi"}}]}, {"choices": [{"delta": {}, "finish_reason": "error"}]}]}
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+    def do_GET(self):
+        self.send_response(200); self.end_headers(); self.wfile.write(b"ok")
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if mode == "404":
+            self.send_response(404); self.end_headers(); return
+        self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
+        sampled = random.Random(body["seed"]) if mode == "seed" and "seed" in body else random
+        events = EVENTS.get(mode, EVENTS["ok"])
+        if mode.startswith("seed"):  # a sampled answer: the same under one seed only where the mode honours it
+            events = [{"choices": [{"delta": {"content": str(sampled.random())}}]}, EVENTS["ok"][1]]
+        for e in events:
+            self.wfile.write(b"data: " + json.dumps(e).encode() + b"\n\n")
+        self.wfile.write(b"data: [DONE]\n\n")
+HTTPServer(("127.0.0.1", port), H).serve_forever()
+"""
+
+
+class Clock:
+    """time, with every wait cut to 50 ms."""
+    monotonic, strftime = time.monotonic, time.strftime
+    sleep = staticmethod(lambda s: time.sleep(min(s, 0.05)))
+
+
+class FakeTok:
+    def count(self, s):
+        return len(s.split())
+
+
+@unittest.skipUnless(sys.platform == "darwin", "serve() and the sampler read macOS tools")
+class Server(unittest.TestCase):
+    """serve() and chat() against the stand-in: what a boot or a stream must show before a number counts."""
+    def setUp(self):
+        import socket
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = Path(self.tmp.name)
+        (self.d / "fake.py").write_text(FAKE)
+        with socket.socket() as sk:
+            sk.bind(("127.0.0.1", 0)); self.port = sk.getsockname()[1]
+        self.saved = {k: getattr(b, k) for k in ("PORT", "BASE", "OUT", "PIDFILE", "REPO", "key", "Tok", "MAX_LOAD1", "time")}
+        b.PORT, b.BASE = self.port, f"http://127.0.0.1:{self.port}"
+        b.OUT = b.REPO = self.d
+        b.PIDFILE = self.d / "server.pid"
+        b.key, b.Tok, b.MAX_LOAD1 = (lambda: "test"), (lambda model: FakeTok()), 1e9
+        b.TOK = FakeTok()
+        b.time = Clock
+
+
+    def tearDown(self):
+        b.stop()
+        for k, v in self.saved.items():
+            setattr(b, k, v)
+        self.tmp.cleanup()
+
+    def serve(self, mode, boot):
+        (self.d / "boot.txt").write_text(boot)
+        cfg = {"name": f"fake-{mode}", "argv": [sys.executable, "-I", str(self.d / "fake.py"), str(self.port), mode,
+                                                str(self.d / "boot.txt"), "--model", str(self.d), "--warmup-full"],
+               "env_all": {}}
+        return b.serve(cfg)
+
+    def test_ready(self):
+        self.assertLess(self.serve("ok", BOOT_OK), 30)
+        r = b.chat([{"role": "user", "content": "x"}], 4)
+        self.assertEqual((r["text"], r["finish"]), ("Hi", "length"))
+
+    def test_4xx_stops_at_once(self):
+        with self.assertRaises(SystemExit) as e:
+            self.serve("404", BOOT_OK)
+        self.assertIn("HTTP 404", str(e.exception))
+        self.assertFalse(b.PIDFILE.exists())
+
+    def test_failed_generation_stops_at_once(self):
+        with self.assertRaises(SystemExit) as e:
+            self.serve("finish-error", BOOT_OK)
+        self.assertIn("the first request failed", str(e.exception))
+
+    def test_no_drafter_stops(self):
+        with self.assertRaises(SystemExit) as e:
+            self.serve("ok", BOOT_NODRAFT)
+        self.assertIn("the drafter did not load", str(e.exception))
+
+    def test_stream_errors_raise(self):
+        """An error event, a stream with no finish, and a finish of "error" each raise, so no run scores them."""
+        self.serve("ok", BOOT_OK)
+        for mode in ("error-event", "no-finish", "finish-error"):
+            with self.subTest(mode=mode):
+                b.stop()
+                p = subprocess.Popen([sys.executable, "-I", str(self.d / "fake.py"), str(self.port), mode,
+                                      str(self.d / "boot.txt")], stdout=subprocess.DEVNULL, start_new_session=True)
+                b.PIDFILE.write_text(str(p.pid))
+                while b.health() != 200:
+                    b.time.sleep(0.05)
+                with self.assertRaises(b.StreamError):
+                    b.chat([{"role": "user", "content": "x"}], 4)
+
+
+    def test_seedcheck(self):
+        """seedcheck reports honoured from a server whose sampling follows `seed`, and ignored from one whose
+        sampling does not."""
+        (self.d / "boot.txt").write_text(BOOT_OK)
+        for mode, want in (("seed", "honoured"), ("seed-ignored", "ignored")):
+            with self.subTest(mode=mode):
+                cfg = {"name": f"fake-{mode}", "argv": [sys.executable, "-I", str(self.d / "fake.py"), str(self.port),
+                                                       mode, str(self.d / "boot.txt"), "--model", str(self.d),
+                                                       "--warmup-full"], "env_all": {}}
+                b.seedcheck(cfg)
+                out = rows((self.d / f"seedcheck-fake-{mode}.jsonl").read_text())
+                self.assertEqual([r.get("seed") for r in out[:4]], [b.SEED, b.SEED, None, None])
+                self.assertEqual(out[-1]["verdict"], want)
+        self.assertEqual(b.seed_verdict(["a", "a"], ["b", "b"]), "inconclusive")
+
+    def test_gate_step_fails_loudly(self):
+        """A gate step prints a verdict line per gate, records the run's provenance, server stats and memory peak,
+        and exits non-zero when a gate fails."""
+        (self.d / "boot.txt").write_text(BOOT_OK)
+        (self.d / "config.json").write_text("{}")
+        cfg = {"name": "fake", "argv": [sys.executable, "-I", str(self.d / "fake.py"), str(self.port), "ok",
+                                        str(self.d / "boot.txt"), "--model", str(self.d), "--warmup-full"], "env_all": {}}
+        path = self.d / "gates-fake.jsonl"
+        bad = {"gate": "needle", "prompt_tokens": 1000, "found": [True, False, True], "followup_ttft_s": 1.0,
+               "followup": "X", "followup_ok": True, "followup_cached": 990}
+        with self.assertRaises(SystemExit) as e:
+            b.gate_step(cfg, path, [("needle", lambda: b.emit(path, b.judged(dict(bad))))])
+        self.assertIn("a gate failed", str(e.exception))
+        last = rows(path.read_text())[-1]
+        self.assertEqual(last["gate"], "run")
+        self.assertEqual(last["prov"]["bin_sha256"], b.sha256(sys.executable))
+        self.assertEqual(last["prov"]["pack_config_sha256"], b.sha256(self.d / "config.json"))
+        self.assertEqual(last["server"]["plain_step_ms"], 19.4)
+        self.assertGreater(last["mem_peak"]["samples"], 0)
+        self.assertGreater(last["mem_peak"]["wired_compressed_gib"], 0)
+
+
+def rows(text):
+    return [json.loads(l) for l in text.strip().splitlines()]
+
+
+# Gate rows as window final5 and lc720m4 wrote them, with the fields the new harness adds (cold_prompt).
+FINAL5 = rows("""
+{"gate": "graded", "passed": 16, "of": 16}
+{"gate": "followtools", "size": "p30k", "cold_s": 80.9, "prompt_tokens": 38557, "follow1_s": 0.55, "follow1_cached": 38526, "follow1_prompt": 38567, "follow2_s": 1.18, "follow2_cached": 38536, "follow2_prompt": 38797}
+{"gate": "longctx", "session": 0, "prompt_tokens": 128679, "cached": 0, "cold_s": 370.1}
+{"gate": "longctx", "session": 0, "followup_ttft_s": 1.02, "cached": 128648, "prompt_tokens": 128701, "cold_prompt": 128679}
+{"gate": "needle", "tokens": 215000, "prompt_tokens": 241670, "found": [true, true, true], "followup_ttft_s": 6.52, "followup": "TR7BZYZL", "followup_ok": true, "followup_cached": 241639}
+""")
+LC720M4 = rows("""
+{"gate": "longctx", "session": 0, "prompt_tokens": 128679, "cached": 35686, "cold_s": 300.8}
+{"gate": "longctx", "session": 0, "followup_ttft_s": 298.64, "cached": 35686, "prompt_tokens": 128717, "cold_prompt": 128679}
+{"gate": "longctx", "session": 1, "followup_ttft_s": 311.21, "cached": 0, "prompt_tokens": 111455, "cold_prompt": 111438}
+""")
+LCSMOKE = rows("""
+{"gate": "needle", "tokens": 115000, "prompt_tokens": 128743, "found": [false, false, false], "followup_ttft_s": 1.1, "followup": "", "followup_ok": false, "followup_cached": 128712}
+{"gate": "odd", "total": true, "answers": 20, "tokens": 30000, "odd_chars": 9, "answers_with_odd": 4}
+""")
+
+
+class Gates(unittest.TestCase):
+    def summary(self, rs):
+        return {label: ok for label, ok, _ in b.gate_summary([b.judged(dict(r)) for r in rs])}
+
+    def test_final5_passes(self):
+        self.assertEqual(self.summary(FINAL5), {"graded": True, "followtools": True, "longctx": True, "needle": True})
+
+    def test_uncached_follow_up_fails(self):
+        """lc720m4's follow-ups re-read 129K and 111K tokens, and the old harness logged no verdict."""
+        self.assertEqual(self.summary(LC720M4), {"longctx": False})
+        why = b.judged(dict(LC720M4[1]))["why"]
+        self.assertIn("reused 35686 of the previous 128679", why)
+        self.assertIn("298.64 s", why)
+        self.assertIn("cold session reused 35686", b.judged(dict(LC720M4[0]))["why"])
+
+    def test_failed_needles_and_odd_fail(self):
+        self.assertEqual(self.summary(LCSMOKE), {"needle": False, "odd": False})
+
+    def test_summary_lines(self):
+        lines = [line for _, _, line in b.gate_summary([b.judged(dict(r)) for r in FINAL5 + LC720M4])]
+        self.assertIn("PASS graded: 1 of 1 rows", lines)
+        self.assertTrue(any(l.startswith("FAIL longctx: 2 of 5 rows") for l in lines))
+
+    def test_swap_during_a_gate_fails(self):
+        """Swap in use can predate a gate; what the gate wrote to swap is what fails it."""
+        quiet = {"gate": "mem", "of": "needle 242K", "swap_gib": 2.18, "swapped_out_mib": 0}
+        busy = {**quiet, "of": "needle 255K", "swapped_out_mib": 900}
+        self.assertEqual(self.summary([quiet]), {"mem": True})
+        self.assertEqual(self.summary([quiet, busy]), {"mem": False})
+        self.assertIn("900 MiB went to swap during needle 255K", b.judged(dict(busy))["why"])
+
+    def test_full_window_needle_fits_the_window(self):
+        """The largest needle stays under --ctx-size with room for its answer and follow-up."""
+        ctx = 262144
+        target = int((ctx - 6000) / b.NEEDLE_TOKENS_PER_TARGET)
+        prompt = target * 241680 / 215000  # the measured prompt tokens per target on the pinned corpus
+        self.assertLess(prompt + 2 * 1024, ctx)
+        self.assertGreater(prompt, 0.95 * ctx)
+
+    def test_graded_cases_carry_no_second_verdict(self):
+        case = {"gate": "graded", "effort": "none", "chat": "x", "pass": False}
+        self.assertEqual(b.gate_summary([case]), [])
+
+    @unittest.skipUnless(os.environ.get("BENCH_EVIDENCE"), "set BENCH_EVIDENCE to a window's folder")
+    def test_saved_gates(self):
+        """Every saved needle, followtools and graded row gets a verdict, and the lc720m4 window's longctx fails."""
+        for f in sorted(Path(os.environ["BENCH_EVIDENCE"]).glob("gates-*.jsonl")):
+            for r in rows(f.read_text()):
+                if r["gate"] in ("needle", "followtools") or "passed" in r:
+                    with self.subTest(file=f.name, row=r):
+                        self.assertIsNotNone(b.judge(r))
+
+
+def row(name, flags=(), load=1.5, **scores):
+    return {"name": name, "t": "-", "flags": list(flags), "env0": {"load1": load}, **scores}
+
+
+# Ledger B row 12's six thinkdef rates, the shape of a sampled workload.
+THINKDEF_RATES = [53.3, 53.2, 55.1, 76.1, 57.5, 55.6]
+# Ten runs whose speeds spread as thinkdef's do: the normal quantiles of 5%, 15% ... 95%, times its noise.
+Z10 = [-1.645, -1.036, -0.674, -0.385, -0.126, 0.126, 0.385, 0.674, 1.036, 1.645]
+
+
+def thinkdef_row(name, scale):
+    rates = [round(v * scale, 2) for v in THINKDEF_RATES]
+    return row(name, thinkdef_med=statistics.median(rates), thinkdef=[{"decode": v} for v in rates])
+
+
+def mech_row(name, plain, **kw):
+    return {**row(name, **kw), "server": {"plain_step_ms": plain, "spec": {"drafted_per_round": 2.57}}}
+
+
+def run_compare(ledger, *args):
+    return subprocess.run([sys.executable, str(HERE / "bench.py"), "compare", "--ledger", str(ledger), *args],
+                          capture_output=True, text=True)
+
+
+class KeepRule(unittest.TestCase):
+    # Ledger values from the 2026-11-28 decode window: ctl-dec3 three times, h100 and h090 twice each.
+    CTRL = [row("ctl-dec3", greedy_med=53.8, t1_med=52.3), row("ctl-dec3", greedy_med=52.8, t1_med=51.9),
+            row("ctl-dec3", greedy_med=53.0, t1_med=51.0)]
+    H100 = [row("h100", greedy_med=54.4, t1_med=53.3), row("h100", greedy_med=54.5, t1_med=53.5)]
+    H090 = [row("h090", greedy_med=53.0, t1_med=50.2), row("h090", greedy_med=53.5, t1_med=49.6)]
+
+    def verdicts(self, ctrl, cand, targets=()):
+        lines, verdict = b.keep_rule(ctrl, cand, targets)
+        return {l.split()[0]: l.split()[1] for l in lines if not l.startswith("no targets")}, verdict
+
+    def line(self, ctrl, cand, metric):
+        return next(l for l in b.keep_rule(ctrl, cand)[0] if l.startswith(metric + " "))
+
+    def test_gain_on_both(self):
+        """h100 beat every control on both: each interval lies above 1, at 2.0% and 1.6% MDE. Only a declared
+        target's gain counts."""
+        both = ["greedy_med", "t1_med"]
+        self.assertEqual(self.verdicts(self.CTRL, self.H100, both), ({"greedy_med": "GAIN", "t1_med": "GAIN"}, "KEEP"))
+        lines, verdict = b.keep_rule(self.CTRL, self.H100)
+        self.assertEqual(verdict, "NEUTRAL")
+        self.assertIn("no targets declared: no gain can count", lines)
+        self.assertTrue(lines[0].endswith("(not a target)"))
+
+    def test_loss_over_the_bar(self):
+        """h090's sampled decode lost 3.9% of the median, over max(3%, its 1.6% MDE), and its interval reached
+        0.984. On its target that counts; as the one loss on another metric, inside 1.5 bars, it asks for a
+        rerun sized to resolve its 0.9% past the bar."""
+        self.assertEqual(self.verdicts(self.CTRL, self.H090, ["t1_med"]),
+                         ({"greedy_med": "-", "t1_med": "LOSS"}, "REJECT"))
+        self.assertEqual(self.verdicts(self.CTRL, self.H090, ["greedy_med"])[1],
+                         "CONFIRM: rerun t1_med with 7 runs an arm, for its 3.9% loss")
+
+    def test_trade(self):
+        """A 5.1% loss passes 1.5 bars, so it counts on a metric that is not a target."""
+        cand = [row("x", greedy_med=54.4, t1_med=49.0), row("x", greedy_med=54.6, t1_med=49.5)]
+        self.assertEqual(self.verdicts(self.CTRL, cand, ["greedy_med"])[1], "TRADE")
+
+    def test_two_weak_losses_count(self):
+        ctrl = [row("c", t1_med=52.3, thinkdef_med=56.0), row("c", t1_med=51.9, thinkdef_med=55.2),
+                row("c", t1_med=51.0, thinkdef_med=56.0)]
+        cand = [row("x", t1_med=50.2, thinkdef_med=52.5), row("x", t1_med=49.6, thinkdef_med=52.8)]
+        self.assertEqual(self.verdicts(ctrl, cand, ["greedy_med"]), ({"t1_med": "LOSS", "thinkdef_med": "LOSS"}, "REJECT"))
+
+    def test_gain_with_a_lone_loss_asks_for_a_rerun(self):
+        ctrl = [row("c", greedy_med=v, t1_med=w) for v, w in ((53.8, 52.3), (52.8, 51.9), (53.0, 51.0))]
+        cand = [row("x", greedy_med=v, t1_med=w) for v, w in ((54.4, 50.2), (54.5, 49.6))]
+        self.assertTrue(self.verdicts(ctrl, cand, ["greedy_med"])[1].startswith("CONFIRM: rerun t1_med"))
+
+    def test_td_loss(self):
+        """td-1.0's reasoning ran 6% under its controls. The old rule's 10% bar (the range of 13 panels) let it
+        pass; thinkdef's noise is 2.9% a run, so at 2 v 3 runs the bar is max(3%, 5.3% MDE). On its target it
+        counts; alone elsewhere it asks for 8 runs an arm."""
+        ctrl = [row("ctl-td", thinkdef_med=v) for v in (55.2, 56.0, 56.0)]
+        cand = [row("td-1.0", thinkdef_med=v) for v in (52.5, 52.8)]
+        self.assertEqual(self.verdicts(ctrl, cand, ["thinkdef_med"]), ({"thinkdef_med": "LOSS"}, "REJECT"))
+        self.assertEqual(self.verdicts(ctrl, cand)[1], "CONFIRM: rerun thinkdef_med with 8 runs an arm, for its 6.0% loss")
+        self.assertIn("loss bar 5.3%", self.line(ctrl, cand, "thinkdef_med"))
+
+    def test_lower_is_better(self):
+        """A follow-up 0.18 s slower is a loss on any metric: past its bar and its interval below 0.97."""
+        ctrl = [row("c", follow_p3k_s=0.46), row("c", follow_p3k_s=0.47)]
+        cand = [row("x", follow_p3k_s=0.28), row("x", follow_p3k_s=0.29)]
+        self.assertEqual(self.verdicts(ctrl, cand, ["follow_p3k_s"]), ({"follow_p3k_s": "GAIN"}, "KEEP"))
+        self.assertEqual(self.verdicts(cand, ctrl), ({"follow_p3k_s": "LOSS"}, "REJECT"))
+
+    def test_one_rounding_step_is_no_loss(self):
+        """Follow-ups are recorded to 10 ms: 0.28 s to 0.29 s is one step, 3.6%, and not a loss."""
+        ctrl = [row("c", follow_p3k_s=0.28) for _ in range(3)]
+        cand = [row("x", follow_p3k_s=0.29) for _ in range(3)]
+        self.assertEqual(self.verdicts(ctrl, cand), ({"follow_p3k_s": "-"}, "NEUTRAL"))
+
+    def test_one_run_an_arm_decides_nothing(self):
+        lines, verdict = b.keep_rule(self.CTRL, self.H100[:1], ["greedy_med"])
+        self.assertTrue(all("too few runs" in l for l in lines))
+        self.assertIn("MDE 2.5% at 1 v 3; 3% needs 2 an arm", lines[0])
+        self.assertEqual(verdict, "NEUTRAL")
+
+    def test_thinkdef_gain_at_two_runs_is_neutral(self):
+        """A real 3% thinkdef gain at 2 runs an arm cannot show: the MDE is 5.8%, and compare says 8 would do."""
+        ctrl = [thinkdef_row("c", s) for s in (0.98, 1.02)]
+        cand = [thinkdef_row("x", 1.03 * s) for s in (0.98, 1.02)]
+        v, verdict = self.verdicts(ctrl, cand, ["thinkdef_med"])
+        self.assertEqual((v["thinkdef_med"], verdict), ("-", "NEUTRAL"))
+        line = self.line(ctrl, cand, "thinkdef_med")
+        self.assertIn("ratio 1.030", line)
+        self.assertIn("paired by prompt", line)
+        self.assertIn("MDE 5.8% at 2 v 2; 3% needs 8 an arm", line)
+
+    def test_thinkdef_gain_at_ten_runs(self):
+        """The same 3% gain at 10 runs an arm, each arm spread by thinkdef's noise: its interval clears 1."""
+        ctrl = [thinkdef_row("c", 1 + b.NOISE["thinkdef_med"] * z) for z in Z10]
+        cand = [thinkdef_row("x", 1.03 * (1 + b.NOISE["thinkdef_med"] * z)) for z in Z10]
+        v, verdict = self.verdicts(ctrl, cand, ["thinkdef_med"])
+        self.assertEqual((v["thinkdef_med"], verdict), ("GAIN", "KEEP"))
+        self.assertIn("MDE 2.6% at 10 v 10", self.line(ctrl, cand, "thinkdef_med"))
+
+    def test_targeted_mechanism(self):
+        """A 2.6% faster plain step clears its 1.0% MDE at 2 v 2: a gain only when the change targets it. A
+        mechanism gain with a tok/s loss is a trade."""
+        ctrl = [mech_row("c", 19.3), mech_row("c", 19.4)]
+        cand = [mech_row("x", 18.8), mech_row("x", 18.9)]
+        self.assertEqual(self.verdicts(ctrl, cand, ["plain_step_ms"]),
+                         ({"plain_step_ms": "GAIN", "drafted_per_round": "info"}, "KEEP"))
+        self.assertEqual(self.verdicts(ctrl, cand)[1], "NEUTRAL")
+        ctrl = [mech_row("c", 19.3, t1_med=51.9), mech_row("c", 19.4, t1_med=52.3)]
+        cand = [mech_row("x", 18.8, t1_med=49.0), mech_row("x", 18.9, t1_med=49.5)]
+        self.assertEqual(self.verdicts(ctrl, cand, ["plain_step_ms"])[1], "TRADE")
+
+    def test_mechanism_needs_the_same_workloads(self):
+        ctrl = [{**mech_row("c", 19.3), "cfg": {}} for _ in range(2)]
+        cand = [{**mech_row("x", 18.8), "cfg": {"workloads": ["greedy"]}} for _ in range(2)]
+        lines, verdict = b.keep_rule(ctrl, cand, ["plain_step_ms"])
+        self.assertTrue(all("not comparable" in l for l in lines))
+        self.assertEqual(verdict, "NEUTRAL")
+
+    def test_depth_and_totals(self):
+        ctrl = [{**row("c", thinkdef_tot=50.0), "depth": [{"decode": 41.0}, {"decode": 36.0}]} for _ in range(2)]
+        cand = [{**row("x", thinkdef_tot=56.0), "depth": [{"decode": d}, {"decode": 30.0}]} for d in (41.2, 40.8)]
+        v, verdict = self.verdicts(ctrl, cand, ["thinkdef_tot"])
+        self.assertEqual((v["thinkdef_tot"], v["depth_0"], v["depth_1"], verdict), ("GAIN", "-", "LOSS", "TRADE"))
+
+    def test_tot_from_requests(self):
+        """A row from before KEY_tot scores it from its requests: every token after the first over every second."""
+        r = row("old", t1=[{"n": 385, "decode": 48.0}, {"n": 193, "decode": 64.0, "gen_s": 3.0}])
+        self.assertEqual(b.scores(r)["t1_tot"], round((384 + 192) / (8.0 + 3.0), 1))
+
+    def test_startup_decides_nothing(self):
+        ctrl = [row("c", greedy_med=53.0, startup_s=2.2), row("c", greedy_med=53.1, startup_s=3.3)]
+        cand = [row("x", greedy_med=53.0, startup_s=12.3), row("x", greedy_med=53.2, startup_s=12.3)]
+        self.assertEqual(self.verdicts(ctrl, cand), ({"greedy_med": "-", "startup_s": "info"}, "NEUTRAL"))
+
+    def test_void_rows(self):
+        self.assertIsNone(b.void(row("c")))
+        self.assertIn("BACKUP_RUNNING", b.void(row("c", flags=["BACKUP_RUNNING", "LOOP:edit"])))
+        self.assertIn("load 11.8", b.void(row("final-think", load=11.8)))
+
+    def test_compare_command(self):
+        with tempfile.TemporaryDirectory() as t:
+            ledger = Path(t) / "ledger.jsonl"
+            ledger.write_text("".join(json.dumps(r) + "\n" for r in
+                                      [self.CTRL[0], self.H090[0], self.CTRL[1], self.H090[1], self.CTRL[2],
+                                       row("ctl-dec3", ["BACKUP_RUNNING"], greedy_med=40.0, t1_med=40.0)]))
+            r = run_compare(ledger, "1", "3", "-2", "-1", "vs", "h090")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("row 6 ctl-dec3 -: VOID, BACKUP_RUNNING", r.stdout)
+            self.assertNotIn("seed:", r.stdout)
+            self.assertIn("VERDICT CONFIRM: rerun t1_med", r.stdout)
+            aimed = [{**x, "cfg": {"targets": ["t1_med"]}} for x in self.H090]
+            ledger.write_text(ledger.read_text() + "".join(json.dumps(x) + "\n" for x in aimed))
+            r = run_compare(ledger, "1", "3", "5", "vs", "7", "8")
+            self.assertIn("targets: t1_med", r.stdout)
+            self.assertTrue(r.stdout.rstrip().endswith("VERDICT REJECT"), r.stdout)
+            r = run_compare(ledger, "--effect", "1%", "1", "3", "vs", "h090")
+            self.assertIn("1% needs 10 an arm", r.stdout)
+            (Path(t) / "seedcheck-control.jsonl").write_text(
+                json.dumps({"gate": "seedcheck", "seed": 1234, "sha256": "x"}) + "\n" +
+                json.dumps({"gate": "seedcheck", "name": "control", "t": "2026-11-30 10:00:00", "verdict": "honoured"}) + "\n")
+            self.assertIn("can use the paired interval", run_compare(ledger, "1", "3", "vs", "h090").stdout)
+
+    def test_plan(self):
+        r = subprocess.run([sys.executable, str(HERE / "bench.py"), "plan", "3%", "thinkdef", "edit_chars_med"],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        need = {l.split()[0]: int(l.split()[2]) for l in r.stdout.splitlines()[1:-1]}
+        self.assertEqual(need, {"thinkdef_med": 8, "thinkdef_tot": 7, "edit_chars_med": 6})
+        self.assertIn("8 runs an arm", r.stdout)
+        self.assertEqual(b.runs_for("greedy_med", 0.03), b.MIN_RUNS)
+
+    def test_noise_of(self):
+        rows_ = [row("c", greedy_med=v) for v in (52.0, 53.0, 54.0)]
+        self.assertEqual(b.noise_of(rows_), {"greedy_med": (round(1 / 53, 3), 3)})
+
+    def test_noise_rows_are_known(self):
+        self.assertEqual(set(b.NOISE), {m for m, _ in b.METRICS})
+
+    @unittest.skipUnless(os.environ.get("BENCH_EVIDENCE"), "set BENCH_EVIDENCE to a window's folder")
+    def test_saved_ledger(self):
+        """On ledger B's own rows, paired by prompt: td-1.0 loses to ctl-td, and two arms of the r1 code
+        (f5-ctl, row 18 void for load) come out neutral."""
+        ledger = Path(os.environ["BENCH_EVIDENCE"]) / "ledger.jsonl"
+        r = run_compare(ledger, "ctl-td", "vs", "td-1.0")
+        self.assertTrue(r.stdout.rstrip().endswith("VERDICT REJECT"), r.stdout)
+        self.assertIn("paired by prompt", r.stdout)
+        r = run_compare(ledger, "15", "17", "18", "19", "vs", "21", "23")
+        self.assertIn("row 18 f5-ctl", r.stdout)
+        self.assertTrue(r.stdout.rstrip().endswith("VERDICT NEUTRAL"), r.stdout)
+
+    @unittest.skipUnless(os.environ.get("BENCH_EVIDENCE") and
+                         (Path(os.environ.get("BENCH_EVIDENCE", "/")).parent / "ledger.jsonl").exists(),
+                         "set BENCH_EVIDENCE to ledger B's folder, beside ledger A")
+    def test_noise_from_the_ledgers(self):
+        """NOISE's tok/s rows are noise_of() over the 14 admitted r1 panels it cites."""
+        ev = Path(os.environ["BENCH_EVIDENCE"])
+        pick = lambda path, ns: [json.loads(l) for i, l in enumerate(path.read_text().splitlines(), 1) if i in ns]
+        rows_ = pick(ev.parent / "ledger.jsonl", {74, 75, 77, 79}) + \
+            pick(ev / "ledger.jsonl", {12, 15, 17, 19, 21, 23, 24, 26, 27, 29})
+        self.assertFalse(any(b.void(r) for r in rows_))
+        got = {m: cv for m, (cv, n) in b.noise_of(rows_).items()}
+        self.assertEqual(got, {m: v for m, v in b.NOISE.items() if m not in b.MECHANISM})
+
+
+if __name__ == "__main__":
+    # serve() leaves its server's Popen and log file to the process's end, as a window does.
+    warnings.simplefilter("ignore", ResourceWarning)
+    unittest.main(verbosity=1)
