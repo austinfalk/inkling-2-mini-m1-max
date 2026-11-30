@@ -136,37 +136,33 @@ drafted round yields more than one token, so 91 tok/s is not the limit
 ## Open levers
 
 Fix output defects first. The levers are ranked by the gap each addresses
-times the chance it closes. The estimates are guesses until measured.
+times the chance it closes. The estimates are guesses until measured. Closed
+since r1: the 0.5 ms a plain step that 26.11.4 cost against r0 (r3's 18.8 ms
+matches r0's 18.6-18.8), a one-row trunk kernel and fewer command buffers
+([Tried and rejected](findings.md#tried-and-rejected),
+[Command buffers](findings.md#command-buffers)).
 
-1. **Find what in 26.11.4 costs about 0.5 ms a plain step** against r0
-   ([Accepted trades](findings.md#accepted-trades)).
-2. **The gaps between command buffers.** A forward closes 13 command buffers,
-   and the gaps between them total 0.55-0.65 ms a step, nearly all of the
-   GPU's idle time (measured, Metal System Trace, 2026-11-30). Every launch
-   also pays about 9 us of fill and drain when it depends on the one before.
-   Estimate: up to 3% of the step. A one-row kernel for the trunk is closed
-   ([Tried and rejected](findings.md#tried-and-rejected)).
-3. **The experts' memory access.** In isolation the expert kernels are not
+1. **The experts' memory access.** In isolation the expert kernels are not
    ALU-bound: dropping the decode math saves 3-6%, while cache-resident
    weights save 11-15%, and an empty launch costs about 33 us when it binds the
    573 MB banks against 11 us for small ones (measured, 2026-11-30). The
    patch's bit-identical FP4 decode rewrite took about 1.3% off the plain step.
-4. **MLX's `qmv_mma` at 2 rows and at 9-16 rows**, where verified rows cost
+2. **MLX's `qmv_mma` at 2 rows and at 9-16 rows**, where verified rows cost
    most ([the row costs](findings.md#how-close-to-the-limit)). Estimate:
    8-12% faster edits, 1-2% faster decode, at low cost.
-5. **The drafter's round cost.** A pruned-vocabulary head for DFlash 2's
+3. **The drafter's round cost.** A pruned-vocabulary head for DFlash 2's
    block rows, and no greedy sync in `adoptDrafted` (`plugin.zig`).
    Estimate: 2-4% faster reasoning.
-6. **A confidence cut on sampled blocks.** `draftsToVerify` (`plugin.zig`)
+4. **A confidence cut on sampled blocks.** `draftsToVerify` (`plugin.zig`)
    verifies the full width when no calibration exists. Estimate: 2-4% faster
    sampled decode. It needs a proof that the output distribution stays exact.
-7. **Decode at depth.** Precompute per key in the arithmetic-bound KV read,
+5. **Decode at depth.** Precompute per key in the arithmetic-bound KV read,
    and time the round costs at more than one depth. Estimate: 5-12% deep, at
    high cost.
-8. **Upstream since the pin.** A rebase onto `47dbf8ca` was neutral on every
+6. **Upstream since the pin.** A rebase onto `47dbf8ca` was neutral on every
    target in window cand1 (2026-11-30), so it waits for a reason.
-9. **megakernel-zoo's engine**, ported to groups of at most 512 threads.
-10. **A 6-bit head.** It reads 0.13 GB less a step but changes the output.
+7. **megakernel-zoo's engine**, ported to groups of at most 512 threads.
+8. **A 6-bit head.** It reads 0.13 GB less a step but changes the output.
 
 ## Known issues
 
