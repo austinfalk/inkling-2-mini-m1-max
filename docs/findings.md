@@ -299,7 +299,16 @@ buffers, with the GPU idle about 32 us between them. On the previous pack
 
 Prompt reading did not move. 25 ops was slower than 50, and 1,000 slowed
 prompt reading by 8%. **Kept:** `MLX_MAX_MB_PER_BUFFER=1000000` and
-`MLX_MAX_OPS_PER_BUFFER=100` (r0 and r1).
+`MLX_MAX_OPS_PER_BUFFER=100` (r0 to r3).
+
+On r3 a forward still closes 13 buffers, with 0.55-0.65 ms idle between them.
+Closing one a forward does not recover it. With the server's one-row
+benchmark beside production (2026-11-30 11:23, 600 forwards an arm,
+`bench/out/decode/launch/results/caps1-20261130-112308.txt`), 100 ops took
+22.26 and 22.39 ms a forward, 50 took 22.59, and 1,100 took 24.60. The GPU
+starts each buffer as soon as it is encoded, so one buffer a forward loses the
+overlap with the CPU's encoding. Setting wired memory to fit moved nothing
+(22.44).
 
 ### Reasoning effort
 
