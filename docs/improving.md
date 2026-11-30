@@ -114,8 +114,10 @@ If the bump is rejected, put the old values back in `scripts/pins.sh`.
 
 A release is a merge to `main` that changes what production runs:
 `scripts/pins.sh`, `patches/`, an installed `config/` template, or a script's
-installed state. A docs-only merge is not a release. The agent cuts it after
-the user merges and reports that `sudo sh scripts/verify.sh` passed. Tags are
+installed state. A docs-only merge is not a release. The user decides when to
+cut one. The agent writes the notes and proposes the release after the user
+reports that `sudo sh scripts/verify.sh` passed, and creates it only when the
+user says to. Tags are
 `rN` on the merge commit, so they do not look like upstream's `v26.11.4`.
 
 The notes are the release's `CHANGELOG.md` entry, shaped like r1's: the build,
