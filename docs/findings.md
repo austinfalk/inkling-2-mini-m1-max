@@ -203,9 +203,18 @@ from three windows:
 | Four at once | 86.7-86.9 tok/s | 83.3-84.1 | 0.989-1.089 |
 | Prompt reading at 30K | 452-455 tok/s | 448-479 | 0.951-1.008 |
 
-Only the plain step's gain clears its noise (1.3%); the decode rows point the
-same way inside theirs. Prompt reading at 30K read 2.0% lower, under its 3%
-loss bar. Gates passed: graded edits, follow-ups with tools, the out-of-script
+The window's verdict was a 1.3% shorter plain step, the only gain to clear
+its noise, with the decode rows pointing the same way inside theirs. A direct
+check makes it smaller. The server's one-row benchmark ran r2's and r3's
+builds alternately beside production, 600 forwards a run and six runs a build
+(2026-11-30 12:08, `bench/out/decode/hoistab/results/ab-20261130-120817.txt`).
+In the three back-to-back pairs that no outlier spoiled, r3's GPU time was
+0.05-0.12 ms shorter (0.4-0.9%). Three runs, two of r2 and one of r3, read
+0.6-1.4 ms high. The expert kernels are not limited by arithmetic: dropping
+the decode and the products entirely saves nothing in isolation. One shift
+saved per field is about all the rewrite does, so read its gain as **about
+0.5%, not 1.3%**. Prompt reading at 30K read 2.0% lower, under its 3% loss
+bar. Gates passed: graded edits, follow-ups with tools, the out-of-script
 count, long sessions, needles to 255K with their follow-ups, and memory with
 0 MiB written to swap. **Kept** (r3).
 

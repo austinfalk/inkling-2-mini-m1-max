@@ -20,8 +20,9 @@ shift a field. Byte-identical output.
 - **Speed:** greedy 54.3-55.3 tok/s, sampled 52.0-53.4, default effort
   57.0-59.2 over 5 panels: two on the installed build (window base-r3) and
   three of the same code (build `dev-hoist`, window hoist1). A plain step
-  takes 18.8 ms against r1's 19.3 ms. The FP4 decode took about 1.3% off a
-  plain step against r2; decode rows point the same way inside their noise.
+  takes 18.8 ms against r1's 19.3 ms. The FP4 decode took about 0.5% off a
+  plain step against r2 (the window read 1.3%; a direct check read 0.4-0.9%);
+  decode rows point the same way inside their noise.
   The A/B is in
   [findings](docs/findings.md#this-repos-patch).
 - **Quality:** gates passed, needles to 255K; KLD 0.0092 short and 0.0109
