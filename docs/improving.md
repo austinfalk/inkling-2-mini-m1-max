@@ -19,8 +19,9 @@ Stop at the first step a candidate fails.
    changes. Never build or download while a window runs. Evidence: the config
    in `bench/out/configs/`.
 3. **Measure it in a window** by [the method](../bench/README.md#the-method).
-   For a new pack, run `kld:` first. Write down the workload or mechanism
-   metric the change is for and the effect you expect, and get the runs an
+   For a new pack, run `kld:` first. Declare the workload or mechanism
+   metric the change is for in the config's `targets`, write down the effect
+   you expect, and get the runs an
    arm from `bench.py plan EFFECT WORKLOAD`: 8 for 3% on `thinkdef`, 2 for
    the plain step. Then run the current setup and the candidate in turn
    that many times (`window.sh` adds the unscored warm-up), then `gates:`

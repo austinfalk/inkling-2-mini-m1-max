@@ -180,8 +180,8 @@ def check_config(path):
     if "bin" in cfg and Path(cfg["bin"]).expanduser().is_file() and not os.access(Path(cfg["bin"]).expanduser(), os.X_OK):
         errs.append(f"{path}: bin {cfg['bin']} is not executable")
     errs += [f"{path}: unknown workload {w!r}" for w in cfg.get("workloads", []) if w not in WORKLOADS]
-    errs += [f"{path}: unknown target {t!r} (known: {', '.join(MECHANISM)})" for t in cfg.get("targets", [])
-             if t not in MECHANISM]
+    errs += [f"{path}: unknown target {t!r} (known: {', '.join(TARGETS)})" for t in cfg.get("targets", [])
+             if t not in TARGETS]
     for k in ("conc", "depths"):
         if not all(isinstance(x, int) and x > 0 for x in cfg.get(k, [])):
             errs.append(f"{path}: {k} must list positive integers")
@@ -798,6 +798,7 @@ METRICS = [("greedy_med", True), ("t1_med", True), ("t1_tot", True), ("edit_char
            ("follow_p3k_s", False), ("follow_p10k_s", False), ("follow_p30k_s", False),
            ("depth_0", True), ("depth_1", True), ("startup_s", False),
            ("plain_step_ms", False), ("drafted_per_round", True), ("copy_per_round", True), ("plain_share", False)]
+TARGETS = [m for m, _ in METRICS if m not in INFO_ONLY]  # what a config may name in `targets`
 # Each metric's run-to-run noise: its standard deviation over its mean across the 14 admitted panels of the r1
 # code, ledger A rows 74, 75, 77 and 79 and ledger B rows 12, 15, 17, 19, 21, 23, 24, 26, 27 and 29 (`bench.py
 # noise` on those rows). The mechanism rows come from the same runs' server logs: those rows predate `server`.
@@ -811,6 +812,11 @@ Z = 2.0          # standard errors: the smallest change the rule resolves is Z *
 EFFECT = 0.03    # the change compare and plan size runs for, unless told another
 MIN_RUNS = 2     # runs an arm before a metric gets a verdict
 BOOTSTRAP = 2000
+CONFIRM_X = 1.5  # a lone loss on a metric that is not a target, under this many loss bars, asks for a rerun
+CONFIRM_MIN = 0.01  # the smallest excess over LOSS_BAR a rerun is sized for
+# The step a metric is recorded in: run() rounds a follow-up's first token to 10 ms, 3.5% of 0.29 s. A loss must
+# pass one and a half steps, or one step between two runs' medians would count as one.
+STEP = {"follow_p3k_s": 0.01, "follow_p10k_s": 0.01, "follow_p30k_s": 0.01}
 FULL_PANEL_MIN = 18  # minutes a full speed panel takes, for plan
 # A workload's per-request list, and the rate in it that its _med score is the median of; None for a _tot score,
 # which is every token over every second.
@@ -916,17 +922,19 @@ def void(row):
 
 
 def keep_rule(ctrl, cand, targets=(), effect=EFFECT):
-    """The keep rule (bench/README.md, "The method") on two arms of ledger rows. One line a metric, then the
-    verdict: KEEP (a gain counts and no loss does), TRADE (both: ships only as an accepted trade written before
-    the PR), REJECT (a loss counts and no gain does) or NEUTRAL (neither).
+    """The keep rule (bench/README.md, "The method") on two arms of ledger rows: one line a metric, and the
+    verdict. MDE is the smallest change the runs resolve, Z * noise * sqrt(1/n1 + 1/n2). The interval is the
+    bootstrap 95% interval of the ratio, widened to at least the ratio +- MDE.
 
-    MDE is the smallest change the runs resolve, Z * noise * sqrt(1/n1 + 1/n2). The interval is the bootstrap
-    95% interval of the ratio, widened to at least the ratio +- MDE. A tok/s metric gains when its interval lies
-    above 1, and loses when its median loss passes max(LOSS_BAR, MDE) or its interval lies below 1 - LOSS_BAR.
-    A mechanism metric in targets gains when it improves by more than its MDE; the others decide nothing. Each
-    line also gives the runs an arm that would resolve `effect`."""
+    Only a target gains: a tok/s target whose interval lies above 1, or a mechanism target that improves by more
+    than its MDE. A tok/s metric shows a loss when its median loss passes its bar, max(LOSS_BAR, MDE), or its
+    interval lies below 1 - LOSS_BAR. The loss counts on a target, when both hold, past CONFIRM_X bars, or when
+    more than one other metric shows one. A lone weak loss on another metric asks for a rerun instead.
+
+    Verdicts: KEEP (a gain, no loss), TRADE (both: ships only as an accepted trade written before the PR),
+    REJECT (a loss, no gain), CONFIRM (a lone weak loss: rerun that workload with the runs named) or NEUTRAL."""
     rng = random.Random(0)
-    lines, gains, losses = [], [], []
+    lines, gains, shown = [], [], []  # shown: (metric, loss, strong) for each tok/s metric that shows a loss
     a, b = [scores(r) for r in ctrl], [scores(r) for r in cand]
     same_workloads = len({json.dumps((r.get("cfg") or {}).get("workloads")) for r in ctrl + cand}) <= 1
     for m, up in METRICS:
@@ -936,11 +944,12 @@ def keep_rule(ctrl, cand, targets=(), effect=EFFECT):
         d, need = mde(m, len(cr), len(nr)), runs_for(m, effect)
         size = (f"MDE {d:.1%} at {len(nr)} v {len(cr)}" if d is not None else "no noise row") + \
                (f"; {effect:.0%} needs {need} an arm" if need else "")
+        tag = " (target)" if m in targets else ""
         if m in MECHANISM and not same_workloads:
             lines.append(f"{m:18} -      not comparable: the arms ran different workloads")
             continue
         if min(len(cr), len(nr)) < MIN_RUNS:
-            lines.append(f"{m:18} -      too few runs: {len(nr)} candidate, {len(cr)} control; the rule needs "
+            lines.append(f"{m:18} -      too few runs{tag}: {len(nr)} candidate, {len(cr)} control; the rule needs "
                          f"{MIN_RUNS} an arm; {size}")
             continue
         cv, nv = [scores(r)[m] for r in cr], [scores(r)[m] for r in nr]
@@ -949,22 +958,36 @@ def keep_rule(ctrl, cand, targets=(), effect=EFFECT):
         r, lo, hi, paired = ratio_interval(m, up, cr, nr, rng)
         if d is not None:  # a bootstrap of a few runs is too narrow: no interval is narrower than the noise allows
             lo, hi = min(lo, r - d), max(hi, r + d)
-        bar = max(LOSS_BAR, d or 0.0)
+        bar = max(LOSS_BAR, d or 0.0, 1.5 * STEP.get(m, 0) / med_c if med_c else 0.0)
+        verdict = "-"
         if m in INFO_ONLY or (m in MECHANISM and m not in targets):
             verdict = "info"
         elif m in MECHANISM:
             verdict = "GAIN" if d is not None and change > d else "-"
         elif -change > bar or hi < 1 - LOSS_BAR:
             verdict = "LOSS"
-        else:
-            verdict = "GAIN" if lo > 1 else "-"
-        (gains if verdict == "GAIN" else losses if verdict == "LOSS" else []).append(m)
+            shown.append((m, max(-change, 1 - r), -change > bar and hi < 1 - LOSS_BAR, bar, max(len(cr), len(nr))))
+        elif lo > 1:
+            verdict = "GAIN" if m in targets else "-"
+            tag = tag or " (not a target)"
+        if verdict == "GAIN":
+            gains.append(m)
         judged = f"noise {NOISE[m]:.1%}" if m in MECHANISM and m in NOISE else f"loss bar {bar:.1%}"
         lines.append(f"{m:18} {verdict:6} candidate {min(nv)}-{max(nv)} vs control {min(cv)}-{max(cv)}; "
                      f"change {change:+.1%}; ratio {r:.3f}, 95% {lo:.3f}-{hi:.3f}{' paired by prompt' if paired else ''}; "
-                     f"{judged}; {size}")
-    verdict = "TRADE" if gains and losses else "KEEP" if gains else "REJECT" if losses else "NEUTRAL"
-    return lines, verdict
+                     f"{judged}; {size}{tag}")
+    others = [s for s in shown if s[0] not in targets]
+    lone = others[0] if len(others) == 1 and not others[0][2] and others[0][1] <= CONFIRM_X * others[0][3] else None
+    losses = [s[0] for s in shown if s is not lone]
+    if not targets:
+        lines.append("no targets declared: no gain can count")
+    if losses:
+        return lines, "TRADE" if gains else "REJECT"
+    if lone:  # enough runs to resolve how far the loss passes LOSS_BAR, at least CONFIRM_MIN, and more than now
+        m, loss, n = lone[0], lone[1], lone[4]
+        need = max(runs_for(m, max(loss - LOSS_BAR, CONFIRM_MIN)), n + 1)
+        return lines, f"CONFIRM: rerun {m} with {need} runs an arm, for its {loss:.1%} loss"
+    return lines, "KEEP" if gains else "NEUTRAL"
 
 
 def parse_effect(s):
@@ -1483,6 +1506,17 @@ def step(s):
      "refuse": refuse, "seedcheck": seedcheck, "kld": kld}[cmd](c)
 
 
+def untargeted(steps):
+    """The speed runs' configs that change production (a candidate, not a control) and name no targets."""
+    out = []
+    for s in steps:
+        cmd, path, _ = parse_step(s)
+        cfg = json.loads(Path(path).read_text()) if cmd == "run" else {}
+        if not cfg.get("targets") and any(k in cfg for k in ("bin", "model", "set", "drop", "env")) and path not in out:
+            out.append(path)
+    return out
+
+
 def check(args):
     """Validate a window's steps before production stops; print each resolved, one a line."""
     dirs = [HERE]
@@ -1492,6 +1526,9 @@ def check(args):
     errs = [e for _, es in checked for e in es] or ([] if args else ["no steps"])
     if errs:
         sys.exit("\n".join(errs))
+    for s in untargeted(st for st, _ in checked):
+        print(f"warning: {s} changes production and declares no `targets`, so compare can count no gain for it",
+              file=sys.stderr)
     steps = with_warmup([s for s, _ in checked])
     if len(steps) > len(checked):
         print(f"adding {steps[0]}: the first scored run reads prompts slower after a cold start", file=sys.stderr)

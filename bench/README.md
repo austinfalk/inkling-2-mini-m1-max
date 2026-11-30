@@ -93,21 +93,26 @@ token. In older rows they are the time to the end of the answer.
 **The keep rule.** A metric's noise is its standard deviation over its
 mean across runs of one setup. With n1 and n2 runs an arm, the smallest
 change the runs resolve (MDE) is 2 × noise × √(1/n1 + 1/n2). A metric
-needs two runs an arm for a verdict.
+needs two runs an arm for a verdict. The candidate's config declares its
+`targets` before the window (`bench.py check` warns when a candidate has
+none): the tok/s or mechanism metrics the change is for.
 
-- A **gain** counts when (a) a mechanism metric that the candidate's config
-  names in `targets` improves by more than its MDE, or (b) a tok/s
-  workload's candidate/control ratio has a 95% interval above 1. The
-  interval is a bootstrap over each arm's runs, widened to at least the
-  ratio ± MDE, since a bootstrap of a few runs is too narrow. Where both
-  arms ran the same prompts it pairs them: the ratio is the median over
-  prompts of the candidate's mean rate over the control's (`_med`), or total
-  tokens over total time (`_tot`).
-- A **loss** counts when a tok/s workload's median loss exceeds max(3%, its
-  MDE), or its interval lies wholly below 0.97.
+- The **interval** is a bootstrap of the candidate/control ratio over each
+  arm's runs, widened to at least the ratio ± MDE, since a bootstrap of a
+  few runs is too narrow. Where both arms ran the same prompts it pairs
+  them: the median over prompts of the candidate's mean rate over the
+  control's (`_med`), or total tokens over total time (`_tot`).
+- A **gain** counts only on a target: a tok/s target whose interval lies
+  above 1, or a mechanism target that improves by more than its MDE.
+- A tok/s metric **shows a loss** when its median loss exceeds its bar,
+  max(3%, its MDE, 1.5 recorded steps), or its interval lies wholly below
+  0.97. The loss counts on a target, when both hold, beyond 1.5 bars, or
+  when two or more other metrics show one.
 - The verdict is `KEEP` (a gain, no loss), `TRADE` (both: ships only as an
-  accepted trade written before the PR opens), `REJECT` (a loss, no gain)
-  or `NEUTRAL` (neither).
+  accepted trade written before the PR opens), `REJECT` (a loss, no gain),
+  `CONFIRM` (the one loss is weak and off target: rerun that workload with
+  the runs an arm it names, sized to resolve the loss's excess over 3%) or
+  `NEUTRAL` (neither).
 
 The noise, from the 14 admitted panels of the r1 code (ledger A rows 74,
 75, 77 and 79, ledger B rows 12, 15, 17, 19, 21, 23, 24, 26, 27 and 29;
@@ -130,12 +135,12 @@ that resolve 3% (`bench.py plan 3%`):
 | `plain_share` | 4.7% | 20 |
 
 At those runs a real 3% change passes about half the time; twice the runs
-make it about 80%. Split at random into two arms of the same setup, these
-panels show a false gain or loss on one given metric in 2-5% of
-comparisons, but on some metric in 13-22%, so judge the workload the
-change is for and say which before the window. Name a mechanism target in
-the config (`"targets": ["plain_step_ms"]`) when the change has one: it
-resolves a kernel change at 2 runs an arm where tok/s cannot.
+make it about 80%. Split at random into two arms of the same setup, with
+one declared target, these panels gave a false `KEEP` in 1% of
+comparisons at 2 v 2 and 3 v 3, a false `REJECT` in 1% and 5-12%, and
+`CONFIRM` in 12-15% and 18-23%. A mechanism target such as
+`plain_step_ms` resolves a kernel change at 2 runs an arm where tok/s
+cannot.
 
 **Drafting changes.** Judge a change to drafting or verify on `thinkdef` at
 the default effort, with `drafted_per_round` or `plain_share` as its
@@ -179,9 +184,11 @@ name, so only in a ledger of one window). `--ledger FILE` reads the rows
 after it from FILE, and `--effect 2%` sizes the runs for another change. For
 each metric it prints both arms' ranges, the median change, the ratio and
 its interval, the loss bar, the MDE at the runs given and the runs an arm
-that would resolve the effect, then `GAIN`, `LOSS`, `-`, or `info` for
-start-to-ready (a new build compiles its kernels at its first start) and
-for a mechanism metric the config does not target. A mechanism metric is
+that would resolve the effect, then `GAIN`, `LOSS` (shown; whether it
+counts is the rule's), `-`, or `info` for start-to-ready (a new build
+compiles its kernels at its first start) and for a mechanism metric the
+config does not target. A line ends `(target)`, or `(not a target)` when
+an untargeted interval lies above 1. A mechanism metric is
 compared only when both arms ran the same workloads. When a `seedcheck`
 file sits beside the ledger, it prints the newest one's verdict. The last
 line is the verdict.
@@ -217,7 +224,7 @@ harness reads the installed LaunchAgent for the rest, so
 | `conc` | The concurrency levels of `conc`, `[2, 4]` by default |
 | `depths` | The prompt sizes of `depth` in tokens, `[32000, 64000]` by default |
 | `drafting` | `false` to measure without the drafter, which skips the check that it loaded |
-| `targets` | The mechanism metrics the change is meant to move, such as `["plain_step_ms"]`, for the keep rule's gain (a) |
+| `targets` | The metrics the change is for, such as `["thinkdef_med"]` or `["plain_step_ms"]`. Only a target's gain counts. Declare them before the window |
 | `name` | The name of the row and its files, the file's name by default |
 
 A key outside this table fails the window before production stops, and so

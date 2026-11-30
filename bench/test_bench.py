@@ -139,7 +139,7 @@ class Steps(unittest.TestCase):
         self.assertEqual(len(b.check_config(self.d / "notjson.json")), 1)
         (self.d / "target.json").write_text('{"targets": ["plain_step_ms", "speed"]}')
         self.assertEqual(b.check_config(self.d / "target.json"),
-                         [f"{self.d / 'target.json'}: unknown target 'speed' (known: {', '.join(b.MECHANISM)})"])
+                         [f"{self.d / 'target.json'}: unknown target 'speed' (known: {', '.join(b.TARGETS)})"])
 
     def test_parse_step(self):
         self.assertEqual(b.parse_step("configs/control.json"), ("run", "configs/control.json", []))
@@ -177,11 +177,17 @@ class Steps(unittest.TestCase):
         good = (self.d / "good.json").resolve()
         r = run("good.json", "kldref", "gates:good.json")
         self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"warning: {good} changes production and declares no `targets`", r.stderr)
         self.assertEqual(r.stdout.splitlines(), [f"warm:{good}", f"run:{good}", "kldref", f"gates:{good}"])
+        (self.d / "aimed.json").write_text('{"set": {"--kv-quant": "4"}, "targets": ["thinkdef_med"]}')
+        r = run("configs/control.json", "aimed.json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("warning", r.stderr)
         r = run("warm:good.json", "good.json")
         self.assertEqual(r.stdout.splitlines(), [f"warm:{good}", f"run:{good}"])
         r = run("kld:good.json", "gates:good.json")
         self.assertEqual(r.stdout.splitlines(), [f"kld:{good}", f"gates:{good}"])
+        self.assertNotIn("warning", r.stderr)
         r = run("good.json", "typo.json", "missing.json")
         self.assertEqual(r.returncode, 1)
         self.assertEqual(r.stdout, "")
@@ -475,39 +481,71 @@ class KeepRule(unittest.TestCase):
 
     def verdicts(self, ctrl, cand, targets=()):
         lines, verdict = b.keep_rule(ctrl, cand, targets)
-        return {l.split()[0]: l.split()[1] for l in lines}, verdict
+        return {l.split()[0]: l.split()[1] for l in lines if not l.startswith("no targets")}, verdict
 
     def line(self, ctrl, cand, metric):
         return next(l for l in b.keep_rule(ctrl, cand)[0] if l.startswith(metric + " "))
 
     def test_gain_on_both(self):
-        """h100 beat every control on both: each interval lies above 1, at 1.6% and 1.4% MDE."""
-        self.assertEqual(self.verdicts(self.CTRL, self.H100), ({"greedy_med": "GAIN", "t1_med": "GAIN"}, "KEEP"))
+        """h100 beat every control on both: each interval lies above 1, at 2.0% and 1.6% MDE. Only a declared
+        target's gain counts."""
+        both = ["greedy_med", "t1_med"]
+        self.assertEqual(self.verdicts(self.CTRL, self.H100, both), ({"greedy_med": "GAIN", "t1_med": "GAIN"}, "KEEP"))
+        lines, verdict = b.keep_rule(self.CTRL, self.H100)
+        self.assertEqual(verdict, "NEUTRAL")
+        self.assertIn("no targets declared: no gain can count", lines)
+        self.assertTrue(lines[0].endswith("(not a target)"))
 
     def test_loss_over_the_bar(self):
-        """h090's sampled decode lost 3.9% of the median, over max(3%, its 1.6% MDE)."""
-        self.assertEqual(self.verdicts(self.CTRL, self.H090), ({"greedy_med": "-", "t1_med": "LOSS"}, "REJECT"))
+        """h090's sampled decode lost 3.9% of the median, over max(3%, its 1.6% MDE), and its interval reached
+        0.984. On its target that counts; as the one loss on another metric, inside 1.5 bars, it asks for a
+        rerun sized to resolve its 0.9% past the bar."""
+        self.assertEqual(self.verdicts(self.CTRL, self.H090, ["t1_med"]),
+                         ({"greedy_med": "-", "t1_med": "LOSS"}, "REJECT"))
+        self.assertEqual(self.verdicts(self.CTRL, self.H090, ["greedy_med"])[1],
+                         "CONFIRM: rerun t1_med with 7 runs an arm, for its 3.9% loss")
 
     def test_trade(self):
+        """A 5.1% loss passes 1.5 bars, so it counts on a metric that is not a target."""
         cand = [row("x", greedy_med=54.4, t1_med=49.0), row("x", greedy_med=54.6, t1_med=49.5)]
-        self.assertEqual(self.verdicts(self.CTRL, cand)[1], "TRADE")
+        self.assertEqual(self.verdicts(self.CTRL, cand, ["greedy_med"])[1], "TRADE")
+
+    def test_two_weak_losses_count(self):
+        ctrl = [row("c", t1_med=52.3, thinkdef_med=56.0), row("c", t1_med=51.9, thinkdef_med=55.2),
+                row("c", t1_med=51.0, thinkdef_med=56.0)]
+        cand = [row("x", t1_med=50.2, thinkdef_med=52.5), row("x", t1_med=49.6, thinkdef_med=52.8)]
+        self.assertEqual(self.verdicts(ctrl, cand, ["greedy_med"]), ({"t1_med": "LOSS", "thinkdef_med": "LOSS"}, "REJECT"))
+
+    def test_gain_with_a_lone_loss_asks_for_a_rerun(self):
+        ctrl = [row("c", greedy_med=v, t1_med=w) for v, w in ((53.8, 52.3), (52.8, 51.9), (53.0, 51.0))]
+        cand = [row("x", greedy_med=v, t1_med=w) for v, w in ((54.4, 50.2), (54.5, 49.6))]
+        self.assertTrue(self.verdicts(ctrl, cand, ["greedy_med"])[1].startswith("CONFIRM: rerun t1_med"))
 
     def test_td_loss(self):
         """td-1.0's reasoning ran 6% under its controls. The old rule's 10% bar (the range of 13 panels) let it
-        pass; thinkdef's noise is 2.9% a run, so at 2 v 3 runs the bar is max(3%, 5.3% MDE) and it counts."""
+        pass; thinkdef's noise is 2.9% a run, so at 2 v 3 runs the bar is max(3%, 5.3% MDE). On its target it
+        counts; alone elsewhere it asks for 8 runs an arm."""
         ctrl = [row("ctl-td", thinkdef_med=v) for v in (55.2, 56.0, 56.0)]
         cand = [row("td-1.0", thinkdef_med=v) for v in (52.5, 52.8)]
-        self.assertEqual(self.verdicts(ctrl, cand), ({"thinkdef_med": "LOSS"}, "REJECT"))
+        self.assertEqual(self.verdicts(ctrl, cand, ["thinkdef_med"]), ({"thinkdef_med": "LOSS"}, "REJECT"))
+        self.assertEqual(self.verdicts(ctrl, cand)[1], "CONFIRM: rerun thinkdef_med with 8 runs an arm, for its 6.0% loss")
         self.assertIn("loss bar 5.3%", self.line(ctrl, cand, "thinkdef_med"))
 
     def test_lower_is_better(self):
+        """A follow-up 0.18 s slower is a loss on any metric: past its bar and its interval below 0.97."""
         ctrl = [row("c", follow_p3k_s=0.46), row("c", follow_p3k_s=0.47)]
         cand = [row("x", follow_p3k_s=0.28), row("x", follow_p3k_s=0.29)]
-        self.assertEqual(self.verdicts(ctrl, cand), ({"follow_p3k_s": "GAIN"}, "KEEP"))
+        self.assertEqual(self.verdicts(ctrl, cand, ["follow_p3k_s"]), ({"follow_p3k_s": "GAIN"}, "KEEP"))
         self.assertEqual(self.verdicts(cand, ctrl), ({"follow_p3k_s": "LOSS"}, "REJECT"))
 
+    def test_one_rounding_step_is_no_loss(self):
+        """Follow-ups are recorded to 10 ms: 0.28 s to 0.29 s is one step, 3.6%, and not a loss."""
+        ctrl = [row("c", follow_p3k_s=0.28) for _ in range(3)]
+        cand = [row("x", follow_p3k_s=0.29) for _ in range(3)]
+        self.assertEqual(self.verdicts(ctrl, cand), ({"follow_p3k_s": "-"}, "NEUTRAL"))
+
     def test_one_run_an_arm_decides_nothing(self):
-        lines, verdict = b.keep_rule(self.CTRL, self.H100[:1])
+        lines, verdict = b.keep_rule(self.CTRL, self.H100[:1], ["greedy_med"])
         self.assertTrue(all("too few runs" in l for l in lines))
         self.assertIn("MDE 2.5% at 1 v 3; 3% needs 2 an arm", lines[0])
         self.assertEqual(verdict, "NEUTRAL")
@@ -516,7 +554,7 @@ class KeepRule(unittest.TestCase):
         """A real 3% thinkdef gain at 2 runs an arm cannot show: the MDE is 5.8%, and compare says 8 would do."""
         ctrl = [thinkdef_row("c", s) for s in (0.98, 1.02)]
         cand = [thinkdef_row("x", 1.03 * s) for s in (0.98, 1.02)]
-        v, verdict = self.verdicts(ctrl, cand)
+        v, verdict = self.verdicts(ctrl, cand, ["thinkdef_med"])
         self.assertEqual((v["thinkdef_med"], verdict), ("-", "NEUTRAL"))
         line = self.line(ctrl, cand, "thinkdef_med")
         self.assertIn("ratio 1.030", line)
@@ -527,7 +565,7 @@ class KeepRule(unittest.TestCase):
         """The same 3% gain at 10 runs an arm, each arm spread by thinkdef's noise: its interval clears 1."""
         ctrl = [thinkdef_row("c", 1 + b.NOISE["thinkdef_med"] * z) for z in Z10]
         cand = [thinkdef_row("x", 1.03 * (1 + b.NOISE["thinkdef_med"] * z)) for z in Z10]
-        v, verdict = self.verdicts(ctrl, cand)
+        v, verdict = self.verdicts(ctrl, cand, ["thinkdef_med"])
         self.assertEqual((v["thinkdef_med"], verdict), ("GAIN", "KEEP"))
         self.assertIn("MDE 2.6% at 10 v 10", self.line(ctrl, cand, "thinkdef_med"))
 
@@ -540,7 +578,7 @@ class KeepRule(unittest.TestCase):
                          ({"plain_step_ms": "GAIN", "drafted_per_round": "info"}, "KEEP"))
         self.assertEqual(self.verdicts(ctrl, cand)[1], "NEUTRAL")
         ctrl = [mech_row("c", 19.3, t1_med=51.9), mech_row("c", 19.4, t1_med=52.3)]
-        cand = [mech_row("x", 18.8, t1_med=49.6), mech_row("x", 18.9, t1_med=50.2)]
+        cand = [mech_row("x", 18.8, t1_med=49.0), mech_row("x", 18.9, t1_med=49.5)]
         self.assertEqual(self.verdicts(ctrl, cand, ["plain_step_ms"])[1], "TRADE")
 
     def test_mechanism_needs_the_same_workloads(self):
@@ -553,7 +591,7 @@ class KeepRule(unittest.TestCase):
     def test_depth_and_totals(self):
         ctrl = [{**row("c", thinkdef_tot=50.0), "depth": [{"decode": 41.0}, {"decode": 36.0}]} for _ in range(2)]
         cand = [{**row("x", thinkdef_tot=56.0), "depth": [{"decode": d}, {"decode": 30.0}]} for d in (41.2, 40.8)]
-        v, verdict = self.verdicts(ctrl, cand)
+        v, verdict = self.verdicts(ctrl, cand, ["thinkdef_tot"])
         self.assertEqual((v["thinkdef_tot"], v["depth_0"], v["depth_1"], verdict), ("GAIN", "-", "LOSS", "TRADE"))
 
     def test_tot_from_requests(self):
@@ -581,7 +619,12 @@ class KeepRule(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("row 6 ctl-dec3 -: VOID, BACKUP_RUNNING", r.stdout)
             self.assertNotIn("seed:", r.stdout)
-            self.assertTrue(r.stdout.rstrip().endswith("VERDICT REJECT"))
+            self.assertIn("VERDICT CONFIRM: rerun t1_med", r.stdout)
+            aimed = [{**x, "cfg": {"targets": ["t1_med"]}} for x in self.H090]
+            ledger.write_text(ledger.read_text() + "".join(json.dumps(x) + "\n" for x in aimed))
+            r = run_compare(ledger, "1", "3", "5", "vs", "7", "8")
+            self.assertIn("targets: t1_med", r.stdout)
+            self.assertTrue(r.stdout.rstrip().endswith("VERDICT REJECT"), r.stdout)
             r = run_compare(ledger, "--effect", "1%", "1", "3", "vs", "h090")
             self.assertIn("1% needs 10 an arm", r.stdout)
             (Path(t) / "seedcheck-control.jsonl").write_text(

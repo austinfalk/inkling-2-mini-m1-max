@@ -91,8 +91,12 @@ Each names its check. Until a check exists, do it by hand.
 - **Noise read as a result.** Reasoning at the default effort varies 2.9% a
   run, so two runs an arm resolve only about 6%, and the old keep rule
   (lowest candidate over highest control) let no real 2-4% gain show.
-  Check: `bench.py plan` sizes the window before it runs, and `bench.py
-  compare` prints each metric's interval and minimum detectable effect
+  Judged on any of 19 metrics, a neutral change also showed a false gain
+  or loss on one of them in 13-22% of same-setup splits. Check: a
+  candidate config declares its `targets` before the window (`bench.py
+  check` warns), only a target's gain counts, a lone weak loss elsewhere
+  asks for a rerun (`CONFIRM`), `bench.py plan` sizes the window, and
+  `compare` prints each metric's interval and minimum detectable effect
   ([the method](bench/README.md#the-method)).
 - **A loaded machine.** A run started under high load entered a median.
   Check: a step waits for the load average to fall under 4, and `compare`
