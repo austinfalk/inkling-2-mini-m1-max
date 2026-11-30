@@ -94,7 +94,11 @@ Window final5, 2026-11-29 (`gates-final5.jsonl` and the `kld` step):
   ([The pack](findings.md#the-pack)).
 - Refusals: not run on r1. On r0's engine the pack declined none of 12.
 
-## The ceiling
+## Distance to the goal
+
+[The goal](../AGENTS.md#the-goal) is decode as fast as this Mac's memory
+bandwidth and KV cache allow. The ceiling below is that limit, and the gap to
+it is where the open levers come from.
 
 | Quantity | Value | Label |
 |---|---|---|

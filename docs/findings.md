@@ -258,7 +258,7 @@ more exact ([Known defects](#known-defects)).
 
 ## How close to the limit
 
-[The ceiling](production.md#the-ceiling) gives the step's bytes, its floor
+[Distance to the goal](production.md#distance-to-the-goal) gives the step's bytes, its floor
 and the largest gap, 12.7 ms outside the experts.
 
 - **Drafting adds little on prose.** Plain steps alone give 51.8 tok/s, and
