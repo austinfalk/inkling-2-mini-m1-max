@@ -5,15 +5,16 @@ response-time promise, and nothing here is a supported product.
 
 ## Reporting a vulnerability
 
-Report it privately through this repository's **Security** tab: choose
-**Report a vulnerability**. This uses GitHub's private vulnerability reporting.
-Please do not open a public issue for a vulnerability.
+Report it privately on this repository's **Security** tab, with
+**Report a vulnerability**. Do not open a public issue for a vulnerability.
 
 ## In scope
 
-- The scripts in `scripts/`, and the patch in `patches/`.
+- The scripts in `scripts/`, and both patches in `patches/`.
 - The configuration they install from `config/`: the firewall rules, the SSH
   settings, the LaunchAgent, and the tailnet policy.
+- The harness in `bench/`, which passes the API key to the candidate server
+  and writes a LaunchAgent plist under `bench/out/logs/`.
 - The docs' instructions about the API key, for example a step that would
   expose it.
 
@@ -22,7 +23,8 @@ Please do not open a public issue for a vulnerability.
 Report these to their own projects:
 
 - mlx-serve: [ddalcu/mlx-serve](https://github.com/ddalcu/mlx-serve). A flaw
-  in `patches/inkling2-m1.patch` is in scope; report it here, and it may also
-  belong to [namp/mlx-serve-inkling2-m1](https://github.com/namp/mlx-serve-inkling2-m1).
+  in either patch is in scope, so report it here. A flaw in
+  `patches/inkling2-m1.patch` may also belong to
+  [namp/mlx-serve-inkling2-m1](https://github.com/namp/mlx-serve-inkling2-m1).
 - Tailscale: <https://tailscale.com/security>.
 - The model's behavior or output: report it to whoever published the model.

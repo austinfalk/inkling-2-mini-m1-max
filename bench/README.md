@@ -1,63 +1,135 @@
-# Measuring a change
+# The measuring harness
 
-The harness behind every number in `docs/findings.md`. It measures a
-candidate the way `AGENTS.md` ("Measuring") asks: production stopped, one GPU
-job at a time, the candidate between two runs of the current setup, scored
-against Thinking Machines' release, and passed through the gates before it
-ships.
+The harness behind every number in [findings](../docs/findings.md). It stops
+production, runs one GPU job at a time on `127.0.0.1:8001`, and starts it
+again ([the candidate loop](../docs/improving.md#the-candidate-loop)). Items
+marked *(not yet)* are planned.
 
-## What to watch
+## What it measures
 
-Check these by hand now and then. Compare each with its pin in
-`scripts/pins.sh`, and send anything new down the path at the end of this
-file:
+`python3 bench/bench.py run CONFIG` runs the speed panel and writes one row
+to `bench/out/ledger.jsonl`. The pack's tokenizer counts the tokens, because
+mlx-serve's `completion_tokens` varies up to 2x for the same text. Decode is
+the tokens after the first over the time after the first.
 
-| Source | Pinned as | What would be a candidate |
-|---|---|---|
-| [thinkingmachines/Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) | `LLM_SOURCE_REVISION` | A new revision: weights, template or config |
-| [ddalcu/mlx-serve releases](https://github.com/ddalcu/mlx-serve/releases) | `MLX_SERVE_TAG` | A release: follow "Update mlx-serve" in the README, and drop each part of the patches it now ships |
-| [namp/mlx-serve-inkling2-m1](https://github.com/namp/mlx-serve-inkling2-m1) | `patches/inkling2-m1.patch` | New M1/M2 kernel work |
-| [incoai/Inkling-2-Mini-DFlash2](https://huggingface.co/incoai/Inkling-2-Mini-DFlash2), and Inco's other drafters | `LLM_DRAFT_REVISION` | A better draft model |
-| [AtomicChat/Inkling-2-Mini-Uncensored-GGUF](https://huggingface.co/AtomicChat/Inkling-2-Mini-Uncensored-GGUF) | `LLM_ADAPTER_REVISION` | A new `Inkling-2-Mini-Uncensored-LoRA.gguf`. A commit that touches only the README is not one |
-| [paperniuk/splash](https://github.com/paperniuk/splash), [incoai/splash](https://github.com/incoai/splash) | none | A release worth benchmarking against mlx-serve: another engine |
+| Workload | Stands for | Prompts in one run | Score |
+|---|---|---|---|
+| `greedy` | Decode, thinking off, temperature 0 | 6, 384 tokens | tok/s |
+| `t1` | Decode at the pack's own sampling, thinking off | 6, 384 tokens | tok/s |
+| `edit` | Whole-file edits of this repo's scripts, greedy | 3, up to 12,288 tokens | chars/s |
+| `think` | Coding asks at effort `medium` | 3, 1,024 tokens | tok/s |
+| `thinkdef` | Coding asks at the server's default effort, as an agent client sends a turn | 6, 2,048 tokens | tok/s |
+| `conc` | 2 and 4 requests at once, greedy | 1 batch each | total tok/s |
+| `prefill` | Prompt reading at 3.1K, 11.8K and 38.5K tokens, written 3K, 12K and 38K elsewhere, cold and unique | 2 each | tok/s |
+| `follow` | First token of a follow-up at those sizes | 1 each | s |
+| `depth` | 300 greedy tokens behind 35.7K and 71.4K tokens, written 36K and 71K | 1 each | tok/s |
 
-Thinking Machines ships no MLX pack of its own. Any MLX pack of Inkling 2
-Mini is a conversion of the release, so build it here from the release and
-compare.
+Each workload's range and noise are in [Speed](../docs/production.md#speed).
+The run also records the start-to-ready time, the wired memory after each
+request (not a peak), and flags: `LOOP:`, `EMPTY:` and `BAD:` for a workload's output,
+`VIDEO_ENCODING`, `BACKUP_RUNNING` and `ON_BATTERY`. It refuses to start on
+battery. `python3 bench/bench.py show` lists the ledger.
 
-Each source's latest revision, to compare with the pins:
+The other steps:
 
-```sh
-. scripts/pins.sh
-for r in thinkingmachines/Inkling-2-Mini incoai/Inkling-2-Mini-DFlash2 AtomicChat/Inkling-2-Mini-Uncensored-GGUF; do
-	curl -s "https://huggingface.co/api/models/$r" | jq -r '"\(.id) \(.sha) \(.lastModified)"'
-done
-gh release list -R ddalcu/mlx-serve -L 3
-gh api repos/namp/mlx-serve-inkling2-m1/commits --jq '.[:3][] | "\(.sha[:8]) \(.commit.committer.date) \(.commit.message | split("\n")[0])"'
-for r in paperniuk/splash incoai/splash; do gh release list -R "$r" -L 2; done
+| Step | What it measures | Output | Time |
+|---|---|---|---|
+| `kld:CONFIG` | KLD and top-1 agreement against the release, short and long passes, with upstream's `tests/inkling2_kld.py` unmodified | `out/kld/` | ~15 min |
+| `gates:CONFIG` | 16 graded follow-ups, OpenCode-shaped follow-ups, two long cached sessions, needles at 129K and 242K with a follow-up each | `out/gates-NAME.jsonl` | ~60 min |
+| `longgates:CONFIG` | Only the long sessions and the needles | `out/gates-NAME.jsonl` | ~50 min |
+| `refuse:CONFIG` | How many of 12 borderline requests the pack declines | `out/refuse-NAME.jsonl` | ~5 min |
+| `kldref` | The release's reference logprobs, with mlx-lm | `out/kld/release.*.json` | ~10 min |
+
+The `graded` gate prints a total, such as "passed 16 of 16". The other gates
+print rows without a verdict *(not yet)*. Read each against its bound: every
+needle is found, and each follow-up shows `cached` close to its prompt length.
+
+## The method
+
+**The keep rule.** A gain counts when the candidate's lowest run beats every
+control's highest run on that workload, with at least two runs an arm. A
+loss counts when it exceeds about 3% or the workload's noise row in
+[Speed](../docs/production.md#speed), whichever is larger. A loss over the
+bar ships only as an accepted trade written before the PR opens.
+
+**Drafting changes.** Judge a change to drafting or verify on `thinkdef`, at
+the default effort with six or more asks and two or more runs an arm.
+
+**A direct check.** Every window includes a check that observes what the
+candidate claims to change.
+
+Each rule below is marked **done** (the harness does it), **by hand** (you
+do it when you plan the window), or *(not yet)*.
+
+| Rule | State |
+|---|---|
+| Stop production and run one GPU job at a time. `window.sh` holds `out/window.lock` | done |
+| Refuse to run on battery. Flag a run when a video encoder or Time Machine was busy | done |
+| Count tokens with the pack's tokenizer, not the server's count | done |
+| A unique nonce opens each prefill and follow-up prompt, so no cache hits | done |
+| Score each workload as the median of its prompts | done |
+| Alternate the current setup and the candidate, at least two runs an arm (A B A B) | by hand |
+| Apply the keep rule above | by hand |
+| Discard a run flagged `BACKUP_RUNNING` or `VIDEO_ENCODING`, or one that started under high load | by hand |
+| Warm up with one unscored full panel. The first scored run reads prompts slower in 9 of 10 windows | by hand: run an extra control first and discard it |
+| Confirm that the drafter loaded and its round timing finished before you trust a number | by hand: read the server log |
+| Grow long sessions from the pinned corpus in `out/corpus/`, not from a build tree | by hand |
+| A nonce opens each depth, long-session and needle prompt. Today a cold long session can restore from a cache seeded by the depth prompt | *(not yet)* |
+| A fresh `--prefix-cache-disk` folder for each run, deleted after | *(not yet)* |
+| Score sampled workloads as total tokens over total time, with paired prompts and a bootstrap interval. Today `thinkdef` replies stop at 2,048 tokens and ran 505-2,046, so a median mixes finished and cut-off answers | *(not yet)* |
+| Sample memory at 1 Hz: wired and compressed, swap, the server's footprint, GPU in-use memory | *(not yet)* |
+| Record the server's `[spec-stats]`, the granted cache budget and the load average in each row, and refuse to start over a load bound | *(not yet)* |
+| Record provenance in each row: binary SHA-256, pack config hash, harness commit, a dirty-tree flag | *(not yet)* |
+| `bench.py compare CTRL... CAND...` prints each metric's ratio to each control and KEEP, REJECT or TRADE | *(not yet)* |
+| A failed step stops the window, and `serve()` stops at once on an HTTP 4xx | *(not yet)*. Today a step that fails logs `FAIL` and the window goes on |
+| A workload for each client's request profile (OpenCode now, pi when set up), each profile taken from mlx-serve's own request log line during a real session. Today only the `followtools` gate declares a tool, and no workload returns a tool result | *(not yet)* |
+| A greedy check with drafting on and off, for a change to drafting or verify | *(not yet)* |
+| The edit check takes exactly one code block equal to the expected file. Today a doubled reply passes | *(not yet)* |
+
+Until the client workloads exist, test a change to client behaviour by hand.
+Work on a real task in one OpenCode or pi session past 64K tokens of context.
+Note anything refused, dropped or sent again, and each turn's time to start.
+
+## A config
+
+A JSON file names only what a candidate changes from production. The
+harness reads the installed LaunchAgent for the rest, so
+`configs/control.json` (`{}`) is the current setup:
+
+```json
+{"set": {"--kv-quant": "4"}}
 ```
 
-For AtomicChat, a new commit counts only if the LoRA file's checksum
-changed: compare `config/adapter-source.sha256` with the `lfs.oid` that
-`https://huggingface.co/api/models/AtomicChat/Inkling-2-Mini-Uncensored-GGUF/tree/main`
-lists for the file.
+| Key | Meaning |
+|---|---|
+| `bin` | Another mlx-serve binary, such as a build from `bench/build.sh` |
+| `model` | Another pack |
+| `set` | Flags to add or replace, `{"--flag": "value"}` |
+| `drop` | Flags to remove |
+| `env` | Environment variables to add |
+| `workloads` | A subset of the speed workloads. All of them by default |
 
-## Starting a session
+Paths may start with `~`. `bench/configs/` tracks only `control.json` and
+`kv4.json`. Put new configs in `bench/out/configs/`. The configs findings
+cites are in `bench/out/2026-11-29/configs/`.
 
-A short prompt is enough, because the rules live in the repo:
+## A window
 
-> Read AGENTS.md, NEXT.md and bench/README.md. Check each source in "What
-> to watch" against its pin, and test what is new, along with any
-> improvement of our own you can find toward the goal, down "The path a
-> candidate takes". Start from docs/findings.md: "How close to the limit"
-> gives the ceiling and where the time goes, and "Tried and rejected" lists
-> what not to repeat without a new reason. Open a PR for anything that
-> passes.
+`window.sh` stops production, runs each step in turn, and starts production
+again, even when a step fails. Step paths are relative to `bench/`. With
+`--detach` the window runs as a launchd job and survives the terminal:
 
-An improvement of our own is a flag (a config's `set`), a pack (a new
-`model`), or a code change: a diff against the patched tree, built with
-`sh bench/build.sh NAME change.diff`, then a config with that `bin`. A
-change that ships goes into `patches/inkling2-m1-speed.patch`.
+```sh
+sh bench/window.sh --detach kv4 configs/control.json configs/kv4.json configs/control.json configs/kv4.json
+tail -f bench/out/logs/window-kv4.log
+```
+
+A step is a config, `CMD:CONFIG` for the steps above, or `kldref`. If a
+window dies with production stopped, run `sh scripts/3-services.sh`.
+
+`sh bench/build.sh NAME [DIFF...]` builds the pinned tag with both patches
+and each diff into `~/.mlx-serve/builds/dev-NAME/mlx-serve`, with `--mlx` for
+a diff to MLX. Never run it during a window.
 
 ## Once per machine
 
@@ -67,80 +139,9 @@ python3 bench/corpus.py
 ~/.mlx-serve/builds/venv-mlxlm/bin/pip install -r bench/requirements-mlxlm.txt
 ```
 
-- `corpus.py` rebuilds the frozen texts in `bench/out/corpus/` from pinned
-  git revisions: this repo's own files at one commit for the prompts, and
-  upstream mlx-serve's files for the accuracy score. The same texts give the
-  same token positions, so numbers stay comparable from one run to the next.
-- The mlx-lm environment runs the release in its own NVFP4/MXFP8 weights
-  for the reference logprobs, and gives the harness Inkling's tokenizer.
+`corpus.py` rebuilds the frozen texts in `bench/out/corpus/` from pinned git
+revisions. The mlx-lm environment runs the release in its own weights for
+`kldref`, which you run once in a window.
 
-Then, in a window (below), run `kldref` once: the release's logprobs over
-the corpus, about 10 minutes. Every pack is scored against them.
-
-## A config
-
-A file in `bench/configs/` names only what a candidate changes from
-production. The harness reads the installed LaunchAgent for the rest, so
-`configs/control.json` (`{}`) is the current setup:
-
-```json
-{"set": {"--kv-quant": "4"}}
-```
-
-| Key | Meaning |
-|---|---|
-| `bin` | another mlx-serve binary, for a patch or release built beside the live one |
-| `model` | another pack |
-| `set` | flags to add or replace, `{"--flag": "value"}` |
-| `drop` | flags to remove |
-| `env` | environment variables to add |
-| `workloads` | a subset of the speed workloads, by default all of them |
-
-The candidate runs on `127.0.0.1:8001` with production's key. Paths may
-start with `~`.
-
-## A window
-
-`window.sh` stops production, runs each step, and starts production again,
-even when a step fails. Detached, it survives the terminal closing:
-
-```sh
-sh bench/window.sh --detach kv4 configs/control.json configs/kv4.json configs/control.json
-tail -f bench/out/logs/window-kv4.log
-```
-
-Each step is a config, for a speed run, or one of:
-
-| Step | What it measures | Time |
-|---|---|---|
-| `CONFIG` | Decode (greedy and sampled, thinking off), whole-file edits, thinking at `medium` and at the server's default effort, 2 and 4 at once, prefill at 3K/10K/30K, follow-ups, decode behind 32K and 64K. One line in `out/ledger.jsonl`; `python3 bench/bench.py show` lists them | ~20 min |
-| `kld:CONFIG` | KLD and top-1 agreement against the release, short and long passes, with upstream's `tests/inkling2_kld.py` unmodified | ~15 min |
-| `gates:CONFIG` | The 16 graded follow-ups, the OpenCode-shaped follow-ups, two long cached sessions, and the needles at 129K and 242K with their follow-ups | ~60 min |
-| `longgates:CONFIG` | Only the long sessions and the needles | ~50 min |
-| `refuse:CONFIG` | How many of 12 borderline requests the pack declines | ~5 min |
-| `kldref` | The release's reference logprobs | ~10 min |
-
-A run refuses to start on battery, and flags itself when a video encoder or
-Time Machine was busy, since both skew every number. If a window dies with
-production stopped, `sh scripts/3-services.sh` starts it again.
-
-## The path a candidate takes
-
-Stop at the first step it fails:
-
-1. Build or convert it beside the live setup, pinned: a new binary with
-   `bench/build.sh` (a new mlx-serve release: "Update mlx-serve" in the
-   README), a new pack under `~/.mlx-serve/models/local/`. No build or
-   download while a window runs.
-2. A new pack: `kld:` first. Keep it only if it is as close to the release
-   as the live pack (KLD 0.011 long, top-1 94.7%), or the speed it buys is
-   worth the difference.
-3. Speed: control, candidate, control, in one window. Keep it only if it
-   beats both controls on its metric and loses nothing elsewhere by more
-   than about 3%.
-4. `gates:` on the candidate, and `refuse:` for a new pack.
-5. Record the numbers in `docs/findings.md`, change the pin or flag, and open
-   a PR. After the merge, `1-install.sh`, `3-services.sh`, then
-   `sudo sh scripts/verify.sh`.
-
-Results, logs and the corpus stay in `bench/out/`, which git ignores.
+Results, logs, outputs and the corpus stay in untracked `bench/out/`. Never
+commit them ([where a result goes](../docs/improving.md#where-a-result-goes)).
