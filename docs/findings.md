@@ -87,7 +87,7 @@ are in [production](production.md#gates-and-quality). **Kept** (r1).
 
 ### This repo's patch
 
-`patches/inkling2-m1-speed.patch` adds 28 lines and removes 13, in five parts.
+`patches/inkling2-m1-speed.patch` holds six parts.
 
 **Copied spans verify 16 rows at any context.** Upstream proposes up to 15
 copied tokens, but the fused verify read attended only the first 8 rows. The
@@ -152,6 +152,36 @@ A B A with one run an arm (windows full6 to full8, 2026-11-28, ledger A rows
 | Chain for one lane | 43.0 | 38.0 | 82.4 | 68.3 | 54.6 | 302 |
 
 The cap on drafts bought nothing, so the patch sets none. **Kept** (r1).
+
+**The output projection serves four rows a SIMD group on M1 and M2.** This is
+the `oproj` part of upstream's open
+[#1363](https://github.com/ddalcu/mlx-serve/pull/1363). Its `ups` and `downs`
+parts do not apply to this pack's NVFP4 experts. On a GPU before Apple9, a
+one-row `msv_inkling2_oproj` launch packs four output rows into each SIMD
+group when four divides the row count. Its proof test pins the device
+generation to an M1's and to an Apple9's and requires the same bytes from
+both, across dense and 2-8 bit affine weights and bf16 and fp16 rows. KLD from
+the release matched r1 to four digits: 0.0092 short and 0.0109 long, top-1
+agreement 96.0% and 94.8%. The keep rule over five runs an arm, windows cand1
+and cand2 (2026-11-29 and 11-30, A B C A B C, then warm-up and A B A B A B):
+
+| Workload | Candidate | Control | Paired ratio, 95% |
+|---|---|---|---|
+| Decode, sampled, thinking off (target) | 51.7-53.5 tok/s | 50.7-51.6 | 1.011-1.036 |
+| Decode, greedy (target) | 53.5-55.2 | 52.8-54.8 | 0.997-1.026 |
+| Reasoning at the default effort (target) | 56.2-58.0 | 55.3-58.0 | 0.968-1.041 |
+| Plain step at start (target) | 17.1-19.1 ms | 19.2-19.4 | 1.010-1.129 |
+| Edits | 326-331 chars/s | 324-329 | 0.973-1.036 |
+| Four at once | 83.4-84.1 tok/s | 83.4-83.8 | 0.954-1.048 |
+| Prompt reading at 30K | 459-478 tok/s | 459-479 | 0.966-1.022 |
+
+The plain step's 17.1 ms run is below what the projection's whole bandwidth
+gap allows (about 0.8 ms), so it is a noisy reading; the other four runs are
+18.7-19.1 ms. Gates passed on the candidate: graded edits, follow-ups with
+tools, the out-of-script count, long sessions, needles to 255K with their
+follow-ups, and memory with 0 MiB written to swap. The windows disagree on
+size: sampled decode gained about 4% in cand1 (two runs an arm) and 0.9% in
+cand2 (three), so the estimate is about 1-2%. **Kept** (r2).
 
 ### Accepted trades
 

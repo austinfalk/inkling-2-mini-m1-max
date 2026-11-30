@@ -1,8 +1,14 @@
-diff --git a/src/kernels/digests.txt b/src/kernels/digests.txt
-index 9aca91c2..98dd9d07 100644
---- a/src/kernels/digests.txt
-+++ b/src/kernels/digests.txt
-@@ -345,7 +345,7 @@ f212995eeb050f65b50ff0e1ac1f8135e0eabb82728ac8c967d7158f2e71ea98  plugins/inklin
+diff --git c/src/kernels/digests.txt i/src/kernels/digests.txt
+index 9aca91c..359665a 100644
+--- c/src/kernels/digests.txt
++++ i/src/kernels/digests.txt
+@@ -340,12 +340,12 @@ b4477a5e1a1912d0ef185510727f8a26ad3bb2ec2532078f0e8d579266452b13  plugins/inklin
+ f30720dc9d360357d41ad8a231ff997e1b38b00ef69abd2009879354e48c64ab  plugins/inkling2/kernels/norm.metal
+ 44667ac5f7efee4c022b80f8bab900be1affad935af00c9224d24dca545cde5e  plugins/inkling2/kernels/nvfp4_plan.metal
+ f212995eeb050f65b50ff0e1ac1f8135e0eabb82728ac8c967d7158f2e71ea98  plugins/inkling2/kernels/nvfp4_prefill.metal
+-6ed771a281a25bb68a473df5be39604b2c49fd1fb1bd18d4bda3b498086a7ee3  plugins/inkling2/kernels/oproj.metal
++930d58f96dabb5a89d17dda71405d68e2f380e4c60711aa112d947cb11036f21  plugins/inkling2/kernels/oproj.metal
+ 996c0eb43fc24f851cbe5c1bd08dc853a6791024d9ec15efc8a753a916e8a237  plugins/inkling2/kernels/pre.metal
  daf24737c9afd550e108119e946cd15df7182adfa7d858cd267eace4cd510624  plugins/inkling2/kernels/prep.metal
  df9489535f617dd857ff5efd7d334dda208544dc5b00d50688f9dfa0296b1d1c  plugins/inkling2/kernels/qkv_ink2.metal
  06c2c69d0485a2663b1b9830ed6633463c185cedda8c30d2b62adbaa8019444b  plugins/inkling2/kernels/qkv_ink2_merge.metal
@@ -11,11 +17,59 @@ index 9aca91c2..98dd9d07 100644
  a6d70e00bdc218f9a20b8fd9e410f079b84d9c07c27ccbf51fc51e95ca5002f3  plugins/inkling2/kernels/qkv_ink2_verify_merge.metal
  58257acc71f070a5c08eadac15135e438cc26f0a3ebc35ce56c859e2895c6a9b  plugins/inkling2/kernels/relattn.metal
  392e291b02a3abd9a85d9bee531d702c980662c1317ff0650b997d644f96026d  plugins/inkling2/kernels/relattn_nax.metal
-diff --git a/src/plugins/inkling2/kernels.zig b/src/plugins/inkling2/kernels.zig
-index 7d39ab10..92c20911 100644
---- a/src/plugins/inkling2/kernels.zig
-+++ b/src/plugins/inkling2/kernels.zig
-@@ -1225,6 +1225,12 @@ pub fn commitPath(c: *block.Ctx, cfg: *const Config, opens: []const Open, path:
+diff --git c/src/plugins/inkling2/contract.zig i/src/plugins/inkling2/contract.zig
+index a869b63..b32443b 100644
+--- c/src/plugins/inkling2/contract.zig
++++ i/src/plugins/inkling2/contract.zig
+@@ -158,7 +158,8 @@ const OProj = struct {
+ 
+     pub fn geometry(self: *const OProj, shape: Shape) ?metal.Geometry {
+         if (shape.n != 1 or shape.rows == 0 or shape.k == 0 or shape.k % 16 != 0 or shape.k % self.gs != 0) return null;
+-        var g = metal.Geometry{ .grid = .{ 32, @intCast(shape.rows), 1 }, .tg = .{ 32, 4, 1 } };
++        const rows: usize = @intCast(kernels.oprojRows(@intCast(shape.rows)));
++        var g = metal.Geometry{ .grid = .{ 32, @intCast(shape.rows / rows), 1 }, .tg = .{ 32, 4, 1 } };
+         g.out(&.{ 1, 1, @intCast(shape.rows) }, .bfloat16);
+         g.dtype("T", .bfloat16);
+         g.dtype("S", .bfloat16);
+@@ -166,6 +167,7 @@ const OProj = struct {
+         g.int("GS", if (self.bits == 0) @as(usize, 16) else self.gs);
+         g.int("BITS", if (self.bits == 0) @as(u32, 16) else self.bits);
+         g.int("FMT", @as(u32, if (self.bits == 0) 4 else 3));
++        g.int("ROWS", rows);
+         return g;
+     }
+ 
+diff --git c/src/plugins/inkling2/kernels.zig i/src/plugins/inkling2/kernels.zig
+index 7d39ab1..5f47447 100644
+--- c/src/plugins/inkling2/kernels.zig
++++ i/src/plugins/inkling2/kernels.zig
+@@ -75,6 +75,12 @@ const lanes_header = "template <typename T> struct msv_ink2_el { typedef half ty
+ /// ranks its row's picks: fewer, wider ones rank fewer times).
+ const bank_rows: c_int = 1;
+ const bank_groups: c_int = 8;
++/// Output rows a SIMD group of `oproj` owns, the gated read shared: four on a GPU before Apple9 (M1, M2) where that
++/// divides the launch's `n` rows, else one (the output is the same at every width).
++pub fn oprojRows(n: c_int) c_int {
++    const gen = device.deviceGeneration().gen;
++    return if (gen != 0 and gen < 15 and @rem(n, 4) == 0) 4 else 1;
++}
+ 
+ pub var pre_kernel: Kernel = .{ .name = "msv_inkling2_pre", .ins = &.{ "HIN", "BLK", "QY", "NW0", "NW1", "NW2", "BANK", "BPART", "MQ", "PR" }, .outs = &.{ "X", "NORMED", "A", "MSGO", "BOTH" }, .source = kernelSource("plugins/inkling2/kernels/pre.metal") };
+ pub var prep_kernel: Kernel = .{ .name = "msv_inkling2_prep", .ins = &.{ "QP", "GP", "RP", "KP", "VP", "KDY", "VDY", "ST", "KW", "VW", "QS", "RS", "RJ", "PR", "PARENT" }, .outs = &.{ "Q", "GATE", "K", "V", "BIAS", "REL" }, .source = kernelSource("plugins/inkling2/kernels/prep.metal") };
+@@ -525,9 +531,11 @@ pub fn oGated(g: *Graph, o: *const layers.Linear, att: Array, gate_sigmoid: Arra
+     const f = oFormat(o, dt) orelse return error.Inkling2OutputLayout;
+     const n = ops.shape(o.w)[0];
+     const affine = f.fmt == 3;
+-    const y = try launchGrid(g, &oproj_kernel, &.{ att, gate_sigmoid, o.w, if (affine) o.s else o.w, if (affine) o.b else o.w }, 1, .{.{ .shape = &.{ 1, 1, n }, .dtype = dt }}, .{ 32, n, 1 }, .{ 32, 4, 1 }, &.{
++    const rows = oprojRows(n);
++    const y = try launchGrid(g, &oproj_kernel, &.{ att, gate_sigmoid, o.w, if (affine) o.s else o.w, if (affine) o.b else o.w }, 1, .{.{ .shape = &.{ 1, 1, n }, .dtype = dt }}, .{ 32, @divExact(n, rows), 1 }, .{ 32, 4, 1 }, &.{
+         .{ "T", .{ .dtype = dt } },            .{ "S", .{ .dtype = if (affine) ops.dtype(o.s) else dt } }, .{ "K", .{ .int = f.k } },
+         .{ "GS", .{ .int = @intCast(f.gs) } }, .{ "BITS", .{ .int = @intCast(f.bits) } },                  .{ "FMT", .{ .int = f.fmt } },
++        .{ "ROWS", .{ .int = rows } },
+     });
+     return y[0];
+ }
+@@ -1225,6 +1233,12 @@ pub fn commitPath(c: *block.Ctx, cfg: *const Config, opens: []const Open, path:
      }
  }
  
@@ -28,7 +82,7 @@ index 7d39ab10..92c20911 100644
  /// Fused Q4/Q8 KV attention for S=1 decode (zero KV dequantization, optional fused sigmoid output gate).
  fn qkvInk2(g: *Graph, q: Array, dv: anytype, scale: f32, c_attn_scale: Array, bias: Array, sinks: Array, out_gate: ?Array) !Array {
      const qsh = ops.shape(q);
-@@ -1235,7 +1241,7 @@ fn qkvInk2(g: *Graph, q: Array, dv: anytype, scale: f32, c_attn_scale: Array, bi
+@@ -1235,7 +1249,7 @@ fn qkvInk2(g: *Graph, q: Array, dv: anytype, scale: f32, c_attn_scale: Array, bi
      const t_k = ksh[2];
      const gqa = @divExact(h_q, h_kv);
      const dt = ops.dtype(q);
@@ -37,7 +91,7 @@ index 7d39ab10..92c20911 100644
      const scl = if (c_attn_scale.ctx != null and ops.shape(c_attn_scale).len >= 1) c_attn_scale else try g.fromSlice(f32, &.{scale}, &.{1});
      const tk = try g.fromSlice(i32, &.{t_k}, &.{1});
      const parts = try launchGrid(
-@@ -1311,7 +1317,7 @@ fn qkvInk2Verify(g: *Graph, L: *const Layer, w: *const Body, p: *const Prep, sin
+@@ -1311,7 +1325,7 @@ fn qkvInk2Verify(g: *Graph, L: *const Layer, w: *const Body, p: *const Prep, sin
      const vq = if (from > 0) try g.sliceAxis(dv.v_triple_q, 2, from, rows) else dv.v_triple_q;
      const vsc = if (from > 0) try g.sliceAxis(dv.v_triple_scales, 2, from, rows) else dv.v_triple_scales;
      const vbi = if (from > 0) try g.sliceAxis(dv.v_triple_biases, 2, from, rows) else dv.v_triple_biases;
@@ -46,7 +100,7 @@ index 7d39ab10..92c20911 100644
      const params = if (w.consts.rel_params.ctx != null) w.consts.rel_params else try g.fromSlice(f32, &.{ 1.0 / @sqrt(@as(f32, @floatFromInt(hd))), cfg.log_alpha }, &.{2});
      const sizes = try g.fromSlice(i32, &.{ t_k, offset, @intCast(cfg.log_n_floor) }, &.{3});
      const tmeta = tree_meta orelse (if (w.consts.zero_tmeta.ctx != null) w.consts.zero_tmeta else try g.zeros(&.{ 1, 2 }, .int32));
-@@ -1416,7 +1422,7 @@ fn attendOpen(c: *block.Ctx, L: *const Layer, w: *const Body, p: *const Prep, si
+@@ -1416,7 +1430,7 @@ fn attendOpen(c: *block.Ctx, L: *const Layer, w: *const Body, p: *const Prep, si
          // Single-slot Q4/Q8 KV verify (chain or tree): read quantized triple directly, avoiding full KV dequantization.
          if (n == 1) {
              const dt = ops.dtype(p.q);
@@ -55,10 +109,81 @@ index 7d39ab10..92c20911 100644
              if (can_qkv_ver) {
                  const rows = ops.shape(dv.k_triple_q)[2];
                  const from = if (span > 0) @max(0, rows - @as(c_int, @intCast(span - 1))) else 0;
-diff --git a/src/plugins/inkling2/kernels/qkv_ink2_verify.metal b/src/plugins/inkling2/kernels/qkv_ink2_verify.metal
-index 9bcedc44..d7fa1685 100644
---- a/src/plugins/inkling2/kernels/qkv_ink2_verify.metal
-+++ b/src/plugins/inkling2/kernels/qkv_ink2_verify.metal
+diff --git c/src/plugins/inkling2/kernels/oproj.metal i/src/plugins/inkling2/kernels/oproj.metal
+index 8c9af56..7f23b1a 100644
+--- c/src/plugins/inkling2/kernels/oproj.metal
++++ i/src/plugins/inkling2/kernels/oproj.metal
+@@ -1,16 +1,17 @@
+ // Inkling 2, one row: the attention read ATT [H * HD] (T) times its output gate GATE [H * HD] f32, rounded to T as
+ // `gated` leaves it, then the output projection Y [1, 1, N] (T): an affine weight (FMT 3: BITS-bit rows of WQ in MLX's
+-// packing, group GS scales WS and biases WB of S) or a dense [N, K] weight of T (FMT 4). grid (32, N, 1), threadgroup
+-// (32, SGS, 1): a SIMD group owns one output row, a lane 16 inputs a sweep.
++// packing, group GS scales WS and biases WB of S) or a dense [N, K] weight of T (FMT 4). grid (32, N / ROWS, 1),
++// threadgroup (32, SGS, 1): a SIMD group owns ROWS output rows (the gated read shared), a lane 16 inputs a sweep.
+ const uint lane = thread_index_in_simdgroup;
+-const uint n = thread_position_in_grid.y;
++const uint n0 = thread_position_in_grid.y * ROWS;
+ constexpr uint WBR = K * BITS / 8;
+ constexpr uint SPR = K / GS;
+-const device uchar* arow = (const device uchar*)WQ + size_t(n) * WBR;
+-const device S* sa = (const device S*)WS + size_t(n) * SPR;
+-const device S* ba = (const device S*)WB + size_t(n) * SPR;
+-const device T* drow = (const device T*)WQ + size_t(n) * K;
+-float acc = 0.0f;
++const device uchar* arow = (const device uchar*)WQ + size_t(n0) * WBR;
++const device S* sa = (const device S*)WS + size_t(n0) * SPR;
++const device S* ba = (const device S*)WB + size_t(n0) * SPR;
++const device T* drow = (const device T*)WQ + size_t(n0) * K;
++float acc[ROWS];
++for (uint r = 0; r < ROWS; r++) acc[r] = 0.0f;
+ for (uint c = lane; c < K / 16; c += 32) {
+   float xr[16];
+   const device vec<T, 4>* ap = (const device vec<T, 4>*)(ATT + c * 16);
+@@ -24,21 +25,25 @@ for (uint c = lane; c < K / 16; c += 32) {
+     xr[base + 2] = float(T(float(a[2]) * g.z));
+     xr[base + 3] = float(T(float(a[3]) * g.w));
+   }
+-  if (FMT == 3) {
+-    acc += msv_ink2_affine_chunk<S, BITS, GS>(arow, sa, ba, c, xr);
+-  } else {
+-    const device vec<T, 4>* dp = (const device vec<T, 4>*)(drow + c * 16);
+-    float d = 0.0f;
+-    for (uint b = 0; b < 4; b++) {
+-      const vec<T, 4> w = dp[b];
+-      const uint base = b * 4;
+-      d += float(w[0]) * xr[base + 0];
+-      d += float(w[1]) * xr[base + 1];
+-      d += float(w[2]) * xr[base + 2];
+-      d += float(w[3]) * xr[base + 3];
++  for (uint r = 0; r < ROWS; r++) {
++    if (FMT == 3) {
++      acc[r] += msv_ink2_affine_chunk<S, BITS, GS>(arow + r * WBR, sa + r * SPR, ba + r * SPR, c, xr);
++    } else {
++      const device vec<T, 4>* dp = (const device vec<T, 4>*)(drow + size_t(r) * K + c * 16);
++      float d = 0.0f;
++      for (uint b = 0; b < 4; b++) {
++        const vec<T, 4> w = dp[b];
++        const uint base = b * 4;
++        d += float(w[0]) * xr[base + 0];
++        d += float(w[1]) * xr[base + 1];
++        d += float(w[2]) * xr[base + 2];
++        d += float(w[3]) * xr[base + 3];
++      }
++      acc[r] += d;
+     }
+-    acc += d;
+   }
+ }
+-const float v = simd_sum(acc);
+-if (lane == 0) Y[n] = T(v);
++for (uint r = 0; r < ROWS; r++) {
++  const float v = simd_sum(acc[r]);
++  if (lane == 0) Y[n0 + r] = T(v);
++}
+diff --git c/src/plugins/inkling2/kernels/qkv_ink2_verify.metal i/src/plugins/inkling2/kernels/qkv_ink2_verify.metal
+index 9bcedc4..d7fa168 100644
+--- c/src/plugins/inkling2/kernels/qkv_ink2_verify.metal
++++ i/src/plugins/inkling2/kernels/qkv_ink2_verify.metal
 @@ -1,5 +1,5 @@
  #define UNR _Pragma("clang loop unroll(full)")
 -// Inkling 2 verify (S = 2..8 rows, chain OR tree) directly over Q4/Q8 KV cache + S tiny candidate rows (k_new, v_new).
@@ -99,10 +224,10 @@ index 9bcedc44..d7fa1685 100644
  }
  
  // 3) Combine 4 simdgroups in threadgroup
-diff --git a/src/plugins/inkling2/plugin.zig b/src/plugins/inkling2/plugin.zig
-index ae16ad55..925da2bd 100644
---- a/src/plugins/inkling2/plugin.zig
-+++ b/src/plugins/inkling2/plugin.zig
+diff --git c/src/plugins/inkling2/plugin.zig i/src/plugins/inkling2/plugin.zig
+index ae16ad5..925da2b 100644
+--- c/src/plugins/inkling2/plugin.zig
++++ i/src/plugins/inkling2/plugin.zig
 @@ -1268,6 +1268,10 @@ fn stepGroup(m: *Loaded, fs: []const abi.Forward, outs: []abi.ForwardOut) !abi.V
      const d2 = m.drafter2 orelse return stepGroupBundled(m, fs, outs);
      if (!env.notOff(.MLX_SERVE_INKLING2_TREE) or !mlx.streamIsGpu(m.base.s) or !kernels.enabled())
@@ -133,10 +258,54 @@ index ae16ad55..925da2bd 100644
      }
  };
  
-diff --git a/src/sdk/spec/rounds.zig b/src/sdk/spec/rounds.zig
-index 6dc4fba8..2dfb1e50 100644
---- a/src/sdk/spec/rounds.zig
-+++ b/src/sdk/spec/rounds.zig
+diff --git c/src/plugins/inkling2/proof_test.zig i/src/plugins/inkling2/proof_test.zig
+index e2a0e53..4843744 100644
+--- c/src/plugins/inkling2/proof_test.zig
++++ i/src/plugins/inkling2/proof_test.zig
+@@ -1674,6 +1674,39 @@ test "inkling2 experts: bf16 rows go into the gather as fp16 for an affine bank
+     try testing.expectEqual(ops.Dtype.float16, layers.gatherRowsDtype(.float16, .affine, true, 13));
+ }
+ 
++// Bar: one row's output projection serves the same bytes at the row width a GPU before Apple9 takes (generation
++// pinned to an M1's) as at Apple9+'s one row, bit for bit: dense and affine 2-8 bits at g32/64/128, bf16 and fp16
++// rows, a row count four divides and one it does not.
++test "inkling2 kernels: the output projection launch serves the same bytes at every row width" {
++    if (mlx.noGpuBackend() or mlx.virtualGpu() or !mlx.metalKernelsAvailable()) return error.SkipZigTest;
++    const a = testing.allocator;
++    fx_stream = mlx.gpuStream();
++    const saved = device.device_gen_override;
++    defer device.device_gen_override = saved;
++    const heads: c_int = 24;
++    const hd: c_int = 128;
++    var seed: u64 = 17000;
++    var label: [96]u8 = undefined;
++    for ([_]?u32{ null, 2, 3, 4, 5, 6, 8 }) |bits| for (affine_groups) |group| for ([_]c_int{ 256, 258, 2304 }) |n| for ([_]ops.Dtype{ .bfloat16, .float16 }) |dt| {
++        if (bits == null and group != 64) continue;
++        var g = ops.Graph.init(a, fx_stream);
++        defer g.deinit();
++        seed += 10;
++        var o: layers.Linear = .{ .w = try randomRow(&g, a, seed, &.{ n, heads * hd }, 0.02, dt) };
++        if (bits) |b| {
++            const q = try packedBank(&g, a, seed, &.{ 1, n, heads * hd }, b, group, .affine);
++            o = .{ .w = try g.reshape(q.w, &.{ n, -1 }), .s = try g.reshape(q.s, &.{ n, -1 }), .b = try g.reshape(q.b, &.{ n, -1 }), .bits = b, .group_size = group };
++        }
++        const att = try randomRow(&g, a, seed + 1, &.{ 1, heads, 1, hd }, 1.0, dt);
++        const gate = try g.sigmoid(try randomRow(&g, a, seed + 2, &.{heads * hd}, 2.0, .float32));
++        device.device_gen_override = .{ .gen = 17, .phone = false };
++        const base = try kernels.oGated(&g, &o, att, gate);
++        device.device_gen_override = .{ .gen = 13, .phone = false };
++        const got = try kernels.oGated(&g, &o, att, gate);
++        try expectClose(try g.astype(got, .float32), try g.astype(base, .float32), 0, try std.fmt.bufPrint(&label, "output projection ({?d} bits, g{d}, {d} rows, {s})", .{ bits, group, n, @tagName(dt) }));
++    };
++}
++
+ // Bar: a bf16 gather served as fp16 (device generation pinned to an M1's) leaves bf16 and agrees with the plain bf16
+ // gather to a bf16 step, (an NVFP4 bank, which keeps bf16 rows, as a control), sorted and not.
+ test "inkling2 experts: the fp16 gather of a bf16 call agrees with the bf16 one" {
+diff --git c/src/sdk/spec/rounds.zig i/src/sdk/spec/rounds.zig
+index 6dc4fba..2dfb1e5 100644
+--- c/src/sdk/spec/rounds.zig
++++ i/src/sdk/spec/rounds.zig
 @@ -131,7 +131,9 @@ pub const Acceptance = struct {
      /// The share of its history a place keeps per observation, the overall rate per round, every count per plain step.
      const KEEP: f32 = 0.95;

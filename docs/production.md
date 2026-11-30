@@ -19,7 +19,7 @@ compares each source with its pin.
 |---|---|---|---|
 | mlx-serve | `v26.11.4`, `45df50e9` | the commit, after the fetch | [releases](https://github.com/ddalcu/mlx-serve/releases) and commits to `main` |
 | [namp's patch](findings.md#namps-patch) | `de6fddb2`, SHA-256 `21f06b14` | `scripts/check-patch.sh` applies it to `src/` | [namp/mlx-serve-inkling2-m1](https://github.com/namp/mlx-serve-inkling2-m1) |
-| [This repo's patch](findings.md#this-repos-patch), five parts | SHA-256 `dde843c8` | `scripts/check-patch.sh` applies it on top | upstream fixes it carries |
+| [This repo's patch](findings.md#this-repos-patch), six parts | SHA-256 `ad3ddd29` | `scripts/check-patch.sh` applies it on top | upstream fixes it carries |
 | Zig | 0.17.0 | `ZIG_SHA256` | the version upstream's `fetch-zig.sh` names |
 | libllama | b12110 | `LLAMA_DYLIB_SHA256` | the tag upstream's `fetch-llama.sh` names |
 | The release | `thinkingmachines/Inkling-2-Mini` at `c9d02830` | `config/model-source.sha256` | the Hugging Face repo |
@@ -104,18 +104,21 @@ it is where the open levers come from.
 | Quantity | Value | Label |
 |---|---|---|
 | Bytes a plain step reads | 4.0 GB: experts 1.84, attention and gates 1.69, head 0.50 | counted from the pack |
-| Copy bandwidth | 342 GB/s | measured 2026-11-26, raw data not kept |
-| Floor for a plain step | 11.7 ms | inferred |
-| Ceiling at one token a step | 85 tok/s | inferred |
+| Read bandwidth | about 365 GB/s: MLX's `sum` over 2-4 GB read 357-369 | measured 2026-11-29, `bench/out/decode/results/bw-20261129-2208.json` |
+| Floor for a plain step | 11.0 ms | inferred |
+| Ceiling at one token a step | 91 tok/s | inferred |
 | Plain step on r1 | 19.1-19.4 ms, median 19.3, 51.8 tok/s | measured, the server's `[rounds]` line at each start, ledger B `logs/control.log` and `logs/f5-ctl.log` |
 | Plain step on r0 | 18.6-18.8 ms | measured, `[spec-stats]` `plain_ms`, `bench/out/PLAN.md` 2026-11-28 15:09 |
-| Experts | about 6.6 ms at 280 GB/s | measured on the previous pack, raw data not kept |
-| Everything else | about 12.7 ms for 2.19 GB, 172 GB/s, against 6.4 ms at full bandwidth | inferred |
+| Experts (`ups`, `downs`) | 8.73 ms for 1.84 GB, about 211 GB/s, against 5.0 ms at full bandwidth | measured, Metal System Trace of r1, 2026-11-29, `bench/out/decode/results/SUMMARY.md` |
+| Trunk and head matrix-vector products (`affine_qmv_fast`) | 7.12 ms for about 1.5 GB, about 210 GB/s, against 4.1 ms | measured, the same trace |
+| Output projection (`oproj`) | 1.84 ms for about 0.36 GB, against 1.0 ms | measured, the same trace; the six-part patch narrows it |
+| Everything else | about 0.65 ms of kernels and 0.54 ms idle | measured, the same trace |
 
-**The current gap.** The plain step runs at 61% of the bandwidth floor, and
-greedy decode at 53.1 against 85 tok/s. The largest term is 12.7 ms outside
-the experts against 6.4 ms at full bandwidth. A drafted round yields more
-than one token, so 85 tok/s is not the limit
+**The current gap.** The plain step runs at 57% of the bandwidth floor, and
+greedy decode at 53.1 against 91 tok/s. The step is kernel-bound: the GPU is
+busy 96.6% of a served window. The largest terms are the experts, 3.7 ms over
+their floor, and the trunk's matrix-vector products, 3.0 ms over theirs. A
+drafted round yields more than one token, so 91 tok/s is not the limit
 ([How close to the limit](findings.md#how-close-to-the-limit)).
 
 ## Open levers
@@ -125,25 +128,30 @@ times the chance it closes. The estimates are guesses until measured.
 
 1. **Find what in 26.11.4 costs about 0.5 ms a plain step** against r0
    ([Accepted trades](findings.md#accepted-trades)).
-2. **Attribute the 12.7 ms outside the experts** with `decode-fwd-ubench` in
-   Metal System Trace. Candidates are joined gate down-projections and split-K
-   small matrix-vector kernels. Estimate: 5-10% of a plain step.
-3. **MLX's `qmv_mma` at 2 rows and at 9-16 rows**, where verified rows cost
+2. **The trunk's one-row matrix-vector products.** MLX's kernel reads 16-21 MB
+   matrices at 221 GB/s chained. Joining more projections saves only 0.05 ms
+   (measured). A kernel tuned for one row could save up to about 1.8 ms.
+3. **The experts' memory access.** In isolation the expert kernels are not
+   ALU-bound: dropping the decode math saves 3-6%, while cache-resident
+   weights save 11-15%, and an empty launch costs about 33 us when it binds the
+   573 MB banks against 11 us for small ones (measured, 2026-11-30). A
+   bit-identical decode rewrite saves about 0.23 ms in that harness.
+4. **MLX's `qmv_mma` at 2 rows and at 9-16 rows**, where verified rows cost
    most ([the row costs](findings.md#how-close-to-the-limit)). Estimate:
    8-12% faster edits, 1-2% faster decode, at low cost.
-4. **The drafter's round cost.** A pruned-vocabulary head for DFlash 2's
+5. **The drafter's round cost.** A pruned-vocabulary head for DFlash 2's
    block rows, and no greedy sync in `adoptDrafted` (`plugin.zig`).
    Estimate: 2-4% faster reasoning.
-5. **A confidence cut on sampled blocks.** `draftsToVerify` (`plugin.zig`)
+6. **A confidence cut on sampled blocks.** `draftsToVerify` (`plugin.zig`)
    verifies the full width when no calibration exists. Estimate: 2-4% faster
    sampled decode. It needs a proof that the output distribution stays exact.
-6. **Decode at depth.** Precompute per key in the arithmetic-bound KV read,
+7. **Decode at depth.** Precompute per key in the arithmetic-bound KV read,
    and time the round costs at more than one depth. Estimate: 5-12% deep, at
    high cost.
-7. **Upstream since the pin.** The other commits since `45df50e9` are not
-   reviewed.
-8. **megakernel-zoo's engine**, ported to groups of at most 512 threads.
-9. **A 6-bit head.** It reads 0.13 GB less a step but changes the output.
+8. **Upstream since the pin.** A rebase onto `47dbf8ca` was neutral on every
+   target in window cand1 (2026-11-30), so it waits for a reason.
+9. **megakernel-zoo's engine**, ported to groups of at most 512 threads.
+10. **A 6-bit head.** It reads 0.13 GB less a step but changes the output.
 
 ## Known issues
 
