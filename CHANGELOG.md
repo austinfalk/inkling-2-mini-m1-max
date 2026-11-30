@@ -3,6 +3,18 @@
 One entry for each [release](docs/improving.md#cutting-a-release), newest
 first. Each entry is the release's notes on GitHub.
 
+## r2 (draft)
+
+Not yet released: cut after `verify.sh` passes on the merged build.
+
+- **Change:** the speed patch's sixth part, four output-projection rows a SIMD
+  group on M1 and M2, from upstream's open #1363. Byte-identical output.
+- **Patches:** `inkling2-m1.patch` unchanged. `inkling2-m1-speed.patch`,
+  SHA-256 `ad3ddd2961f0503c8b92d040d49a445e0d95db21dcfa1f1607035768ff33e125`.
+- **Speed:** sampled decode 1.1-3.6% faster than r1 (paired 95%), other
+  workloads unchanged within their noise.
+- **Quality:** gates passed; KLD 0.0092 short and 0.0109 long, as r1.
+
 ## r1, 2026-11-29
 
 Merge commit `013fc0d` (PR #45). mlx-serve 26.11.4 with namp's rebase, the
