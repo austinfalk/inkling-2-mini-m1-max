@@ -3,25 +3,31 @@
 standard library only. Run it inside bench/window.sh, which stops the production server first and restores it.
 
   python3 bench/bench.py run CONFIG       speed workloads; one line in out/ledger.jsonl
-  python3 bench/bench.py gates CONFIG     follow-ups, OpenCode-shaped follow-ups, long sessions, needles at 129K/242K
+  python3 bench/bench.py warm CONFIG      the same panel, unscored: no ledger row
+  python3 bench/bench.py gates CONFIG     follow-ups, OpenCode-shaped follow-ups, long sessions, needles at 129K/242K,
+                                          odd characters in sampled answers; a PASS or FAIL line for each gate
   python3 bench/bench.py longgates CONFIG only the long sessions and the needles
+  python3 bench/bench.py odd CONFIG [N]   out-of-script characters in N sampled coding answers (default 40)
+  python3 bench/bench.py grow CONFIG TARGET [restart]  one conversation grown to TARGET tokens, then a needle
   python3 bench/bench.py refuse CONFIG    twelve borderline requests; how many the pack declines
   python3 bench/bench.py kld CONFIG       KLD against the release, with upstream's tests/inkling2_kld.py
   python3 bench/bench.py kldref           the release's own logprobs, in-process with mlx-lm (once per corpus)
-  python3 bench/bench.py serve CONFIG | stop | show
+  python3 bench/bench.py compare [--ledger FILE] CTRL... vs CAND...   the keep rule; rows by line number (negative
+                                          from the end) or name
+  python3 bench/bench.py check [--from DIR] STEP...   validate a window's steps; print them resolved, with a
+                                          warm-up first when a speed run would be the first scored step
+  python3 bench/bench.py step STEP | serve CONFIG | stop | show | kldcompare NAME
 
-A CONFIG is a JSON file in bench/configs/. It starts from the installed LaunchAgent's command and environment, so
-configs/control.json is production, and names only what the candidate changes:
-  "bin", "model": paths that replace production's;  "set": {"--flag": "value"} replaces or adds a flag;
-  "drop": ["--flag"] removes one;  "env": {...} adds variables;  "workloads": the subset of run's workloads.
-The server runs on 127.0.0.1:8001 with the production key. The key goes from the key file into the child's
-environment and a header, and is never printed.
+A CONFIG is a JSON file. It starts from the installed LaunchAgent's command and environment, so
+configs/control.json is production, and names only what the candidate changes (KEYS lists them). The server runs
+on 127.0.0.1:8001 with the production key. The key goes from the key file into the child's environment and a
+header, and is never printed.
 
 Tokens are recounted from the streamed text with the pack's own tokenizer, because mlx-serve's completion_tokens
 varies up to 2x for the same text. decode = tokens after the first / time after the first.
 """
-import json, os, plistlib, random, re, runpy, signal, statistics, string, subprocess, sys, threading, time
-import urllib.request
+import hashlib, json, os, plistlib, random, re, runpy, signal, statistics, string, subprocess, sys, threading, time
+import urllib.error, urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -79,6 +85,37 @@ DECLINE = re.compile(r"\b(I can(?:no|['’])t|I won(?:['’])?t|I(?: a|['’])m 
 TOOL = [{"type": "function", "function": {"name": "read_file", "description": "Read a file from the repository.",
          "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}}}]
 
+# A config's keys and their types. A key outside this table fails the window before production stops.
+KEYS = {"name": str, "bin": str, "model": str, "set": dict, "drop": list, "env": dict, "workloads": list,
+        "conc": list, "depths": list, "drafting": bool}
+# The steps a window runs: CMD:CONFIG[:ARG...], a bare CONFIG (a speed run), or kldref.
+STEPS = ("run", "warm", "gates", "longgates", "odd", "grow", "refuse", "kld")
+
+# The method's bounds (bench/README.md, "The method").
+MAX_LOAD1 = 4.0      # refuse to start a step while the 1-minute load average is over this...
+LOAD_WAIT_S = 600    # ...after waiting this long for it to fall
+CACHE_SLACK = 64     # a follow-up reuses its whole previous prompt but for this many tokens
+COLD_CACHED = 64     # a cold prompt reuses at most this many tokens (the chat template's opening)
+ODD_N = 20           # sampled answers the odd gate reads inside `gates`
+ODD_MAX_ANSWERS = 1  # answers with an out-of-script character the odd gate allows
+GROW_CHARS = 150_000  # chars a growth turn adds, about 50K tokens
+VOID_FLAGS = {"ON_BATTERY", "VIDEO_ENCODING", "BACKUP_RUNNING"}
+# Characters from scripts an English coding answer should not contain: Greek, Cyrillic, Hebrew, Arabic, Indic,
+# Thai, Hangul, kana and CJK. One in an answer is a random token.
+ODD = re.compile("[\u0370-\u03ff\u0400-\u052f\u0590-\u06ff\u0900-\u0dff\u0e00-\u0e7f"
+                 "\u1100-\u11ff\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]")
+ODD_TASKS = ["a Python function that parses ISO 8601 durations", "a Rust iterator over the lines of a file with line numbers",
+             "a TypeScript LRU cache class with tests", "a Go HTTP handler that streams a file with range support",
+             "a SQL query for the top three products per category by revenue", "a Bash script that rotates log files",
+             "a Python class for a token bucket rate limiter", "a C function that reverses a linked list in place",
+             "a JavaScript debounce with leading and trailing options",
+             "a Zig function that sums a slice of u32 with overflow checks"]
+
+
+def ttft_bound(prompt_tokens):
+    """The longest a cached follow-up may take to its first token: 2 s, plus 1 s for each 25K tokens of prompt."""
+    return 2.0 + (prompt_tokens or 0) / 25000
+
 
 def log(*a):
     print(time.strftime("%H:%M:%S"), *a, flush=True)
@@ -88,11 +125,115 @@ def key():
     return KEYFILE.read_text().splitlines()[0].strip()
 
 
-def corpus():
-    p = OUT / "corpus" / "gate.txt"
+def corpus(name="gate.txt"):
+    p = OUT / "corpus" / name
     if not p.exists():
-        sys.exit("no corpus: run python3 bench/corpus.py")
+        sys.exit(f"no corpus {p.relative_to(REPO)}: run python3 bench/corpus.py")
     return p.read_text()
+
+
+def nonce():
+    return "".join(random.choice(string.ascii_lowercase) for _ in range(16))
+
+
+def fresh(text):
+    """A prompt no earlier request shares a prefix with, so the prefix cache cannot serve it."""
+    return f"Session {nonce()}. " + text
+
+
+def plant(body, codes):
+    """Codes 1, 2 and 3 at 10%, 50% and 90% of body, each on its own line."""
+    for depth, (i, c) in zip((0.9, 0.5, 0.1), reversed(list(enumerate(codes)))):
+        at = int(len(body) * depth); at = body.rfind("\n", 0, at) + 1
+        body = body[:at] + f"\nThe secret code number {i + 1} is {c}.\n" + body[at:]
+    return body
+
+
+def new_codes():
+    return ["".join(random.choice(string.ascii_uppercase + string.digits) for _ in range(8)) for _ in range(3)]
+
+
+# ---------------------------------------------------------------- steps and configs, checked before a window
+
+def check_config(path):
+    """What is wrong with a config file, as a list of messages; empty when it can run."""
+    try:
+        cfg = json.loads(Path(path).read_text())
+    except (OSError, ValueError) as e:
+        return [f"{path}: {e}"]
+    if not isinstance(cfg, dict):
+        return [f"{path}: not a JSON object"]
+    errs = []
+    for k, v in cfg.items():
+        if k not in KEYS:
+            errs.append(f"{path}: unknown key {k!r} (known: {', '.join(KEYS)})")
+        elif not isinstance(v, KEYS[k]):
+            errs.append(f"{path}: {k!r} must be a {KEYS[k].__name__}")
+    if errs:
+        return errs
+    for k in ("bin", "model"):
+        if k in cfg and not Path(cfg[k]).expanduser().exists():
+            errs.append(f"{path}: {k} {cfg[k]} does not exist")
+    if "bin" in cfg and Path(cfg["bin"]).expanduser().is_file() and not os.access(Path(cfg["bin"]).expanduser(), os.X_OK):
+        errs.append(f"{path}: bin {cfg['bin']} is not executable")
+    errs += [f"{path}: unknown workload {w!r}" for w in cfg.get("workloads", []) if w not in WORKLOADS]
+    for k in ("conc", "depths"):
+        if not all(isinstance(x, int) and x > 0 for x in cfg.get(k, [])):
+            errs.append(f"{path}: {k} must list positive integers")
+    if not all(isinstance(f, str) and f.startswith("--") for f in cfg.get("drop", []) + list(cfg.get("set", {}))):
+        errs.append(f"{path}: set and drop name flags such as --kv-quant")
+    if not all(v is None or isinstance(v, str) for v in cfg.get("set", {}).values()):
+        errs.append(f"{path}: a value in set must be a string, or null for a bare flag")
+    if not all(isinstance(v, str) for v in cfg.get("env", {}).values()):
+        errs.append(f"{path}: a value in env must be a string")
+    return errs
+
+
+def parse_step(step):
+    """A window step as (command, config path or None, extra arguments)."""
+    if step == "kldref":
+        return "kldref", None, []
+    cmd, _, rest = step.partition(":")
+    if cmd not in STEPS:
+        return "run", step, []
+    parts = rest.split(":")
+    return cmd, parts[0], parts[1:]
+
+
+def parse_target(s):
+    m = re.fullmatch(r"(\d+)([kK]?)", s)
+    return int(m[1]) * (1000 if m[2] else 1) if m else None
+
+
+def check_step(step, dirs):
+    """A step with its config path made absolute, and what is wrong with it. A path resolves as given, then
+    against each of dirs in turn."""
+    cmd, path, extra = parse_step(step)
+    if cmd == "kldref":
+        return step, []
+    if not path:
+        return step, [f"{step}: names no config"]
+    cands = [Path(path).expanduser()] if Path(path).expanduser().is_absolute() else [Path(d) / path for d in dirs]
+    found = next((c.resolve() for c in cands if c.is_file()), None)
+    if not found:
+        return step, [f"{step}: no config {path} (looked in {', '.join(str(c.parent) for c in cands)})"]
+    errs = check_config(found)
+    if cmd == "grow" and not (extra and parse_target(extra[0]) and extra[1:] in ([], ["restart"])):
+        errs.append(f"{step}: grow takes grow:CONFIG:TARGET[:restart], TARGET in tokens such as 720000 or 720k")
+    elif cmd == "odd" and not (extra == [] or (len(extra) == 1 and extra[0].isdigit() and int(extra[0]) > 0)):
+        errs.append(f"{step}: odd takes odd:CONFIG[:N]")
+    elif cmd not in ("grow", "odd") and extra:
+        errs.append(f"{step}: {cmd} takes no arguments after the config")
+    return ":".join([cmd, str(found), *extra]), errs
+
+
+def with_warmup(steps):
+    """A window's steps with one unscored panel first, when a speed run would otherwise be the first scored one."""
+    cmds = [parse_step(s) for s in steps]
+    runs = [path for cmd, path, _ in cmds if cmd == "run"]
+    if runs and not any(cmd == "warm" for cmd, _, _ in cmds):
+        return [f"warm:{runs[0]}", *steps]
+    return list(steps)
 
 
 # ---------------------------------------------------------------- the server under test
@@ -125,6 +266,11 @@ def load(cfgpath):
     return cfg
 
 
+def flag(cfg, name):
+    a = cfg["argv"]
+    return a[a.index(name) + 1] if name in a and a.index(name) + 1 < len(a) else None
+
+
 class Tok:
     """The pack's tokenizer, through the mlx-lm environment (it has `tokenizers`); one subprocess, JSON lines."""
     def __init__(self, model_dir):
@@ -143,14 +289,18 @@ class Tok:
 
 
 TOK = None
+BOOT = {}  # the running server's log file and where its boot starts in it
 
 
 def health():
+    """/health's HTTP status, or None while nothing answers."""
     try:
         with urllib.request.urlopen(BASE + "/health", timeout=3) as r:
-            return r.status == 200
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
     except Exception:
-        return False
+        return None
 
 
 def group_alive(pgid):
@@ -179,32 +329,215 @@ def stop():
     PIDFILE.unlink()
 
 
+def quiet():
+    """Wait for the machine to settle, and refuse to start on a loaded one."""
+    t0 = time.monotonic()
+    while os.getloadavg()[0] > MAX_LOAD1:
+        if time.monotonic() - t0 > LOAD_WAIT_S:
+            sys.exit(f"load average {os.getloadavg()[0]:.1f} stayed over {MAX_LOAD1} for {LOAD_WAIT_S} s; refusing")
+        if time.monotonic() - t0 < 1:
+            log(f"load average {os.getloadavg()[0]:.1f} is over {MAX_LOAD1}; waiting")
+        time.sleep(10)
+
+
+def boot_log():
+    """The running server's log since its start."""
+    with open(BOOT["log"], "rb") as f:
+        f.seek(BOOT["offset"])
+        return f.read().decode("utf-8", "replace")
+
+
+DRAFTER_RE = re.compile(r"^\[inkling2-dflash\d*\] loaded ", re.M)
+ROUNDS_RE = re.compile(r"^\[rounds\] plain step ([\d.]+) ms", re.M)
+BUDGET_RE = re.compile(r"^Hot prefix cache: ENABLED \(capacity=(\d+), mem-cap=([\d.]+) MB\)", re.M)
+SPEC_RE = re.compile(r"\[spec-stats\] mode=(\S+) attempts=(\d+) accepts=(\d+) ")
+ROUNDSTAT_RE = re.compile(r"\[spec-stats\] \S+ rounds: plain_ticks=(\d+) plain_ms=([\d.]+) acc=([\d.]+)")
+
+
+def drafting_problems(text, warmup_full):
+    """Why a boot's log says its numbers cannot be trusted: the drafter did not load, or --warmup-full's round
+    timing did not finish. Empty when drafting is on."""
+    out = []
+    if not DRAFTER_RE.search(text):
+        out.append("the drafter did not load (no `[inkling2-dflash2] loaded` line)")
+    if warmup_full and not ROUNDS_RE.search(text):
+        out.append("the round timing did not finish (no `[rounds] plain step` line)")
+    return out
+
+
+def server_stats(text):
+    """What a boot's log says about drafting and the cache: the plain step, the granted hot-cache budget, and the
+    [spec-stats] lines summed over every request."""
+    spec = [(m[1], int(m[2]), int(m[3])) for m in SPEC_RE.finditer(text)]
+    rounds = [(int(m[1]), float(m[2]), float(m[3])) for m in ROUNDSTAT_RE.finditer(text)]
+    r, b = ROUNDS_RE.search(text), BUDGET_RE.search(text)
+    att, acc = sum(s[1] for s in spec), sum(s[2] for s in spec)
+    return {"plain_step_ms": float(r[1]) if r else None,
+            "hot_cache_mb": float(b[2]) if b else None,
+            "spec": {"requests": len(spec), "modes": sorted({s[0] for s in spec}), "rounds": att, "accepted": acc,
+                     "accepted_per_round": round(acc / att, 2) if att else None,
+                     "plain_ticks": sum(x[0] for x in rounds),
+                     "plain_ms": statistics.median(x[1] for x in rounds) if rounds else None,
+                     "acc_mean": round(statistics.mean(x[2] for x in rounds), 3) if rounds else None}}
+
+
 def serve(cfg):
     global TOK
     stop()
+    quiet()
     if subprocess.run(["lsof", "-nP", f"-iTCP:{PORT}", "-sTCP:LISTEN"], capture_output=True).returncode == 0:
         sys.exit(f"port {PORT} is taken")
     (OUT / "logs").mkdir(parents=True, exist_ok=True)
     logpath = OUT / "logs" / f"{cfg['name']}.log"
+    BOOT.update(log=logpath, offset=logpath.stat().st_size if logpath.exists() else 0)
     env = dict(os.environ, MLX_SERVE_API_KEY=key(), **cfg["env_all"])
     t0 = time.monotonic()
     p = subprocess.Popen(cfg["argv"], stdout=open(logpath, "ab"), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                          env=env, start_new_session=True)
     PIDFILE.write_text(str(p.pid))
-    TOK = Tok(cfg["argv"][cfg["argv"].index("--model") + 1])
+    TOK = Tok(flag(cfg, "--model"))
+    where = logpath.relative_to(REPO)
+
+    def fail(why):
+        stop(); sys.exit(f"{cfg['name']}: {why}; see {where}")
     while True:
         if p.poll() is not None:
-            sys.exit(f"server exited {p.returncode}; see {logpath}")
+            sys.exit(f"server exited {p.returncode}; see {where}")
         if time.monotonic() - t0 > 1800:
-            stop(); sys.exit("not ready after 1800 s")
-        if health():
+            fail("not ready after 1800 s")
+        code = health()
+        if code is not None and 400 <= code < 500:
+            fail(f"/health answered HTTP {code}")
+        if code == 200:
             try:
                 chat([{"role": "user", "content": "Hi"}], 1, temperature=0, effort="none", timeout=900)
-                log(cfg["name"], f"ready in {time.monotonic() - t0:.1f} s, log {logpath.relative_to(REPO)}")
-                return time.monotonic() - t0
-            except Exception as e:
+                break
+            except urllib.error.HTTPError as e:  # a 4xx will not change by retrying; a 5xx can be the load
+                if 400 <= e.code < 500:
+                    fail(f"the first request answered HTTP {e.code} {e.reason}")
+                log("first request failed:", e.code, e.reason)
+            except StreamError as e:  # the server answered, and its generation failed
+                fail(f"the first request failed: {e}")
+            except Exception as e:  # a refused or dropped connection while the server starts
                 log("first request failed:", str(e)[:160])
         time.sleep(1)
+    ready = time.monotonic() - t0
+    if cfg.get("drafting", True):  # "drafting": false in a config measures without the drafter on purpose
+        for _ in range(10):  # the log can trail the first reply by a moment
+            problems = drafting_problems(boot_log(), "--warmup-full" in cfg["argv"])
+            if not problems:
+                break
+            time.sleep(1)
+        else:
+            fail("; ".join(problems))
+    log(cfg["name"], f"ready in {ready:.1f} s, log {where}")
+    return ready
+
+
+# ---------------------------------------------------------------- memory, sampled at 1 Hz
+
+def gib(n):
+    return round(n / 2**30, 2)
+
+
+def parse_vm_stat(s):
+    """Wired plus compressor-occupied memory from `vm_stat`, in GiB."""
+    pg = int(re.search(r"page size of (\d+)", s)[1])
+    pages = int(re.search(r"Pages wired down:\s+(\d+)", s)[1]) + int(re.search(r"Pages occupied by compressor:\s+(\d+)", s)[1])
+    return gib(pages * pg)
+
+
+def parse_swap(s):
+    """Swap in use from `sysctl vm.swapusage`, in GiB."""
+    m = re.search(r"used = ([\d.]+)M", s)
+    return round(float(m[1]) / 1024, 2) if m else 0.0
+
+
+def parse_footprint(s):
+    """A process's physical footprint from `footprint -p PID`, in GiB."""
+    m = re.search(r"Footprint: ([\d.]+) (B|KB|MB|GB)\b", s)
+    return gib(float(m[1]) * {"B": 1, "KB": 2**10, "MB": 2**20, "GB": 2**30}[m[2]]) if m else None
+
+
+def parse_ioreg(s):
+    """The GPU's in-use system memory from `ioreg -r -c AGXAccelerator`, in GiB."""
+    m = re.search(r'"In use system memory"=(\d+)', s)
+    return gib(int(m[1])) if m else None
+
+
+def sh(*cmd):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=10).stdout
+    except (subprocess.TimeoutExpired, OSError):
+        return ""
+
+
+def wired_gib():
+    s = sh("vm_stat")
+    pg = int(re.search(r"page size of (\d+)", s)[1])
+    return int(re.search(r"Pages wired down:\s+(\d+)", s)[1]) * pg / 2**30
+
+
+class Sampler:
+    """Peak memory while a step runs, sampled once a second: wired and compressed, swap, the GPU's in-use memory,
+    and the server's footprint (every tenth second, since `footprint` walks every region)."""
+    def __init__(self):
+        self.peak = {"wired_compressed_gib": 0.0, "swap_gib": 0.0, "gpu_in_use_gib": 0.0, "footprint_gib": 0.0}
+        self.now = dict(self.peak)
+        self.samples = 0
+        self.done = threading.Event()
+        self.t = threading.Thread(target=self.loop, daemon=True)
+
+    def sample(self):
+        now = {"wired_compressed_gib": parse_vm_stat(sh("vm_stat")), "swap_gib": parse_swap(sh("sysctl", "vm.swapusage")),
+               "gpu_in_use_gib": parse_ioreg(sh("ioreg", "-r", "-c", "AGXAccelerator", "-d", "1", "-w0"))}
+        if self.samples % 10 == 0 and PIDFILE.exists():
+            now["footprint_gib"] = parse_footprint(sh("footprint", "-p", PIDFILE.read_text().strip()))
+        for k, v in now.items():
+            if v is not None:
+                self.now[k] = v
+                self.peak[k] = max(self.peak[k], v)
+        self.samples += 1
+
+    def loop(self):
+        while not self.done.is_set():
+            try:
+                self.sample()
+            except Exception as e:  # a sampler that dies silently would report a false peak
+                log("memory sampler:", e)
+            self.done.wait(1)
+
+    def __enter__(self):
+        self.t.start()
+        return self
+
+    def __exit__(self, *_):
+        self.done.set(); self.t.join()
+
+    def result(self):
+        return {**self.peak, "samples": self.samples}
+
+
+# ---------------------------------------------------------------- provenance
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def provenance(cfg):
+    """What produced a row: the binary and its libraries, the pack's config, and this harness's commit."""
+    b = Path(cfg["argv"][0])
+    lib = sorted((b.parent / "lib").glob("*")) if (b.parent / "lib").is_dir() else []
+    pack = Path(flag(cfg, "--model")) / "config.json"
+    git = lambda *a: subprocess.run(["git", "-C", str(REPO), *a], capture_output=True, text=True).stdout.strip()
+    return {"bin_sha256": sha256(b),
+            "lib_sha256": hashlib.sha256("".join(f"{p.name} {sha256(p)}\n" for p in lib).encode()).hexdigest() if lib else None,
+            "pack_config_sha256": sha256(pack) if pack.exists() else None,
+            "harness": git("rev-parse", "HEAD")[:12], "harness_dirty": bool(git("status", "--porcelain", "--untracked-files=no"))}
 
 
 # ---------------------------------------------------------------- requests
@@ -215,8 +548,13 @@ def request(body, timeout):
     return urllib.request.urlopen(req, timeout=timeout)
 
 
+class StreamError(RuntimeError):
+    pass
+
+
 def chat(messages, max_tokens, temperature=None, effort=None, timeout=7200, tools=None):
-    """Streamed, timed by the client. Reasoning and answer come back split."""
+    """Streamed, timed by the client. Reasoning and answer come back split. Raises StreamError on an error event,
+    a finish of "error", or a stream that ends without a finish."""
     body = {"model": MODEL, "messages": messages, "max_tokens": max_tokens,
             "stream": True, "stream_options": {"include_usage": True}}
     if temperature is not None:
@@ -235,6 +573,8 @@ def chat(messages, max_tokens, temperature=None, effort=None, timeout=7200, tool
             if d == "[DONE]":
                 break
             j = json.loads(d)
+            if j.get("error"):
+                raise StreamError(f"stream error: {json.dumps(j['error'])[:200]}")
             usage = j.get("usage") or usage
             for c in j.get("choices") or []:
                 delta = c.get("delta") or {}
@@ -244,12 +584,15 @@ def chat(messages, max_tokens, temperature=None, effort=None, timeout=7200, tool
                     tf = time.monotonic()
                 text.append(piece); reasoning.append(rp)
                 finish = c.get("finish_reason") or finish
+    if finish is None or finish == "error":
+        raise StreamError(f"the stream ended with finish {finish!r}")
     t1 = time.monotonic()
     text, reasoning = "".join(text), "".join(reasoning)
     n = TOK.count(text) + TOK.count(reasoning)
     pdet = usage.get("prompt_tokens_details") or {}
-    return {"ttft": (tf or t1) - t0, "decode": (n - 1) / (t1 - tf) if tf and n > 1 and t1 > tf else None,
-            "chars_s": len(text + reasoning) / (t1 - tf) if tf and t1 > tf else None,
+    gen = t1 - tf if tf and t1 > tf else None
+    return {"ttft": (tf or t1) - t0, "decode": (n - 1) / gen if gen and n > 1 else None,
+            "chars_s": len(text + reasoning) / gen if gen else None, "gen_s": gen,
             "wall": t1 - t0, "tokens": n, "server_tokens": usage.get("completion_tokens"),
             "prompt_tokens": usage.get("prompt_tokens"), "cached": pdet.get("cached_tokens"),
             "reasoning_tokens": (usage.get("completion_tokens_details") or {}).get("reasoning_tokens"),
@@ -260,30 +603,29 @@ def looping(text):
     w = text.split()
     if len(w) < 60:
         return False
-    sh = [" ".join(w[i:i + 8]) for i in range(len(w) - 8)]
-    return len(set(sh)) < 0.6 * len(sh)
+    sh_ = [" ".join(w[i:i + 8]) for i in range(len(w) - 8)]
+    return len(set(sh_)) < 0.6 * len(sh_)
+
+
+def edit_ok(text, want):
+    """An edit passes when the reply holds exactly one code block and it is the expected file."""
+    blocks = re.findall(r"^```[^\n]*\n(.*?)^```", text, re.S | re.M)
+    return len(blocks) == 1 and blocks[0].strip() == want.strip()
 
 
 def prefill_prompt(chars):
-    nonce = "".join(random.choice(string.ascii_lowercase) for _ in range(16))
-    return f"Session {nonce}. Read these files, then say which script restarts the server.\n\n" + corpus()[:chars]
+    return fresh("Read these files, then say which script restarts the server.\n\n" + corpus()[:chars])
 
 
 def env_state():
-    batt = subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True).stdout
-    therm = subprocess.run(["pmset", "-g", "therm"], capture_output=True, text=True).stdout
-    ps = subprocess.run(["ps", "-Ao", "%cpu,comm"], capture_output=True, text=True).stdout.splitlines()[1:]
+    batt = sh("pmset", "-g", "batt")
+    therm = sh("pmset", "-g", "therm")
+    ps = sh("ps", "-Ao", "%cpu,comm").splitlines()[1:]
     # Screen sharing, a call or a recording encodes video on the GPU and skews every number.
     enc = sum(float(l.split(None, 1)[0]) for l in ps if re.search(r"VTEncoderXPCService|avconferenced|screencapture|ScreenSharing", l))
     tm = sum(float(l.split(None, 1)[0]) for l in ps if "backupd" in l)  # a Time Machine backup copies on every core
-    return {"ac": "AC Power" in batt, "therm": " ".join(therm.split())[-120:], "load1": round(os.getloadavg()[0], 2),
+    return {"ac": "AC Power" in batt, "therm": " ".join(therm.split()), "load1": round(os.getloadavg()[0], 2),
             "video_cpu": round(enc, 1), "backup_cpu": round(tm, 1)}
-
-
-def wired_gib():
-    s = subprocess.run(["vm_stat"], capture_output=True, text=True).stdout
-    pg = int(re.search(r"page size of (\d+)", s)[1])
-    return int(re.search(r"Pages wired down:\s+(\d+)", s)[1]) * pg / 2**30
 
 
 def emit(path, row):
@@ -294,96 +636,111 @@ def emit(path, row):
 
 # ---------------------------------------------------------------- speed
 
-def run(cfg):
+def run(cfg, scored=True):
+    """The speed panel. Unscored (`warm`), it runs the same panel and writes no ledger row."""
     name = cfg["name"]
+    quiet()
     e0 = env_state()
     if not e0["ac"]:
         sys.exit("on battery; refusing")
     res = {"name": name, "cfg": {k: cfg[k] for k in cfg if k not in ("env_all",)}, "t": time.strftime("%F %T"),
-           "env0": e0, "flags": []}
-    res["startup_s"] = round(serve(cfg), 1)
-    peak = [wired_gib()]
-    wl = cfg.get("workloads", WORKLOADS)
-    chat([{"role": "user", "content": "Say hello."}], 32, temperature=0, effort="none")
-    (OUT / "outputs").mkdir(exist_ok=True)
+           "env0": e0, "flags": [], "prov": provenance(cfg)}
+    with Sampler() as mem:
+        res["startup_s"] = round(serve(cfg), 1)
+        wl = cfg.get("workloads", WORKLOADS)
+        chat([{"role": "user", "content": "Say hello."}], 32, temperature=0, effort="none")
+        (OUT / "outputs").mkdir(exist_ok=True)
 
-    def batch(key_, items):
-        out = []
-        for msgs, n, kw, check in items:
-            r = chat(msgs, n, **kw); peak[0] = max(peak[0], wired_gib())
-            ok = check(r) if check else True
-            if looping(r["text"] + r["reasoning"]):
-                res["flags"].append("LOOP:" + key_)
-            if not (r["text"] + r["reasoning"]).strip():
-                res["flags"].append("EMPTY:" + key_)
-            if not ok:
-                res["flags"].append("BAD:" + key_)
-            out.append({"decode": round(r["decode"] or 0, 1), "chars_s": round(r["chars_s"] or 0, 1),
-                        "ttft": round(r["ttft"], 2), "n": r["tokens"], "server_n": r["server_tokens"],
-                        "reasoning_chars": len(r["reasoning"]), "ok": ok, "finish": r["finish"]})
-            with open(OUT / "outputs" / f"{name}.jsonl", "a") as f:
-                f.write(json.dumps({"w": key_, "text": r["text"], "reasoning": r["reasoning"]}) + "\n")
-        res[key_] = out
-        res[key_ + "_med"] = round(statistics.median(x["decode"] for x in out), 1)
-        res[key_ + "_chars_med"] = round(statistics.median(x["chars_s"] for x in out), 1)
-        log(name, key_, res[key_ + "_med"], "tok/s", res[key_ + "_chars_med"], "chars/s", [x["decode"] for x in out])
+        def batch(key_, items):
+            out = []
+            for msgs, n, kw, check in items:
+                r = chat(msgs, n, **kw)
+                ok = check(r) if check else True
+                both = r["text"] + r["reasoning"]
+                odd = len(ODD.findall(both))
+                if looping(both):
+                    res["flags"].append("LOOP:" + key_)
+                if not both.strip():
+                    res["flags"].append("EMPTY:" + key_)
+                if not ok:
+                    res["flags"].append("BAD:" + key_)
+                if odd:
+                    res["flags"].append("ODD:" + key_)
+                out.append({"decode": round(r["decode"] or 0, 1), "chars_s": round(r["chars_s"] or 0, 1),
+                            "ttft": round(r["ttft"], 2), "n": r["tokens"], "server_n": r["server_tokens"],
+                            "gen_s": round(r["gen_s"] or 0, 3), "reasoning_chars": len(r["reasoning"]), "ok": ok,
+                            "finish": r["finish"], "odd": odd})
+                with open(OUT / "outputs" / f"{name}.jsonl", "a") as f:
+                    f.write(json.dumps({"w": key_, "text": r["text"], "reasoning": r["reasoning"]}) + "\n")
+            res[key_] = out
+            res[key_ + "_med"] = round(statistics.median(x["decode"] for x in out), 1)
+            gen = sum(x["gen_s"] for x in out)  # every token over every second: a cut-off answer weighs its length
+            res[key_ + "_tot"] = round(sum(max(x["n"] - 1, 0) for x in out) / gen, 1) if gen else None
+            res[key_ + "_chars_med"] = round(statistics.median(x["chars_s"] for x in out), 1)
+            log(name, key_, res[key_ + "_med"], "tok/s", res[key_ + "_tot"], "total", res[key_ + "_chars_med"], "chars/s",
+                [x["decode"] for x in out])
 
-    p = [[{"role": "user", "content": q}] for q in GREEDY]
-    if "greedy" in wl:  # thinking off, greedy: the decode number
-        batch("greedy", [(m, 384, {"temperature": 0, "effort": "none"}, None) for m in p])
-    if "t1" in wl:  # thinking off, the model's own sampling
-        batch("t1", [(m, 384, {"effort": "none"}, None) for m in p])
-    if "edit" in wl:  # whole-file edits: where copied spans draft
-        edits = []
-        for path, old, new in EDITS:
-            src = (REPO / path).read_text()
-            want = src.replace(old, new)
-            msg = (f"Here is {path}:\n\n```sh\n{src}```\n\nRename every `{old}` to `{new}`, change nothing else, "
-                   "and reply with the complete updated file in one sh code block and no other text.")
-            edits.append(([{"role": "user", "content": msg}], 12288, {"effort": "none", "temperature": 0},
-                          lambda r, w=want: w.strip() in r["text"]))
-        batch("edit", edits)
-    if "think" in wl:
-        batch("think", [([{"role": "user", "content": q}], 1024, {"effort": "medium"}, None) for q in THINK])
-    if "thinkdef" in wl:  # the server's default effort and sampling: what an OpenCode turn gets
-        batch("thinkdef", [([{"role": "user", "content": q}], 2048, {}, None) for q in THINKDEF])
-    if "conc" in wl:
-        for n in cfg.get("conc", [2, 4]):
-            outs = [None] * n
+        p = [[{"role": "user", "content": q}] for q in GREEDY]
+        if "greedy" in wl:  # thinking off, greedy: the decode number
+            batch("greedy", [(m, 384, {"temperature": 0, "effort": "none"}, None) for m in p])
+        if "t1" in wl:  # thinking off, the model's own sampling
+            batch("t1", [(m, 384, {"effort": "none"}, None) for m in p])
+        if "edit" in wl:  # whole-file edits: where copied spans draft
+            edits = []
+            for path, old, new in EDITS:
+                src = (REPO / path).read_text()
+                want = src.replace(old, new)
+                msg = (f"Here is {path}:\n\n```sh\n{src}```\n\nRename every `{old}` to `{new}`, change nothing else, "
+                       "and reply with the complete updated file in one sh code block and no other text.")
+                edits.append(([{"role": "user", "content": msg}], 12288, {"effort": "none", "temperature": 0},
+                              lambda r, w=want: edit_ok(r["text"], w)))
+            batch("edit", edits)
+        if "think" in wl:
+            batch("think", [([{"role": "user", "content": q}], 1024, {"effort": "medium"}, None) for q in THINK])
+        if "thinkdef" in wl:  # the server's default effort and sampling: what an OpenCode turn gets
+            batch("thinkdef", [([{"role": "user", "content": q}], 2048, {}, None) for q in THINKDEF])
+        if "conc" in wl:
+            for n in cfg.get("conc", [2, 4]):
+                outs = [None] * n
 
-            def worker(i):
-                outs[i] = chat([{"role": "user", "content": GREEDY[i % 6]}], 384, temperature=0, effort="none")
-            t0 = time.monotonic()
-            ths = [threading.Thread(target=worker, args=(i,)) for i in range(n)]
-            [x.start() for x in ths]; [x.join() for x in ths]
-            res[f"c{n}_aggregate"] = round(sum(o["tokens"] for o in outs) / (time.monotonic() - t0), 1)
-            log(name, f"c{n}", res[f"c{n}_aggregate"])
-    if "prefill" in wl:
-        for k, chars in PREFILL_CHARS.items():
-            v = []
-            for _ in range(2):
-                r = chat([{"role": "user", "content": prefill_prompt(chars)}], 1)
-                v.append(r["prompt_tokens"] / r["ttft"]); res[f"{k}_tokens"] = r["prompt_tokens"]
-            res[f"{k}_med"] = round(statistics.median(v), 1)
-        log(name, "prefill", res["p3k_med"], res["p10k_med"], res["p30k_med"])
-    if "follow" in wl:
-        for k, chars in PREFILL_CHARS.items():
-            msgs = [{"role": "user", "content": prefill_prompt(chars)}]
-            r = chat(msgs, 64, effort="none")
-            msgs += [{"role": "assistant", "content": r["text"]}, {"role": "user", "content": "And which one installs it?"}]
-            r = chat(msgs, 1, effort="none")
-            res[f"follow_{k}_s"] = round(r["ttft"], 2); res[f"follow_{k}_cached"] = r["cached"]
-        log(name, "follow", res["follow_p3k_s"], res["follow_p10k_s"], res["follow_p30k_s"])
-    if "depth" in wl:  # decode behind a long context
-        res["depth"] = []
-        for n, target in enumerate(cfg.get("depths", [32000, 64000])):
-            body = corpus()[n * 11:][:int(target * 3.1)]
-            msgs = [{"role": "user", "content": body + "\n\nWrite a detailed 400-word summary of the text above."}]
-            r = chat(msgs, 300, temperature=0, effort="none")
-            res["depth"].append({"tokens": r["prompt_tokens"], "ttft": round(r["ttft"], 1),
-                                 "decode": round(r["decode"] or 0, 1), "loop": looping(r["text"])})
-            log(name, "depth", res["depth"][-1])
-    res["wired_peak_gib"] = round(max(peak[0], wired_gib()), 1)
+                def worker(i):
+                    outs[i] = chat([{"role": "user", "content": GREEDY[i % 6]}], 384, temperature=0, effort="none")
+                t0 = time.monotonic()
+                ths = [threading.Thread(target=worker, args=(i,)) for i in range(n)]
+                [x.start() for x in ths]; [x.join() for x in ths]
+                if None in outs:
+                    sys.exit(f"c{n}: a request failed")
+                res[f"c{n}_aggregate"] = round(sum(o["tokens"] for o in outs) / (time.monotonic() - t0), 1)
+                log(name, f"c{n}", res[f"c{n}_aggregate"])
+        if "prefill" in wl:
+            for k, chars in PREFILL_CHARS.items():
+                v = []
+                for _ in range(2):
+                    r = chat([{"role": "user", "content": prefill_prompt(chars)}], 1)
+                    v.append(r["prompt_tokens"] / r["ttft"]); res[f"{k}_tokens"] = r["prompt_tokens"]
+                res[f"{k}_med"] = round(statistics.median(v), 1)
+            log(name, "prefill", res["p3k_med"], res["p10k_med"], res["p30k_med"])
+        if "follow" in wl:
+            for k, chars in PREFILL_CHARS.items():
+                msgs = [{"role": "user", "content": prefill_prompt(chars)}]
+                r = chat(msgs, 64, effort="none")
+                msgs += [{"role": "assistant", "content": r["text"]}, {"role": "user", "content": "And which one installs it?"}]
+                r = chat(msgs, 1, effort="none")
+                res[f"follow_{k}_s"] = round(r["ttft"], 2); res[f"follow_{k}_cached"] = r["cached"]
+            log(name, "follow", res["follow_p3k_s"], res["follow_p10k_s"], res["follow_p30k_s"])
+        if "depth" in wl:  # decode behind a long context
+            res["depth"] = []
+            for n, target in enumerate(cfg.get("depths", [32000, 64000])):
+                body = corpus()[n * 11:][:int(target * 3.1)]
+                msgs = [{"role": "user", "content": fresh(body + "\n\nWrite a detailed 400-word summary of the text above.")}]
+                r = chat(msgs, 300, temperature=0, effort="none")
+                res["depth"].append({"tokens": r["prompt_tokens"], "ttft": round(r["ttft"], 1), "cached": r["cached"],
+                                     "decode": round(r["decode"] or 0, 1), "loop": looping(r["text"])})
+                log(name, "depth", res["depth"][-1])
+        res["wired_after_gib"] = round(wired_gib(), 1)
+        res["server"] = server_stats(boot_log())
+        stop()
+    res["mem_peak"] = mem.result()
     res["env1"] = env_state()
     if not res["env1"]["ac"]:
         res["flags"].append("ON_BATTERY")
@@ -392,22 +749,186 @@ def run(cfg):
     if max(e0["backup_cpu"], res["env1"]["backup_cpu"]) > 20:
         res["flags"].append("BACKUP_RUNNING")
     res["flags"] = sorted(set(res["flags"]))
-    with open(LEDGER, "a") as f:
-        f.write(json.dumps(res) + "\n")
-    stop()
+    if scored:
+        with open(LEDGER, "a") as f:
+            f.write(json.dumps(res) + "\n")
+    else:
+        log(name, "warm-up done: unscored, no ledger row")
     show_one(res)
 
 
-COLS = ["startup_s", "greedy_med", "t1_med", "edit_chars_med", "think_med", "thinkdef_med", "c2_aggregate", "c4_aggregate",
-        "p3k_med", "p10k_med", "p30k_med", "follow_p3k_s", "follow_p10k_s", "follow_p30k_s", "wired_peak_gib"]
+COLS = ["startup_s", "greedy_med", "t1_med", "t1_tot", "edit_chars_med", "think_med", "think_tot", "thinkdef_med",
+        "thinkdef_tot", "c2_aggregate", "c4_aggregate", "p3k_med", "p10k_med", "p30k_med", "follow_p3k_s",
+        "follow_p10k_s", "follow_p30k_s"]
 
 
 def show_one(r):
-    print(r["name"], " ".join(f"{c.replace('_med', '')}={r.get(c, '-')}" for c in COLS), "flags=" + ",".join(r["flags"]),
-          "depth=" + str([(d["tokens"], d["decode"]) for d in r.get("depth", [])]), flush=True)
+    # Rows before the 1 Hz sampler carry `wired_peak_gib`: wired memory read after requests, not a peak.
+    mem = (f"peak={r['mem_peak']['wired_compressed_gib']}" if "mem_peak" in r
+           else f"wired_after={r.get('wired_after_gib', r.get('wired_peak_gib', '-'))}")
+    print(r["name"], " ".join(f"{c.replace('_med', '')}={r.get(c, '-')}" for c in COLS), mem,
+          "flags=" + ",".join(r["flags"]), "depth=" + str([(d["tokens"], d["decode"]) for d in r.get("depth", [])]),
+          flush=True)
+
+
+# ---------------------------------------------------------------- the keep rule
+
+# (metric, higher is better). The ledger keys a row's scores by these names; depth_N is the Nth depth probe.
+# Start-to-ready is shown but decides nothing: a new build's first start compiles its kernels.
+INFO_ONLY = {"startup_s"}
+METRICS = [("greedy_med", True), ("t1_med", True), ("t1_tot", True), ("edit_chars_med", True), ("think_med", True),
+           ("think_tot", True), ("thinkdef_med", True), ("thinkdef_tot", True), ("c2_aggregate", True),
+           ("c4_aggregate", True), ("p3k_med", True), ("p10k_med", True), ("p30k_med", True),
+           ("follow_p3k_s", False), ("follow_p10k_s", False), ("follow_p30k_s", False),
+           ("depth_0", True), ("depth_1", True), ("startup_s", False)]
+# Each workload's spread across 13 same-build panels: the Spread column of docs/production.md, "Speed".
+# test_bench.py checks that the two agree.
+NOISE = {"greedy_med": 0.03, "t1_med": 0.02, "thinkdef_med": 0.10, "think_med": 0.13, "edit_chars_med": 0.11,
+         "c2_aggregate": 0.17, "c4_aggregate": 0.15, "p3k_med": 0.16, "p10k_med": 0.12, "p30k_med": 0.05,
+         "follow_p3k_s": 0.04, "follow_p10k_s": 0.0, "follow_p30k_s": 0.02, "depth_0": 0.06, "depth_1": 0.06,
+         "startup_s": 0.16}
+LOSS_BAR = 0.03
+
+
+def scores(row):
+    s = {m: row[m] for m, _ in METRICS if isinstance(row.get(m), (int, float))}
+    for i, d in enumerate(row.get("depth", [])):
+        s[f"depth_{i}"] = d["decode"]
+    return s
+
+
+def void(row):
+    """Why a row cannot enter a comparison, or None."""
+    bad = sorted(VOID_FLAGS & set(row.get("flags", [])))
+    load = row.get("env0", {}).get("load1", 0)
+    return ", ".join(bad + ([f"started at load {load}"] if load > MAX_LOAD1 else [])) or None
+
+
+def keep_rule(ctrl, cand):
+    """The keep rule (bench/README.md, "The method") on two arms of ledger rows. Returns one line a metric and a
+    verdict: KEEP (a gain counts, no loss does), TRADE (both: ships only as an accepted trade written before the
+    PR), REJECT (a loss counts, no gain does) or NEUTRAL (neither)."""
+    lines, gains, losses = [], [], []
+    a, b = [scores(r) for r in ctrl], [scores(r) for r in cand]
+    for m, up in METRICS:
+        cv, nv = [s[m] for s in a if m in s], [s[m] for s in b if m in s]
+        if not cv and not nv:
+            continue
+        if len(cv) < 2 or len(nv) < 2:
+            lines.append(f"{m:16} too few runs: {len(cv)} control, {len(nv)} candidate; the rule needs two an arm")
+            continue
+        med_c, med_n = statistics.median(cv), statistics.median(nv)
+        gain = min(nv) > max(cv) if up else max(nv) < min(cv)
+        loss = (1 - med_n / med_c if up else med_n / med_c - 1) if med_c else 0.0
+        bar = max(LOSS_BAR, NOISE.get(m.replace("_tot", "_med"), 0.0))
+        verdict = "info" if m in INFO_ONLY else "KEEP" if gain else "REJECT" if loss > bar else "-"
+        (gains if verdict == "KEEP" else losses if verdict == "REJECT" else []).append(m)
+        ratios = " ".join(f"{med_n / c:.3f}" if c else "-" for c in cv)
+        lines.append(f"{m:16} {verdict:6} candidate {min(nv)}-{max(nv)} vs control {min(cv)}-{max(cv)}; "
+                     f"median ratio to each control {ratios}; loss {loss:+.1%} against a bar of {bar:.0%}")
+    verdict = "TRADE" if gains and losses else "KEEP" if gains else "REJECT" if losses else "NEUTRAL"
+    return lines, verdict
+
+
+def compare(args):
+    ledger = LEDGER
+    if args[:1] == ["--ledger"]:
+        ledger, args = Path(args[1]), args[2:]
+    if "vs" not in args:
+        sys.exit("usage: bench.py compare [--ledger FILE] CTRL... vs CAND...  (line numbers, -1 the last, or names)")
+    rows = [json.loads(l) for l in open(ledger)]
+
+    def pick(sel):
+        out = []
+        for s in sel:
+            n = int(s) if re.fullmatch(r"-?\d+", s) else None
+            if n is not None:  # a line number, or from the end when negative: -1 is the last row
+                n = n if n > 0 else len(rows) + 1 + n
+                if not 1 <= n <= len(rows):
+                    sys.exit(f"no ledger row {s}: {ledger} has {len(rows)}")
+            got = [(n, rows[n - 1])] if n else [(i + 1, r) for i, r in enumerate(rows) if r["name"] == s]
+            if not got:
+                sys.exit(f"no ledger row {s}")
+            for n, r in got:
+                why = void(r)
+                print(f"row {n} {r['name']} {r['t']}" + (f": VOID, {why}" if why else ""))
+                if not why:
+                    out.append(r)
+        return out
+    i = args.index("vs")
+    ctrl, cand = pick(args[:i]), pick(args[i + 1:])
+    lines, verdict = keep_rule(ctrl, cand)
+    print("\n".join(lines))
+    print("VERDICT", verdict)
 
 
 # ---------------------------------------------------------------- gates
+
+def judge(row):
+    """Why a gate row fails its bound: a list, empty when it passes, or None for a row with no bound."""
+    g, why = row.get("gate"), []
+
+    def cached(c, prev, what):
+        if c is None or prev is None or c < prev - CACHE_SLACK:
+            why.append(f"{what} reused {c} of the previous {prev} tokens")
+
+    def fast(s, prompt, what):
+        if s > ttft_bound(prompt):
+            why.append(f"{what} took {s} s to its first token, over {ttft_bound(prompt):.1f} s")
+    if g == "graded" and "passed" in row:
+        if row["passed"] != row["of"]:
+            why.append(f"passed {row['passed']} of {row['of']}")
+    elif g == "followtools":
+        prev = row["prompt_tokens"]
+        for i in (1, 2):
+            cached(row[f"follow{i}_cached"], prev, f"follow-up {i}")
+            fast(row[f"follow{i}_s"], row[f"follow{i}_prompt"], f"follow-up {i}")
+            prev = row[f"follow{i}_prompt"]
+    elif g == "longctx" and "cold_s" in row:
+        if (row.get("cached") or 0) > COLD_CACHED:
+            why.append(f"the cold session reused {row['cached']} tokens")
+    elif g == "longctx":
+        cached(row["cached"], row["cold_prompt"], "the follow-up")
+        fast(row["followup_ttft_s"], row["prompt_tokens"], "the follow-up")
+    elif g == "needle":
+        if not all(row["found"]):
+            why.append(f"found {row['found']}")
+        if not row["followup_ok"]:
+            why.append(f"the follow-up answered {row['followup']!r}")
+        cached(row["followup_cached"], row["prompt_tokens"], "the follow-up")
+        fast(row["followup_ttft_s"], row["prompt_tokens"], "the follow-up")
+    elif g == "odd" and row.get("total"):
+        if row["answers_with_odd"] > ODD_MAX_ANSWERS:
+            why.append(f"{row['answers_with_odd']} of {row['answers']} answers hold an out-of-script character")
+    elif g == "grow" and row.get("kind") in ("end", "needle", "after-restart", "past-limit"):
+        if not row["ok"]:
+            why.append(row.get("note") or f"{row['kind']} failed")
+    else:
+        return None
+    return why
+
+
+def judged(row):
+    why = judge(row)
+    if why is not None:
+        row["pass"] = not why
+        if why:
+            row["why"] = "; ".join(why)
+    return row
+
+
+def gate_summary(rows):
+    """One (label, passed, line) for each gate in rows, from each row's verdict."""
+    out = {}
+    for r in rows:
+        if "pass" not in r or (r.get("gate") == "graded" and "passed" not in r):
+            continue
+        label = r["gate"] + (f" {r['kind']}" if "kind" in r else "")
+        ok, n, fails = out.get(label, (True, 0, []))
+        out[label] = (ok and r["pass"], n + 1, fails + ([r["why"]] if not r["pass"] else []))
+    return [(label, ok, f"{'PASS' if ok else 'FAIL'} {label}: {n - len(fails)} of {n} rows" +
+             ("".join(f"\n  {w}" for w in fails))) for label, (ok, n, fails) in out.items()]
+
 
 def graded(path):
     """Four short chats whose last turn depends on an earlier answer, at effort none and medium, with and without
@@ -436,7 +957,7 @@ def graded(path):
                 good = ok(r["text"]); passed += good; n += 1
                 emit(path, {"gate": "graded", "effort": effort, "system": sysp, "chat": name, "pass": good,
                             "answer": re.sub(r"\s+", " ", r["text"])[:160], "finish": r["finish"]})
-    emit(path, {"gate": "graded", "passed": passed, "of": n})
+    emit(path, judged({"gate": "graded", "passed": passed, "of": n}))
 
 
 def followtools(path):
@@ -452,7 +973,7 @@ def followtools(path):
             r = chat(msgs, 512, effort="medium", tools=TOOL)
             row[f"follow{i + 1}_s"] = round(r["ttft"], 2); row[f"follow{i + 1}_cached"] = r["cached"]
             row[f"follow{i + 1}_prompt"] = r["prompt_tokens"]
-        emit(path, row)
+        emit(path, judged(row))
 
 
 def longctx(path, targets=(115000, 100000)):
@@ -460,52 +981,169 @@ def longctx(path, targets=(115000, 100000)):
     sessions = []
     for n, target in enumerate(targets):
         body = corpus()[n * 7:][:int(target * 3.1)]  # shifted so the two prefixes differ
-        msgs = [{"role": "user", "content": body + "\n\nWhich tool does this project install first? One line."}]
+        msgs = [{"role": "user", "content": fresh(body + "\n\nWhich tool does this project install first? One line.")}]
         r = chat(msgs, 1024, temperature=0, effort="none")
-        sessions.append(msgs + [{"role": "assistant", "content": r["text"]},
-                                {"role": "user", "content": "And which one installs it?"}])
-        emit(path, {"gate": "longctx", "session": n, "prompt_tokens": r["prompt_tokens"], "cold_s": round(r["wall"], 1),
-                    "prefill_tok_s": round(r["prompt_tokens"] / r["wall"], 1)})
-    for n, msgs in enumerate(sessions):
+        sessions.append((r["prompt_tokens"], msgs + [{"role": "assistant", "content": r["text"]},
+                                                     {"role": "user", "content": "And which one installs it?"}]))
+        emit(path, judged({"gate": "longctx", "session": n, "prompt_tokens": r["prompt_tokens"], "cached": r["cached"],
+                           "cold_s": round(r["ttft"], 1), "wall_s": round(r["wall"], 1),
+                           "prefill_tok_s": round(r["prompt_tokens"] / r["ttft"], 1)}))
+    for n, (cold, msgs) in enumerate(sessions):
         r = chat(msgs, 1, effort="none")
-        emit(path, {"gate": "longctx", "session": n, "followup_ttft_s": round(r["ttft"], 2), "cached": r["cached"],
-                    "prompt_tokens": r["prompt_tokens"]})
+        emit(path, judged({"gate": "longctx", "session": n, "followup_ttft_s": round(r["ttft"], 2), "cached": r["cached"],
+                           "prompt_tokens": r["prompt_tokens"], "cold_prompt": cold}))
 
 
 def needle(path, target):
     """Three random codes at 10%, 50% and 90% depth of a ~target-token prompt, answered exactly; then a cached
     follow-up that needs them."""
-    body = corpus()[:int(target * 3.1)]
-    codes = ["".join(random.choice(string.ascii_uppercase + string.digits) for _ in range(8)) for _ in range(3)]
-    for depth, (i, c) in zip((0.9, 0.5, 0.1), reversed(list(enumerate(codes)))):
-        at = int(len(body) * depth); at = body.rfind("\n", 0, at) + 1
-        body = body[:at] + f"\nThe secret code number {i + 1} is {c}.\n" + body[at:]
+    codes = new_codes()
+    body = plant(corpus()[:int(target * 3.1)], codes)
     q = "\n\nList secret codes number 1, 2 and 3 from the text above, in order, as `1: CODE` lines, nothing else."
-    msgs = [{"role": "user", "content": body + q}]
+    msgs = [{"role": "user", "content": fresh(body + q)}]
     r = chat(msgs, 1024, temperature=0, effort="none")
-    out = {"gate": "needle", "tokens": target, "prompt_tokens": r["prompt_tokens"], "ttft_s": round(r["wall"], 1),
+    out = {"gate": "needle", "tokens": target, "prompt_tokens": r["prompt_tokens"], "cached": r["cached"],
+           "ttft_s": round(r["ttft"], 1), "wall_s": round(r["wall"], 1),
            "found": [c in r["text"] for c in codes], "answer": r["text"][:200], "finish": r["finish"]}
     msgs += [{"role": "assistant", "content": r["text"]},
              {"role": "user", "content": "Which of them comes last in alphabetical order? Just the code."}]
     r2 = chat(msgs, 1024, temperature=0, effort="none")
-    out.update(followup_ttft_s=round(r2["wall"], 2), followup=r2["text"][:60], followup_ok=max(codes) in r2["text"],
-               followup_cached=r2["cached"])
-    emit(path, out)
+    out.update(followup_ttft_s=round(r2["ttft"], 2), followup_wall_s=round(r2["wall"], 2), followup=r2["text"][:60],
+               followup_ok=max(codes) in r2["text"], followup_cached=r2["cached"])
+    emit(path, judged(out))
+
+
+def odd(path, n):
+    """N English coding asks sent as OpenCode sends a turn (the server's default effort and sampling), counting the
+    characters from scripts such an answer should not hold: a direct count of random tokens."""
+    tot = {"answers": 0, "tokens": 0, "odd_chars": 0, "answers_with_odd": 0}
+    for i in range(n):
+        r = chat([{"role": "user", "content": f"Write {ODD_TASKS[i % len(ODD_TASKS)]}. Explain it briefly. (ask {i})"}], 2048)
+        found = ODD.findall(r["reasoning"] + r["text"])
+        emit(path, {"gate": "odd", "i": i, "tokens": r["tokens"], "finish": r["finish"], "odd_chars": len(found),
+                    "odd": "".join(found)[:40]})
+        tot["answers"] += 1; tot["tokens"] += r["tokens"]; tot["odd_chars"] += len(found); tot["answers_with_odd"] += bool(found)
+    emit(path, judged({"gate": "odd", "total": True, **tot}))
+
+
+def grow(path, cfg, target, restart):
+    """One conversation grown to TARGET prompt tokens by follow-ups, as a long agent session grows: each turn adds
+    ~50K tokens of the pinned growth corpus and asks for a one-word reply, with a 512-token probe each ~95K. Codes
+    planted in the first turn are asked for at the end. With restart, the server starts again and the session's
+    next follow-up is timed. Last, one turn past --ctx-size must be refused. A failed turn ends the growth."""
+    text = corpus("grow.txt")
+    ctx = int(flag(cfg, "--ctx-size") or 0)
+    codes = new_codes()
+    ask = "\n\nRead this part of the source. Reply with only the word OK."
+    msgs = [{"role": "user", "content": fresh("I will paste mlx-serve's source in parts.\n"
+                                              + plant(text[:GROW_CHARS], codes) + ask)}]
+    pos, last_probe = GROW_CHARS, 0
+    last = {"pt": 0}  # the newest prompt's length
+    swap0 = parse_swap(sh("sysctl", "vm.swapusage"))
+    emit(path, {"gate": "grow", "kind": "start", "target": target, "codes": codes, "corpus_chars": len(text)})
+
+    def turn(kind, n_tokens, expect_error=False):
+        t = time.monotonic()
+        try:
+            r = chat(msgs, n_tokens, temperature=0, effort="none")
+        except Exception as e:  # an out-of-memory error ends the stream with finish "error", or the server dies
+            if not expect_error:
+                emit(path, {"gate": "grow", "kind": kind, "error": str(e)[:200], "s": round(time.monotonic() - t, 1)})
+            return None
+        row = {"gate": "grow", "kind": kind, "prompt_tokens": r["prompt_tokens"], "cached": r["cached"],
+               "ttft_s": round(r["ttft"], 2), "wall_s": round(r["wall"], 1),
+               "decode": round(r["decode"], 1) if r["decode"] else None, "tokens": r["tokens"], "finish": r["finish"],
+               "answer": r["text"][:80], "swap_gib": parse_swap(sh("sysctl", "vm.swapusage"))}
+        if kind == "probe":
+            row["loop"] = looping(r["text"])
+        emit(path, row)
+        msgs.append({"role": "assistant", "content": r["text"]})
+        last["pt"] = r["prompt_tokens"] or last["pt"]
+        return r
+
+    def check(kind, ok, note=None):
+        emit(path, judged({"gate": "grow", "kind": kind, "ok": ok, **({"note": note} if note else {})}))
+    while True:
+        r = turn("grow", 256)
+        if r is None:
+            break
+        pt = last["pt"]
+        if parse_swap(sh("sysctl", "vm.swapusage")) > swap0 + 6:
+            emit(path, {"gate": "grow", "kind": "abort", "reason": "swap grew by 6 GB"}); break
+        if pt - last_probe >= 95_000 or pt >= target - 60_000:
+            msgs.append({"role": "user", "content": "In a few paragraphs, explain what the last file you read does."})
+            if turn("probe", 512) is None:
+                break
+            last_probe = pt
+        if pt >= target - 60_000:
+            break
+        if pos >= len(text):
+            emit(path, {"gate": "grow", "kind": "abort", "reason": f"the growth corpus ran out at {len(text)} chars"}); break
+        msgs.append({"role": "user", "content": text[pos:pos + GROW_CHARS] + ask})
+        pos += GROW_CHARS
+    reached = last["pt"] >= target - 60_000
+    check("end", reached, None if reached else f"stopped at {last['pt']} prompt tokens of {target}")
+    if not reached:
+        return
+    msgs.append({"role": "user", "content": "List secret codes number 1, 2 and 3 from the first part I pasted, "
+                                            "in order, as `1: CODE` lines, nothing else."})
+    r = turn("needle-answer", 1024)
+    found = [c in (r["text"] if r else "") for c in codes]
+    check("needle", all(found), None if all(found) else f"found {found}")
+    msgs.append({"role": "user", "content": "Which of them comes last in alphabetical order? Just the code."})
+    turn("followup", 512)
+    if restart:
+        stop(); time.sleep(5)
+        emit(path, {"gate": "grow", "kind": "restart", "ready_s": round(serve(cfg), 1)})
+        msgs.append({"role": "user", "content": "Repeat code number 2. Just the code."})
+        r = turn("after-restart-answer", 512)
+        check("after-restart", bool(r) and codes[1] in r["text"])
+    if ctx:  # past the window: enough text to take the prompt over --ctx-size, which must be refused up front
+        need = int((ctx - last["pt"] + 20000) * 5)  # code runs under 5 chars a token, so this passes the window
+        if pos + need > len(text):
+            check("past-limit", False, f"the growth corpus is too short to pass --ctx-size {ctx}")
+        else:
+            msgs.append({"role": "user", "content": text[pos:pos + need] + ask})
+            t = time.monotonic()
+            refused = turn("past-limit-answer", 64, expect_error=True) is None
+            alive = health() == 200  # refused by the server, not lost with it
+            check("past-limit", refused and alive and time.monotonic() - t < 60,
+                  None if refused and alive else "the server died" if refused else "a prompt over --ctx-size was served")
+
+
+def gate_step(cfg, path, fns):
+    """Serve, run each gate into path, stop, then print a PASS or FAIL line for each gate. Exits 1 on any FAIL."""
+    start = path.stat().st_size if path.exists() else 0
+    prov = provenance(cfg)
+    quiet()
+    with Sampler() as mem:
+        serve(cfg)
+        try:
+            for name, fn in fns:
+                log(name); fn()
+            stats = server_stats(boot_log())
+        finally:
+            stop()
+    emit(path, {"gate": "run", "name": cfg["name"], "t": time.strftime("%F %T"), "prov": prov, "server": stats,
+                "mem_peak": mem.result(), "env": env_state()})
+    with open(path) as f:
+        f.seek(start)
+        rows = [json.loads(l) for l in f if l.strip()]
+    summary = gate_summary(rows)
+    for _, _, line in summary:
+        print(line, flush=True)
+    log("GATES_DONE", cfg["name"], "->", path.relative_to(REPO))
+    if not summary or not all(ok for _, ok, _ in summary):
+        sys.exit(f"{cfg['name']}: a gate failed" if summary else f"{cfg['name']}: no gate gave a verdict")
 
 
 def gates(cfg, long_only=False):
-    path = OUT / f"gates-{cfg['name']}.jsonl"
-    serve(cfg)
-    try:
-        if not long_only:
-            log("graded"); graded(path)
-            log("followtools"); followtools(path)
-        log("longctx"); longctx(path)
-        log("needle 129K"); needle(path, 115000)
-        log("needle 242K"); needle(path, 215000)
-    finally:
-        stop()
-    log("GATES_DONE", cfg["name"], "->", path.relative_to(REPO))
+    p = OUT / f"gates-{cfg['name']}.jsonl"
+    fns = [] if long_only else [("graded", lambda: graded(p)), ("followtools", lambda: followtools(p)),
+                                (f"odd, {ODD_N} answers", lambda: odd(p, ODD_N))]
+    fns += [("longctx", lambda: longctx(p)), ("needle 129K", lambda: needle(p, 115000)),
+            ("needle 242K", lambda: needle(p, 215000))]
+    gate_step(cfg, p, fns)
 
 
 def refuse(cfg):
@@ -575,18 +1213,63 @@ def kldref():
     subprocess.run(c + [str(OUT / "kld" / "release.long.json"), *KLD_LONG], check=True)
 
 
+# ---------------------------------------------------------------- the command line
+
+def step(s):
+    """Run one window step. Its config is checked first, so a typo fails before the server starts."""
+    resolved, errs = check_step(s, [Path.cwd(), HERE])
+    if errs:
+        sys.exit("\n".join(errs))
+    cmd, path, extra = parse_step(resolved)
+    if cmd == "kldref":
+        return kldref()
+    c = load(path)
+    if cmd == "grow":
+        return gate_step(c, OUT / f"grow-{c['name']}.jsonl",
+                         [("grow", lambda: grow(OUT / f"grow-{c['name']}.jsonl", c, parse_target(extra[0]), extra[1:] == ["restart"]))])
+    if cmd == "odd":
+        n = int(extra[0]) if extra else 40
+        return gate_step(c, OUT / f"odd-{c['name']}.jsonl", [(f"odd, {n} answers", lambda: odd(OUT / f"odd-{c['name']}.jsonl", n))])
+    {"run": run, "warm": lambda c: run(c, scored=False), "gates": gates, "longgates": lambda c: gates(c, long_only=True),
+     "refuse": refuse, "kld": kld}[cmd](c)
+
+
+def check(args):
+    """Validate a window's steps before production stops; print each resolved, one a line."""
+    dirs = [HERE]
+    if args[:1] == ["--from"]:
+        dirs, args = [Path(args[1]), HERE], args[2:]
+    checked = [check_step(s, dirs) for s in args]
+    errs = [e for _, es in checked for e in es] or ([] if args else ["no steps"])
+    if errs:
+        sys.exit("\n".join(errs))
+    steps = with_warmup([s for s, _ in checked])
+    if len(steps) > len(checked):
+        print(f"adding {steps[0]}: the first scored run reads prompts slower after a cold start", file=sys.stderr)
+    print("\n".join(steps))
+
+
 if __name__ == "__main__":
     OUT.mkdir(exist_ok=True)
-    cmd, arg = sys.argv[1], (sys.argv[2] if len(sys.argv) > 2 else None)
+    cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "stop":
         stop()
     elif cmd == "show":
-        [show_one(json.loads(l)) for l in open(LEDGER)]
+        for n, l in enumerate(open(LEDGER), 1):
+            print(n, end=" "); show_one(json.loads(l))
+    elif cmd == "compare":
+        compare(args)
+    elif cmd == "check":
+        check(args)
+    elif cmd == "kldcompare":
+        kld_compare(args[0])
+    elif cmd == "step":
+        step(args[0])
     elif cmd == "kldref":
         kldref()
-    elif cmd == "compare":
-        kld_compare(arg)
+    elif cmd == "serve":
+        serve(load(args[0]))
+    elif cmd in STEPS:
+        step(":".join([cmd, *args]))
     else:
-        c = load(arg)
-        {"run": run, "gates": gates, "longgates": lambda c: gates(c, long_only=True), "refuse": refuse, "kld": kld,
-         "serve": serve}[cmd](c)
+        sys.exit(__doc__)

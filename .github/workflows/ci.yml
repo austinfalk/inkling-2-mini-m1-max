@@ -37,7 +37,11 @@ jobs:
           echo "$RUNNER_TEMP/shellcheck-v0.11.0" >> "$GITHUB_PATH"
       - run: |
           shellcheck --version
-          shellcheck -x -s sh scripts/*.sh config/*.sh
+          shellcheck -x -s sh scripts/*.sh config/*.sh bench/*.sh
+
+      # The harness's pure parts: config and step checks, log parsing, gate
+      # verdicts and the keep rule. No server and no GPU.
+      - run: python3 bench/test_bench.py
 
       # The patch must still apply to the pinned upstream tag.
       - run: sh scripts/check-patch.sh
