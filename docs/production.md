@@ -117,7 +117,10 @@ it is where the open levers come from.
 **The current gap.** The plain step runs at 57% of the bandwidth floor, and
 greedy decode at 53.1 against 91 tok/s. The step is kernel-bound: the GPU is
 busy 96.6% of a served window. The largest terms are the experts, 3.7 ms over
-their floor, and the trunk's matrix-vector products, 3.0 ms over theirs. A
+their floor, and the trunk's matrix-vector products, 3.0 ms over theirs in
+the trace. In isolation the trunk's 121 launches take 5.0 ms, their bytes at
+365 GB/s plus the launch floor, so the rest of the trace's figure is not in
+that kernel. A
 drafted round yields more than one token, so 91 tok/s is not the limit
 ([How close to the limit](findings.md#how-close-to-the-limit)).
 
@@ -128,9 +131,12 @@ times the chance it closes. The estimates are guesses until measured.
 
 1. **Find what in 26.11.4 costs about 0.5 ms a plain step** against r0
    ([Accepted trades](findings.md#accepted-trades)).
-2. **The trunk's one-row matrix-vector products.** MLX's kernel reads 16-21 MB
-   matrices at 221 GB/s chained. Joining more projections saves only 0.05 ms
-   (measured). A kernel tuned for one row could save up to about 1.8 ms.
+2. **The gaps between command buffers.** A forward closes 13 command buffers,
+   and the gaps between them total 0.55-0.65 ms a step, nearly all of the
+   GPU's idle time (measured, Metal System Trace, 2026-11-30). Every launch
+   also pays about 9 us of fill and drain when it depends on the one before.
+   Estimate: up to 3% of the step. A one-row kernel for the trunk is closed
+   ([Tried and rejected](findings.md#tried-and-rejected)).
 3. **The experts' memory access.** In isolation the expert kernels are not
    ALU-bound: dropping the decode math saves 3-6%, while cache-resident
    weights save 11-15%, and an empty launch costs about 33 us when it binds the
