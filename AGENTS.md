@@ -53,9 +53,12 @@ step. The server's scripts do not run there.
 - **No client workarounds.** When a client fails, check upstream's docs and
   issues. Do not rewrite requests or add a proxy. Wait for a release, or
   carry a fix in the patch.
-- **Releases are yours to cut** after the user's `verify.sh` passes
-  ([cutting a release](docs/improving.md#cutting-a-release)). The repository's
-  description and topics are the user's.
+- **The user decides when to release.** Write the notes and propose the
+  release, naming any open PR that belongs in it. Run `gh release create`
+  only when the user says to
+  ([cutting a release](docs/improving.md#cutting-a-release)). Before an
+  install, ask whether to wait for an open PR, so one `verify.sh` covers
+  both. The repository's description and topics are the user's.
 
 ## Where things are
 
