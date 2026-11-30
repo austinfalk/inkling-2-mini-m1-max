@@ -31,12 +31,14 @@ Each workload's range is in [Speed](../docs/production.md#speed), and its
 noise in [the method](#the-method). The run also records:
 
 - the start-to-ready time;
-- `mem_peak`: the peaks of a 1 Hz sampler over the whole run, wired plus
-  compressed memory, swap and the GPU's in-use memory, and
-  `footprint_end_gib`, the server's footprint when the run ends (not a peak;
-  read once because `footprint` slowed prompt reading when sampled during a
-  run). `wired_after_gib` is wired memory after the last request. Older rows' `wired_peak_gib` is wired memory after requests,
-  not a peak;
+- `mem_peak`: the peaks of a 1 Hz sampler over the whole run (wired plus
+  compressed memory, swap in use, the GPU's in-use memory), then
+  `swapped_out_mib`, what the run wrote to swap, and `footprint_end_gib`,
+  the server's footprint when the run ends. Swap in use is a level that can
+  predate the run; `swapped_out_mib` is what the run caused. The footprint
+  is read once because sampling it each second slowed prompt reading, and it
+  is not a peak. `wired_after_gib` is wired memory after the last request.
+  Older rows' `wired_peak_gib` is wired memory after requests, not a peak;
 - `server`: from the server's log, the plain step from `[rounds]`, the
   granted hot-cache budget, and the `[spec-stats]` lines summed over the
   run. From them come the mechanism metrics: `plain_step_ms` (the
@@ -65,8 +67,8 @@ The other steps:
 |---|---|---|---|
 | `warm:CONFIG` | The speed panel, unscored: no ledger row. Run it first in a window | the log | ~17 min |
 | `kld:CONFIG` | KLD and top-1 agreement against the release, short and long passes, with upstream's `tests/inkling2_kld.py` unmodified | `out/kld/` | ~15 min |
-| `gates:CONFIG` | 16 graded follow-ups, OpenCode-shaped follow-ups, 20 sampled answers read for odd characters, two long cached sessions, needles at 129K and 242K with a follow-up each | `out/gates-NAME.jsonl` | ~75 min |
-| `longgates:CONFIG` | Only the long sessions and the needles | `out/gates-NAME.jsonl` | ~50 min |
+| `gates:CONFIG` | 16 graded follow-ups, OpenCode-shaped follow-ups, 20 sampled answers read for odd characters, two long cached sessions, needles at 129K, 242K and, with `--ctx-size` over 250K, about 7K under the window, with a follow-up each; a `mem` row after each gate | `out/gates-NAME.jsonl` | ~95 min |
+| `longgates:CONFIG` | Only the long sessions and the needles | `out/gates-NAME.jsonl` | ~70 min |
 | `odd:CONFIG[:N]` | Out-of-script characters in N coding answers (40 by default) at the server's default effort and sampling: a direct count of random tokens | `out/odd-NAME.jsonl` | ~40 min |
 | `grow:CONFIG:TARGET[:restart]` | One conversation grown by 50K-token turns of `out/corpus/grow.txt` to TARGET tokens (such as `720k`), with a decode probe each ~95K, then the needles planted in its first turn, a server restart and its next follow-up with `restart`, and a turn past `--ctx-size` that must be refused | `out/grow-NAME.jsonl` | hours |
 | `refuse:CONFIG` | How many of 12 borderline requests the pack declines | `out/refuse-NAME.jsonl` | ~5 min |
@@ -84,6 +86,7 @@ non-zero on a `FAIL`, which stops the window. The bounds, in `bench.py`:
 | `longctx` cold sessions | `cached` is at most 64: the nonce leaves nothing to restore |
 | `needle` | every code is found, and the follow-up names the right one |
 | `odd` | at most 1 answer holds an out-of-script character |
+| `mem` | the gate before it wrote at most 256 MiB to swap |
 | `grow` | the session reaches TARGET, every code is found, the code survives the restart, and the turn past `--ctx-size` is refused within 60 s |
 
 A needle's `ttft_s` and a long session's `cold_s` are times to the first

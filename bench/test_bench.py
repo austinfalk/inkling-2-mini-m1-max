@@ -79,6 +79,7 @@ class Logs(unittest.TestCase):
         vm = ("Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 342180.\n"
               "Pages wired down:                            1693418.\nPages occupied by compressor:   86499.\n")
         self.assertAlmostEqual(b.parse_vm_stat(vm), (1693418 + 86499) * 16384 / 2**30, places=2)
+        self.assertEqual(b.parse_swapouts(vm + "Swapouts:                                    1171383.\n"), 1171383 / 64)
         self.assertEqual(b.parse_swap("vm.swapusage: total = 3072.00M  used = 2279.81M  free = 792.19M  (encrypted)"), 2.23)
         self.assertEqual(b.parse_footprint("zsh [56581]: 64-bit    Footprint: 1936 KB (16384 bytes per page)"), 0.0)
         self.assertEqual(b.parse_footprint("mlx-serve [1]: 64-bit    Footprint: 17 GB (16384 bytes per page)"), 17.0)
@@ -433,6 +434,22 @@ class Gates(unittest.TestCase):
         lines = [line for _, _, line in b.gate_summary([b.judged(dict(r)) for r in FINAL5 + LC720M4])]
         self.assertIn("PASS graded: 1 of 1 rows", lines)
         self.assertTrue(any(l.startswith("FAIL longctx: 2 of 5 rows") for l in lines))
+
+    def test_swap_during_a_gate_fails(self):
+        """Swap in use can predate a gate; what the gate wrote to swap is what fails it."""
+        quiet = {"gate": "mem", "of": "needle 242K", "swap_gib": 2.18, "swapped_out_mib": 0}
+        busy = {**quiet, "of": "needle 255K", "swapped_out_mib": 900}
+        self.assertEqual(self.summary([quiet]), {"mem": True})
+        self.assertEqual(self.summary([quiet, busy]), {"mem": False})
+        self.assertIn("900 MiB went to swap during needle 255K", b.judged(dict(busy))["why"])
+
+    def test_full_window_needle_fits_the_window(self):
+        """The largest needle stays under --ctx-size with room for its answer and follow-up."""
+        ctx = 262144
+        target = int((ctx - 6000) / b.NEEDLE_TOKENS_PER_TARGET)
+        prompt = target * 241680 / 215000  # the measured prompt tokens per target on the pinned corpus
+        self.assertLess(prompt + 2 * 1024, ctx)
+        self.assertGreater(prompt, 0.95 * ctx)
 
     def test_graded_cases_carry_no_second_verdict(self):
         case = {"gate": "graded", "effort": "none", "chat": "x", "pass": False}

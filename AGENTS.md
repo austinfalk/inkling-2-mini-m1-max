@@ -104,7 +104,9 @@ Each names its check. Until a check exists, do it by hand.
 - **A repetitive corpus.** Long sessions grown from `.zig-cache` overstated
   decode at depth. Check: `grow:` reads only the pinned `grow.txt`.
 - **A false peak.** Wired memory was read after the requests, once after an
-  out-of-memory error. Check: a 1 Hz sampler records `mem_peak`.
+  out-of-memory error, and swap left from days earlier was read as
+  swapping. Check: a 1 Hz sampler records `mem_peak`, with
+  `swapped_out_mib` for what the run wrote to swap.
 - **An unread gate.** "Smoke OK" was logged while every needle failed.
   Check: each gate row has a verdict, and a failed gate fails its step.
 - **Retries on a 4xx.** A 404 at start cost 30 minutes of retries. Check:

@@ -101,6 +101,8 @@ CACHE_SLACK = 64     # a follow-up reuses its whole previous prompt but for this
 COLD_CACHED = 64     # a cold prompt reuses at most this many tokens (the chat template's opening)
 ODD_N = 20           # sampled answers the odd gate reads inside `gates`
 ODD_MAX_ANSWERS = 1  # answers with an out-of-script character the odd gate allows
+SWAP_MAX_MIB = 256  # what a gate may write to swap: more means the server pressed memory
+NEEDLE_TOKENS_PER_TARGET = 1.13  # prompt tokens per needle() target token (241680 for 215000 on this corpus)
 GROW_CHARS = 150_000  # chars a growth turn adds, about 50K tokens
 VOID_FLAGS = {"ON_BATTERY", "VIDEO_ENCODING", "BACKUP_RUNNING"}
 # Characters from scripts an English coding answer should not contain: Greek, Cyrillic, Hebrew, Arabic, Indic,
@@ -490,26 +492,43 @@ def wired_gib():
     return int(re.search(r"Pages wired down:\s+(\d+)", s)[1]) * pg / 2**30
 
 
+def parse_swapouts(s):
+    """Pages swapped out since boot, from `vm_stat`, in MiB."""
+    pg = int(re.search(r"page size of (\d+)", s)[1])
+    return int(re.search(r"Swapouts:\s+(\d+)", s)[1]) * pg / 2**20
+
+
 class Sampler:
-    """Peak memory while a step runs, sampled once a second: wired and compressed, swap and the GPU's in-use memory.
-    The server's footprint is read once, when the step ends, and is not a peak: `footprint` walks every region of a
-    42 GB process, and reading it each second slowed prompt reading."""
+    """Peak memory while a step runs, sampled once a second: wired and compressed, swap in use, the GPU's in-use
+    memory, and `swapped_out_mib`, what was written to swap during the step (swap in use is a level that can predate
+    the step). `section()` gives the same for the stretch since its last call. The server's footprint is read once,
+    when the step ends, and is not a peak: `footprint` walks every region of a 42 GB process, and reading it each
+    second slowed prompt reading."""
+    KEYS = ("wired_compressed_gib", "swap_gib", "gpu_in_use_gib")
+
     def __init__(self):
-        self.peak = {"wired_compressed_gib": 0.0, "swap_gib": 0.0, "gpu_in_use_gib": 0.0}
+        self.peak = dict.fromkeys(self.KEYS, 0.0)
+        self.sec = dict(self.peak)
         self.footprint_end = None
-        self.now = dict(self.peak)
+        self.swapouts = self.swapouts0 = self.sec_swapouts0 = None
         self.samples = 0
+        self.lock = threading.Lock()
         self.done = threading.Event()
         self.t = threading.Thread(target=self.loop, daemon=True)
 
     def sample(self):
-        now = {"wired_compressed_gib": parse_vm_stat(sh("vm_stat")), "swap_gib": parse_swap(sh("sysctl", "vm.swapusage")),
+        vm = sh("vm_stat")
+        now = {"wired_compressed_gib": parse_vm_stat(vm), "swap_gib": parse_swap(sh("sysctl", "vm.swapusage")),
                "gpu_in_use_gib": parse_ioreg(sh("ioreg", "-r", "-c", "AGXAccelerator", "-d", "1", "-w0"))}
-        for k, v in now.items():
-            if v is not None:
-                self.now[k] = v
-                self.peak[k] = max(self.peak[k], v)
-        self.samples += 1
+        with self.lock:
+            self.swapouts = parse_swapouts(vm)
+            if self.swapouts0 is None:
+                self.swapouts0 = self.sec_swapouts0 = self.swapouts
+            for k, v in now.items():
+                if v is not None:
+                    self.peak[k] = max(self.peak[k], v)
+                    self.sec[k] = max(self.sec[k], v)
+            self.samples += 1
 
     def loop(self):
         while not self.done.is_set():
@@ -525,11 +544,21 @@ class Sampler:
 
     def __exit__(self, *_):
         self.done.set(); self.t.join()
+        self.sample()
         if PIDFILE.exists():
             self.footprint_end = parse_footprint(sh("footprint", "-p", PIDFILE.read_text().strip()))
 
+    def section(self):
+        self.sample()
+        with self.lock:
+            out = {**self.sec, "swapped_out_mib": round(self.swapouts - self.sec_swapouts0)}
+            self.sec = dict.fromkeys(self.KEYS, 0.0)
+            self.sec_swapouts0 = self.swapouts
+        return out
+
     def result(self):
-        return {**self.peak, "samples": self.samples, "footprint_end_gib": self.footprint_end}
+        return {**self.peak, "samples": self.samples, "footprint_end_gib": self.footprint_end,
+                "swapped_out_mib": round(self.swapouts - self.swapouts0) if self.swapouts0 is not None else None}
 
 
 # ---------------------------------------------------------------- provenance
@@ -1109,7 +1138,10 @@ def judge(row):
     def fast(s, prompt, what):
         if s > ttft_bound(prompt):
             why.append(f"{what} took {s} s to its first token, over {ttft_bound(prompt):.1f} s")
-    if g == "graded" and "passed" in row:
+    if g == "mem":
+        if row["swapped_out_mib"] > SWAP_MAX_MIB:
+            why.append(f"{row['swapped_out_mib']} MiB went to swap during {row['of']}")
+    elif g == "graded" and "passed" in row:
         if row["passed"] != row["of"]:
             why.append(f"passed {row['passed']} of {row['of']}")
     elif g == "followtools":
@@ -1355,8 +1387,10 @@ def gate_step(cfg, path, fns):
     with Sampler() as mem:
         serve(cfg)
         try:
+            mem.section()
             for name, fn in fns:
                 log(name); fn()
+                emit(path, judged({"gate": "mem", "of": name, **mem.section()}))
             stats = server_stats(boot_log())
         finally:
             stop()
@@ -1379,6 +1413,9 @@ def gates(cfg, long_only=False):
                                 (f"odd, {ODD_N} answers", lambda: odd(p, ODD_N))]
     fns += [("longctx", lambda: longctx(p)), ("needle 129K", lambda: needle(p, 115000)),
             ("needle 242K", lambda: needle(p, 215000))]
+    ctx = int(flag(cfg, "--ctx-size") or 0)
+    if ctx > 250000:  # a prompt near the whole window: does the largest request production accepts fit in memory?
+        fns.append((f"needle {ctx // 1000 - 7}K", lambda: needle(p, int((ctx - 6000) / NEEDLE_TOKENS_PER_TARGET))))
     gate_step(cfg, p, fns)
 
 
