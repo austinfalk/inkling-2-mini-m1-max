@@ -32,9 +32,10 @@ noise in [the method](#the-method). The run also records:
 
 - the start-to-ready time;
 - `mem_peak`: the peaks of a 1 Hz sampler over the whole run, wired plus
-  compressed memory, swap, the GPU's in-use memory, and the server's
-  footprint every tenth second. `wired_after_gib` is wired memory after the
-  last request. Older rows' `wired_peak_gib` is wired memory after requests,
+  compressed memory, swap and the GPU's in-use memory, and
+  `footprint_end_gib`, the server's footprint when the run ends (not a peak;
+  read once because `footprint` slowed prompt reading when sampled during a
+  run). `wired_after_gib` is wired memory after the last request. Older rows' `wired_peak_gib` is wired memory after requests,
   not a peak;
 - `server`: from the server's log, the plain step from `[rounds]`, the
   granted hot-cache budget, and the `[spec-stats]` lines summed over the
@@ -171,7 +172,7 @@ do it when you plan the window), or *(not yet)*.
 | The edit check takes exactly one code block equal to the expected file | done |
 | A direct count of random tokens: `odd:` and the `ODD:` flag | done |
 | Grow long sessions from the pinned corpus `out/corpus/grow.txt`, not from a build tree | done: `grow:` |
-| Sample memory at 1 Hz: wired and compressed, swap, the server's footprint, GPU in-use memory | done |
+| Sample memory at 1 Hz: wired and compressed, swap, GPU in-use memory; the server's footprint once at the end | done |
 | Record the server's `[spec-stats]`, the granted cache budget, provenance (binary, libraries, pack config, harness commit, dirty flag) and the full `pmset -g therm` in each row | done |
 | A fresh `--prefix-cache-disk` folder for each run, deleted after | *(not yet)* |
 | Pair sampled prompts across runs and give a bootstrap interval | done: `bench.py compare`. Pairing is by prompt only: the panel sends no `seed`, and `seedcheck:` tells whether mlx-serve would honour one |

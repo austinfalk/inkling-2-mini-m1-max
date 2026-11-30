@@ -491,10 +491,12 @@ def wired_gib():
 
 
 class Sampler:
-    """Peak memory while a step runs, sampled once a second: wired and compressed, swap, the GPU's in-use memory,
-    and the server's footprint (every tenth second, since `footprint` walks every region)."""
+    """Peak memory while a step runs, sampled once a second: wired and compressed, swap and the GPU's in-use memory.
+    The server's footprint is read once, when the step ends, and is not a peak: `footprint` walks every region of a
+    42 GB process, and reading it each second slowed prompt reading."""
     def __init__(self):
-        self.peak = {"wired_compressed_gib": 0.0, "swap_gib": 0.0, "gpu_in_use_gib": 0.0, "footprint_gib": 0.0}
+        self.peak = {"wired_compressed_gib": 0.0, "swap_gib": 0.0, "gpu_in_use_gib": 0.0}
+        self.footprint_end = None
         self.now = dict(self.peak)
         self.samples = 0
         self.done = threading.Event()
@@ -503,8 +505,6 @@ class Sampler:
     def sample(self):
         now = {"wired_compressed_gib": parse_vm_stat(sh("vm_stat")), "swap_gib": parse_swap(sh("sysctl", "vm.swapusage")),
                "gpu_in_use_gib": parse_ioreg(sh("ioreg", "-r", "-c", "AGXAccelerator", "-d", "1", "-w0"))}
-        if self.samples % 10 == 0 and PIDFILE.exists():
-            now["footprint_gib"] = parse_footprint(sh("footprint", "-p", PIDFILE.read_text().strip()))
         for k, v in now.items():
             if v is not None:
                 self.now[k] = v
@@ -525,9 +525,11 @@ class Sampler:
 
     def __exit__(self, *_):
         self.done.set(); self.t.join()
+        if PIDFILE.exists():
+            self.footprint_end = parse_footprint(sh("footprint", "-p", PIDFILE.read_text().strip()))
 
     def result(self):
-        return {**self.peak, "samples": self.samples}
+        return {**self.peak, "samples": self.samples, "footprint_end_gib": self.footprint_end}
 
 
 # ---------------------------------------------------------------- provenance
@@ -1241,7 +1243,9 @@ def needle(path, target):
              {"role": "user", "content": "Which of them comes last in alphabetical order? Just the code."}]
     r2 = chat(msgs, 1024, temperature=0, effort="none")
     out.update(followup_ttft_s=round(r2["ttft"], 2), followup_wall_s=round(r2["wall"], 2), followup=r2["text"][:60],
-               followup_ok=max(codes) in r2["text"], followup_cached=r2["cached"])
+               followup_ok=max(codes) in r2["text"], followup_cached=r2["cached"], followup_finish=r2["finish"],
+               followup_tokens=r2["server_tokens"], followup_reasoning=r2["reasoning"][-200:])
+    out["reasoning"] = r["reasoning"][-200:]
     emit(path, judged(out))
 
 
