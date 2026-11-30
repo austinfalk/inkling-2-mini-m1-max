@@ -315,10 +315,14 @@ def group_alive(pgid):
     return subprocess.run(["pgrep", "-g", str(pgid)], capture_output=True).returncode == 0
 
 
+FOOTPRINT_AT_STOP = {}  # the server's footprint read as stop() begins, for the Sampler that outlives it
+
+
 def stop():
     if not PIDFILE.exists():
         return
     pid = int(PIDFILE.read_text())
+    FOOTPRINT_AT_STOP["gib"] = parse_footprint(sh("footprint", "-p", str(pid)))
     try:
         os.killpg(pid, signal.SIGTERM)
     except (ProcessLookupError, PermissionError):
@@ -509,6 +513,7 @@ class Sampler:
 
     def __init__(self, on=True):
         self.on = on
+        FOOTPRINT_AT_STOP.clear()
         self.peak = dict.fromkeys(self.KEYS, 0.0)
         self.sec = dict(self.peak)
         self.footprint_end = None
@@ -550,8 +555,8 @@ class Sampler:
             return
         self.done.set(); self.t.join()
         self.sample()
-        if PIDFILE.exists():
-            self.footprint_end = parse_footprint(sh("footprint", "-p", PIDFILE.read_text().strip()))
+        self.footprint_end = (parse_footprint(sh("footprint", "-p", PIDFILE.read_text().strip())) if PIDFILE.exists()
+                              else FOOTPRINT_AT_STOP.pop("gib", None))
 
     def section(self):
         if not self.on:
