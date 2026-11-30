@@ -70,12 +70,15 @@ fi
 D=gui/$(id -u)
 L=com.llmserver.mlx-serve
 P=$HOME/Library/LaunchAgents/$L.plist
-mkdir out/window.lock 2>/dev/null || {
-	echo "another window holds bench/out/window.lock"
+# One lock for the machine, not the checkout: a window run from a worktree must block one run from main.
+LOCK=$HOME/.mlx-serve/window.lock
+mkdir -p "$HOME/.mlx-serve"
+mkdir "$LOCK" 2>/dev/null || {
+	echo "another window holds $LOCK"
 	exit 1
 }
 restore() {
-	rmdir out/window.lock
+	rmdir "$LOCK"
 	python3 bench.py stop
 	launchctl bootstrap "$D" "$P" 2>/dev/null || {
 		sleep 3

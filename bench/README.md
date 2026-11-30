@@ -158,7 +158,7 @@ do it when you plan the window), or *(not yet)*.
 
 | Rule | State |
 |---|---|
-| Stop production and run one GPU job at a time. `window.sh` holds `out/window.lock` | done |
+| Stop production and run one GPU job at a time. `window.sh` holds `~/.mlx-serve/window.lock`, one lock for every checkout | done |
 | Check every step's config, its keys and its paths before production stops | done: `bench.py check` |
 | A failed step stops the window, and production comes back | done |
 | `serve()` stops at once on an HTTP 4xx, and retries only a refused connection or a 5xx | done |
