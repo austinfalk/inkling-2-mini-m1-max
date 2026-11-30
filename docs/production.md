@@ -5,9 +5,11 @@ page. The evidence is in [findings](findings.md).
 
 ## Release
 
-r1, tagged on `013fc0d` (PR #45, merged 2026-11-29). The build folder is
-`~/.mlx-serve/builds/26.11.4-inkling2-m1-7c86e03d`: the tag, then the first
-8 hex digits of the SHA-256 of both patches joined.
+r3: the code of PR #51 (`abd7420`, merged 2026-11-30), with this page
+rewritten for it. The build folder is
+`~/.mlx-serve/builds/26.11.4-inkling2-m1-5764fa8a`: the tag, then the first
+8 hex digits of the SHA-256 of both patches joined. What each release
+changed is in [CHANGELOG.md](../CHANGELOG.md).
 
 ## Pins
 
@@ -49,51 +51,57 @@ compares each source with its pin.
 
 ## Speed
 
-Thirteen full panels of the r1 code, 2026-11-29 (ledger B rows 12, 15, 17,
-18, 19, 21, 23, 24, 26, 27 and 29, ledger A rows 74 and 75). The first seven
-ran build `dev-final5`, with the committed patch, and the `-df2` pack, with
-the same drafter.
+Five full panels of the r3 code: two on the installed build, window base-r3
+(2026-11-30 10:44 and 11:02, after an unscored warm-up), and three on build
+`dev-hoist`, window hoist1 (2026-11-30). Hoist1's first run started 33.5 s
+cold after a build, and its second ran beside a build, so the start time
+leaves out the first and decode after a long prompt leaves out the second.
 
 | Workload | Range | Median | Spread |
 |---|---|---|---|
-| Decode, greedy, short | 52.2-54.0 tok/s | 53.1 | 3% |
-| Decode, sampled at the pack's defaults, thinking off | 50.5-51.6 tok/s | 51.2 | 2% |
-| Reasoning at the default effort, six asks | 54.5-59.8 tok/s | 57.6 | 10% |
-| Reasoning at `medium`, three asks | 53.5-60.4 tok/s | 55.2 | 13% |
-| Whole-file edits, 1-4K of context | 299-331 chars/s | 323 | 11% |
-| Two requests at once | 58.5-68.2 tok/s | 67.8 | 17% |
-| Four requests at once | 72.7-83.5 tok/s | 82.4 | 15% |
-| Prompt reading at 3K | 473-548 tok/s | 547 | 16% |
-| Prompt reading at 12K | 477-535 tok/s | 533 | 12% |
-| Prompt reading at 38K | 455-479 tok/s | 478 | 5% |
-| First token of a follow-up at 3K | 0.28-0.29 s | 0.29 | 4% |
-| First token of a follow-up at 12K | 0.33 s | 0.33 | 0% |
-| First token of a follow-up at 38K | 0.47-0.48 s | 0.47 | 2% |
-| Decode after a 36K prompt | 40.6-43.1 tok/s | 41.0 | 6% |
-| Decode after a 71K prompt | 35.1-37.3 tok/s | 36.0 | 6% |
-| Start to ready | 12.3-14.3 s | 12.3 | 16% |
-| Wired memory after the panel's requests, not a peak | 37.7-38.2 GiB | 37.8 | 1% |
+| Decode, greedy, short | 54.3-55.3 tok/s | 54.9 | 2% |
+| Decode, sampled at the pack's defaults, thinking off | 52.0-53.4 tok/s | 52.9 | 3% |
+| Reasoning at the default effort, six asks | 57.0-59.2 tok/s | 58.5 | 4% |
+| Reasoning at `medium`, three asks | 54.6-61.3 tok/s | 59.2 | 12% |
+| Whole-file edits, 1-4K of context | 313-337 chars/s | 335 | 8% |
+| Two requests at once | 70.0-70.6 tok/s | 70.2 | 1% |
+| Four requests at once | 86.7-87.8 tok/s | 86.9 | 1% |
+| Prompt reading at 3K | 535-552 tok/s | 538 | 3% |
+| Prompt reading at 12K | 510-536 tok/s | 513 | 5% |
+| Prompt reading at 38K | 452-470 tok/s | 455 | 4% |
+| First token of a follow-up at 3K | 0.27-0.28 s | 0.27 | 4% |
+| First token of a follow-up at 12K | 0.32 s | 0.32 | 0% |
+| First token of a follow-up at 38K | 0.46-0.48 s | 0.46 | 4% |
+| Decode after a 36K prompt | 41.8-46.0 tok/s | 44.0 | 10% |
+| Decode after a 71K prompt | 36.4-37.3 tok/s | 37.2 | 2% |
+| Start to ready | 13.3 s | 13.3 | 0% |
+| Wired memory after the panel's requests, not a peak | 37.8-38.1 GiB | 37.9 | 1% |
 
 The spread is the highest run over the lowest, less one. The
 [keep rule](../bench/README.md#the-method) uses each metric's run-to-run
-noise instead, a standard deviation over 14 of these panels. The trades
+noise instead, a standard deviation over 14 panels of the r1 code. The trades
 r1 accepted against r0 are in [findings](findings.md#accepted-trades).
 
 ## Gates and quality
 
-Window final5, 2026-11-29 (`gates-final5.jsonl` and the `kld` step):
+Window hoist1, 2026-11-30, on the r3 code (`gates-hoist.jsonl` and the `kld`
+step), with 0 MiB written to swap at every check:
 
-- Graded follow-ups 16 of 16. OpenCode-shaped follow-ups at 3K, 12K and 38K
-  all cached, first token in 0.40, 0.43-0.44 and 0.55-1.18 s.
-- Two long conversations, 128.7K and 111.4K: cached, follow-ups in 1.02 and
-  0.87 s.
-- Three codes at 10%, 50% and 90% depth of a 128.7K and a 241.7K prompt: 3 of
-  3 each, follow-ups cached in 3.39 and 6.52 s. The cold reads took 369.1 s
-  and 914.5 s to the answer, about 349 and 264 tok/s.
+- Graded follow-ups 16 of 16. OpenCode-shaped follow-ups with a tool schema
+  at 3K, 12K and 38K all cached, first token in 0.37, 0.40-0.41 and
+  1.13-1.27 s.
+- Two long conversations, 128.7K and 111.4K: cached, follow-ups in 0.96 and
+  0.89 s.
+- Three codes at 10%, 50% and 90% depth of a 128.8K, a 241.7K and a 253.8K
+  prompt: 3 of 3 each, follow-ups cached in 1.16, 2.41 and 1.89 s. The cold
+  reads took 377.5 s, 921.2 s and 987.5 s to the first token.
+- Out-of-script count: one Cyrillic word in 23,661 sampled tokens over 20
+  answers, under the gate's bar. r1's check found 0 in 42,711
+  ([Known defects](findings.md#known-defects)).
 - Mean KLD from the release, long pass: 0.0109, top-1 94.8%, perplexity 7.263
   against the release's 7.259. Short pass: 0.0092, top-1 96.0%
   ([The pack](findings.md#the-pack)).
-- Refusals: not run on r1. On r0's engine the pack declined none of 12.
+- Refusals: not run since r0. On r0's engine the pack declined none of 12.
 
 ## Distance to the goal
 
@@ -107,6 +115,7 @@ it is where the open levers come from.
 | Read bandwidth | about 365 GB/s: MLX's `sum` over 2-4 GB read 357-369 | measured 2026-11-29, `bench/out/decode/results/bw-20261129-2208.json` |
 | Floor for a plain step | 11.0 ms | inferred |
 | Ceiling at one token a step | 91 tok/s | inferred |
+| Plain step on r3 | 18.8 ms at each of three starts, 53.2 tok/s | measured, the server's `[rounds]` line, window base-r3 `logs/control.log` |
 | Plain step on r1 | 19.1-19.4 ms, median 19.3, 51.8 tok/s | measured, the server's `[rounds]` line at each start, ledger B `logs/control.log` and `logs/f5-ctl.log` |
 | Plain step on r0 | 18.6-18.8 ms | measured, `[spec-stats]` `plain_ms`, `bench/out/PLAN.md` 2026-11-28 15:09 |
 | Experts (`ups`, `downs`) | 8.73 ms for 1.84 GB, about 211 GB/s, against 5.0 ms at full bandwidth | measured, Metal System Trace of r1, 2026-11-29, `bench/out/decode/results/SUMMARY.md` |
@@ -114,8 +123,8 @@ it is where the open levers come from.
 | Output projection (`oproj`) | 1.84 ms for about 0.36 GB, against 1.0 ms | measured, the same trace; the patch narrows it |
 | Everything else | about 0.65 ms of kernels and 0.54 ms idle | measured, the same trace |
 
-**The current gap.** The plain step runs at 57% of the bandwidth floor, and
-greedy decode at 53.1 against 91 tok/s. The step is kernel-bound: the GPU is
+**The current gap.** The plain step runs at 59% of the bandwidth floor, and
+greedy decode at 54.9 against 91 tok/s. The step is kernel-bound: the GPU is
 busy 96.6% of a served window. The largest terms are the experts, 3.7 ms over
 their floor, and the trunk's matrix-vector products, 3.0 ms over theirs in
 the trace. In isolation the trunk's 121 launches take 5.0 ms, their bytes at

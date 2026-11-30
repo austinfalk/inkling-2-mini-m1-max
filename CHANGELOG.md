@@ -3,18 +3,32 @@
 One entry for each [release](docs/improving.md#cutting-a-release), newest
 first. Each entry is the release's notes on GitHub.
 
-## r3 (draft)
+## r3, 2026-11-30
 
-Not yet released: cut after `verify.sh` passes on the merged build.
+Code from PR #51 (`abd7420`), tagged on this entry's docs merge. r2 with a
+seventh part in the speed patch: the experts' FP4 (E2M1) decode takes one
+shift a field. Byte-identical output.
 
-- **Change:** the speed patch's seventh part, an FP4 expert decode with one
-  shift a field. Byte-identical output.
-- **Patches:** `inkling2-m1.patch` unchanged. `inkling2-m1-speed.patch`,
-  SHA-256 `e1b175ea546f0a9cee92ea5605fa095002a83899224296a3912379a7cd6ae44e`.
-- **Speed:** a plain step about 1.3% shorter than r2; decode rows point the
-  same way inside their noise
-  ([findings](docs/findings.md#this-repos-patch)).
-- **Quality:** gates passed; KLD 0.0092 short and 0.0109 long, as r2.
+- **Build:** `26.11.4-inkling2-m1-5764fa8a`, from mlx-serve `v26.11.4`
+  (`45df50e9adf7975bf31ee198c7440ec511c6162e`).
+- **Patches:** `inkling2-m1.patch` unchanged, SHA-256
+  `21f06b14df4fa85a276bd4ff7ab7f138f83d6591ffdd80298fb0275371657ee9`.
+  `inkling2-m1-speed.patch`, seven parts, SHA-256
+  `e1b175ea546f0a9cee92ea5605fa095002a83899224296a3912379a7cd6ae44e`.
+- **Model:** r2's pack and drafter.
+- **Flags:** r2's.
+- **Speed:** greedy 54.3-55.3 tok/s, sampled 52.0-53.4, default effort
+  57.0-59.2 over 5 panels: two on the installed build (window base-r3) and
+  three of the same code (build `dev-hoist`, window hoist1). A plain step
+  takes 18.8 ms against r1's 19.3 ms. The FP4 decode took about 1.3% off a
+  plain step against r2; decode rows point the same way inside their noise.
+  The A/B is in
+  [findings](docs/findings.md#this-repos-patch).
+- **Quality:** gates passed, needles to 255K; KLD 0.0092 short and 0.0109
+  long from the release, as r2. `verify.sh` passed on the installed build.
+- **Accepted trades:** none beyond r1's.
+- **Known issues:** as r1. The out-of-script count found one Cyrillic word
+  in 23,661 sampled tokens, under the gate's bar.
 
 ## r2, 2026-11-30
 
