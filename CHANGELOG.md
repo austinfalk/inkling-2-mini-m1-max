@@ -22,9 +22,10 @@ DFlash 2 drafter inside the pack, and `--warmup-full`.
 - **Quality:** gates passed, KLD 0.0109 from the release. Refusals not rerun.
 - **Accepted trades:** sampled decode 1.0-3.4% slower than r0, a plain step
   about 3% longer, and 12.3-14.3 s to start against 2.2-4.3 s.
-- **Known issues:** about 1.2% of sampled drafting positions emit a random
-  token, fixed after the pin by upstream
-  [#1350](https://github.com/ddalcu/mlx-serve/pull/1350).
+- **Known issues:** upstream's sampler bug
+  ([#1350](https://github.com/ddalcu/mlx-serve/pull/1350)) was checked on
+  2026-11-29 and does not show here: 0 out-of-script tokens in 42,711 sampled
+  tokens, where its stated rate gives about 181.
 
 ## r0, 2026-11-27
 

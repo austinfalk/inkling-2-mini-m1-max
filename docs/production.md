@@ -119,38 +119,33 @@ than one token, so 85 tok/s is not the limit
 
 ## Open levers
 
-Fix output defects first. The rest are ranked by the gap each addresses
+Fix output defects first. The levers are ranked by the gap each addresses
 times the chance it closes. The estimates are guesses until measured.
 
-1. **Upstream [#1350](https://github.com/ddalcu/mlx-serve/pull/1350), the
-   sampler fix** ([Known defects](findings.md#known-defects)), in test in
-   window sampler (2026-11-29) with a count of random tokens.
-2. **Find what in 26.11.4 costs about 0.5 ms a plain step** against r0
+1. **Find what in 26.11.4 costs about 0.5 ms a plain step** against r0
    ([Accepted trades](findings.md#accepted-trades)).
-3. **Attribute the 12.7 ms outside the experts** with `decode-fwd-ubench` in
+2. **Attribute the 12.7 ms outside the experts** with `decode-fwd-ubench` in
    Metal System Trace. Candidates are joined gate down-projections and split-K
    small matrix-vector kernels. Estimate: 5-10% of a plain step.
-4. **MLX's `qmv_mma` at 2 rows and at 9-16 rows**, where verified rows cost
+3. **MLX's `qmv_mma` at 2 rows and at 9-16 rows**, where verified rows cost
    most ([the row costs](findings.md#how-close-to-the-limit)). Estimate:
    8-12% faster edits, 1-2% faster decode, at low cost.
-5. **The drafter's round cost.** A pruned-vocabulary head for DFlash 2's
+4. **The drafter's round cost.** A pruned-vocabulary head for DFlash 2's
    block rows, and no greedy sync in `adoptDrafted` (`plugin.zig`).
    Estimate: 2-4% faster reasoning.
-6. **A confidence cut on sampled blocks.** `draftsToVerify` (`plugin.zig`)
+5. **A confidence cut on sampled blocks.** `draftsToVerify` (`plugin.zig`)
    verifies the full width when no calibration exists. Estimate: 2-4% faster
    sampled decode. It needs a proof that the output distribution stays exact.
-7. **Decode at depth.** Precompute per key in the arithmetic-bound KV read,
+6. **Decode at depth.** Precompute per key in the arithmetic-bound KV read,
    and time the round costs at more than one depth. Estimate: 5-12% deep, at
    high cost.
-8. **Upstream since the pin.** The other commits since `45df50e9` are not
+7. **Upstream since the pin.** The other commits since `45df50e9` are not
    reviewed.
-9. **megakernel-zoo's engine**, ported to groups of at most 512 threads.
-10. **A 6-bit head.** It reads 0.13 GB less a step but changes the output.
+8. **megakernel-zoo's engine**, ported to groups of at most 512 threads.
+9. **A 6-bit head.** It reads 0.13 GB less a step but changes the output.
 
 ## Known issues
 
-- About 1.2% of sampled drafting positions emit a random token, fixed after
-  the pin ([Known defects](findings.md#known-defects)).
 - One whole-file edit, a rename in `verify.sh`, is exact on 9 to 13 of 16
   tries at effort `none` ([Known defects](findings.md#known-defects)).
 - A prefix-cache match more than 2,048 tokens behind a cached conversation's

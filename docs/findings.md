@@ -333,14 +333,6 @@ an after-restart check pass with measured memory headroom.
 
 ## Known defects
 
-- **Random tokens in sampled drafting.** Upstream's keyed sampler can round a
-  Gumbel uniform to 1.0, so about 1.2% of sampled drafting positions emit a
-  uniformly random token *(sourced: upstream
-  [#1350](https://github.com/ddalcu/mlx-serve/pull/1350) and
-  [#1355](https://github.com/ddalcu/mlx-serve/issues/1355))*, such as
-  Cyrillic or CJK fragments in code that then fail tool calls. Agent clients
-  send sampled requests. The fix (`6f88b241`) merged on 2026-11-29 after the
-  pin, and production lacks it until the patch carries it or a release ships.
 - **One edit loses its quotes.** Renaming a function in `verify.sh`, the model
   puts a backslash before each double quote of an awk program inside `$(...)`.
   Every pack and build tried was exact on 9 to 13 of 16 tries at effort
@@ -351,6 +343,7 @@ an after-restart check pass with measured memory headroom.
 
 | Change | Result | Source | Reopen if |
 |---|---|---|---|
+| Carry upstream's sampler fix ([#1350](https://github.com/ddalcu/mlx-serve/pull/1350)) | No random tokens to fix: 0 out-of-script tokens in 42,711 sampled tokens at the default effort, where the bug's stated 1.2% rate gives about 181 (35.7% of the vocabulary is out-of-script). The fix build was neutral on speed, with the same KLD and gates | odd-control and odd-sampler, window sampler, bench/out/2026-11-29 | The odd gate counts out-of-script tokens on a build |
 | `--kv-quant 4` | 4% faster short, 9% at 71K, 0.02 KLD from the release | 2026-11-27, raw data not kept | A lossy trade is wanted for long context |
 | Prefill chunk 8192 | Read as fast to 38K, then ran out of GPU memory at 71K and 111K | chunk8k, ledger B rows 15-17 | Memory is sampled at 1 Hz and admission bills the larger chunk |
 | Prefill chunk 2048 | 8-10% slower reading at 3K and 12K, a 38K follow-up missed | 2026-11-26, raw data not kept | Deep prefill needs it |

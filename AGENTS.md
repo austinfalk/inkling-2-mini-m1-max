@@ -77,8 +77,9 @@ Each names its check. Until a check exists, do it by hand.
 - **A cold first run.** A window's first scored run reads prompts slower.
   Run one extra control first and discard it.
 - **A fix with no direct check of its claim.** The sampler fix's window
-  checked only speed and greedy output until a count of random tokens was
-  added. Observe what the candidate claims to change in every window.
+  checked only speed and greedy output. A count of random tokens, added
+  late, showed the bug absent here, so the fix was not carried. Observe what
+  the candidate claims to change in every window.
 - **No drafter.** A window was void because DFlash 2 never loaded. Read the
   server log for the drafter and its round timing. Check: `bench.py` fails a
   run with drafting off *(not yet)*.
