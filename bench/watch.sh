@@ -43,8 +43,24 @@ hf_line() {  # REPO PINNED-REVISION
 	got=$(hf "$1" sha)
 	line "$1" "$2" "${got%% *}" "${got#* }"
 }
+files_line() {  # REPO PINNED-REVISION LIST: how many of LIST's files differ between the pin and main
+	n=$(for rev in "$2" main; do
+		curl -fsS -m 30 "https://huggingface.co/api/models/$1/revision/$rev?blobs=true" 2>/dev/null | python3 -c '
+import json, sys
+want = {l.split()[2] for l in open(sys.argv[1]) if l.strip() and not l.startswith("#")}
+for e in json.load(sys.stdin)["siblings"]:
+    if e["rfilename"] in want:
+        print(e["rfilename"], (e.get("lfs") or {}).get("sha256") or e.get("blobId"))
+' "$3" 2>/dev/null | sort
+	done | sort | uniq -u | awk '{print $1}' | sort -u | wc -l | tr -d ' ')
+	got=$(awk '!/^#/ && NF {n++} END {print n}' "$3")
+	printf '%s%-34s %s of %s downloaded files changed\n' "$([ "$n" = 0 ] && echo '    ' || echo 'NEW ')" "  its files" "$n" "$got"
+}
+# A new revision counts only if a file 1-install.sh downloads changed.
 hf_line "$LLM_SOURCE_REPO" "$LLM_SOURCE_REVISION"
+files_line "$LLM_SOURCE_REPO" "$LLM_SOURCE_REVISION" "$R/config/model-source.sha256"
 hf_line "$LLM_DRAFT_REPO" "$LLM_DRAFT_REVISION"
+files_line "$LLM_DRAFT_REPO" "$LLM_DRAFT_REVISION" "$R/config/draft-source.sha256"
 hf_line "$LLM_ADAPTER_REPO" "$LLM_ADAPTER_REVISION"
 # A new AtomicChat revision counts only if the LoRA file itself changed.
 lora=$(awk '!/^#/ {print $1; exit}' "$R/config/adapter-source.sha256")
