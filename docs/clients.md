@@ -147,7 +147,8 @@ Why each setting is there:
   `summary` and `compaction` agents use, so the config pins each one.
 - `capabilities.reasoning` gives a variant for each effort word in Inkling's
   template, sent as `reasoning_effort`. With none chosen, Inkling's default
-  `high` applies ([reasoning effort](findings.md#reasoning-effort)). For a
+  `high` applies from r5; r4 and earlier render the level of `none`
+  ([reasoning effort](findings.md#reasoning-effort)). For a
   quicker answer, press **Ctrl+T** in the TUI, or run
   `opencode run --model tailnet/Inkling-2-Mini-Uncensored-8bit#medium`.
 - `chunkTimeout`: OpenCode gives up on a stream after 15 minutes without a

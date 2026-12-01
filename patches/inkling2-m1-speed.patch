@@ -63,6 +63,19 @@ index 8e9f7e5..6520599 100644
 +  else { m = w >> 3; s = w; }
 +  return float2(as_type<half2>((m & 0x0E000E00u) | (s & 0x80008000u)));
  }
+diff --git c/src/plugins/inkling2/config.zig i/src/plugins/inkling2/config.zig
+index 1831100..a9659db 100644
+--- c/src/plugins/inkling2/config.zig
++++ i/src/plugins/inkling2/config.zig
+@@ -497,6 +497,8 @@ pub fn parse(dir: *const abi.PackDir, config_json: abi.Str, settings_json: abi.S
+         p.spec.native_block = d.block;
+     };
+     if (c.vision != null) p.placeholder_ids.image = int(field(root, "image_token_id")) orelse 200054;
++    // The release thinks unless asked not to: its template's effort defaults to high (0.9).
++    p.chat.thinking_default = .on;
+     const s = &p.shell;
+     s.* = .{
+         .vocab_size = c.unpadded_vocab_size,
 diff --git c/src/plugins/inkling2/contract.zig i/src/plugins/inkling2/contract.zig
 index a869b63..b32443b 100644
 --- c/src/plugins/inkling2/contract.zig
