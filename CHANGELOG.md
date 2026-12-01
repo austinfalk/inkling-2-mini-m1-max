@@ -3,6 +3,20 @@
 One entry for each [release](docs/improving.md#cutting-a-release), newest
 first. Each entry is the release's notes on GitHub.
 
+## r4 (draft)
+
+Not yet released: cut after `verify.sh` passes on the merged build.
+
+- **Change:** the speed patch's eighth part. The fused verify reads at most 8
+  query rows a launch, with the rest in further chunks of the same launch.
+  Byte-identical output.
+- **Patches:** `inkling2-m1.patch` unchanged. `inkling2-m1-speed.patch`,
+  SHA-256 `100603a9f395774a5a76f948891df9c1d2482f88aee2066a154471824639200c`.
+- **Speed:** edits about 9-11% faster than r3. Other workloads unchanged
+  within their noise ([findings](docs/findings.md#this-repos-patch)).
+- **Quality:** gates passed, needles to 255K; KLD 0.0092 short and 0.0109
+  long, as r3.
+
 ## r3, 2026-11-30
 
 Code from PR #51 (`abd7420`), tagged on this entry's docs merge. r2 with a

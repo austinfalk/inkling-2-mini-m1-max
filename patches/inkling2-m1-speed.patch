@@ -1,5 +1,25 @@
+diff --git c/src/env.zig i/src/env.zig
+index 84bc222..3805aa5 100644
+--- c/src/env.zig
++++ i/src/env.zig
+@@ -341,6 +341,7 @@ pub const vars = struct {
+     pub const MLX_SERVE_INKLING2_FUSED: Var = .{ .kind = .kill, .type = .flag, .default = "on", .owner = "plugins/inkling2", .since = "26.11.4", .doc = "Inkling 2 one-row step kernels (=0: the op chain)" };
+     pub const MLX_SERVE_INKLING2_PREFILL_FP4: Var = .{ .kind = .kill, .type = .flag, .default = "on", .owner = "plugins/inkling2", .since = "26.11.4", .doc = "Inkling 2 native FP16 NVFP4 prefill expert GEMM on non-NAX GPUs (=0: MLX gather_qmm)" };
+     pub const MLX_SERVE_INKLING2_TREE: Var = .{ .kind = .kill, .type = .flag, .default = "on", .owner = "plugins/inkling2", .since = "26.11.4", .doc = "Inkling 2 DFlash2 GPU draft tree and fused accept (=0: chain verify)" };
++    pub const MLX_SERVE_INKLING2_VERIFY_QROWS: Var = .{ .kind = .tuning, .type = .int, .default = "8", .owner = "plugins/inkling2", .since = "unreleased", .doc = "most query rows one fused verify launch reads, the rest in further chunks, rounded down to whole MMA tiles (0: one wide launch)" };
+     pub const MLX_SERVE_CUDA_QMV_TC: Var = .{ .kind = .kill, .type = .flag, .default = "on where measured (sm_120)", .owner = "sdk/blocks/qmm", .since = "26.10.3", .doc = "CUDA tensor-core 4-bit GEMV for 2..8 rows" };
+     pub const MLX_SERVE_DSV41_ATTN_F16: Var = .{ .kind = .kill, .type = .flag, .default = "on", .owner = "plugins/deepseek_v41", .since = "26.10.3", .doc = "DeepSeek-V4.1 f16 attention (=0: f32)" };
+     pub const MLX_SERVE_DSV41_CED: Var = .{ .kind = .kill, .type = .flag, .default = "on", .owner = "plugins/deepseek_v41", .since = "26.10.3", .doc = "DeepSeek-V4.1 CED prefill chunks (=0: full forward)" };
+@@ -363,6 +364,7 @@ pub const vars = struct {
+     pub const DECODE_FWD_UBENCH_KV: Var = .{ .kind = .diag, .type = .int, .default = "0", .owner = "engines/mlx", .since = "26.8.11", .doc = "KV tokens prefilled before the forward ubench" };
+     pub const DECODE_FWD_UBENCH_S: Var = .{ .kind = .diag, .type = .int, .default = "1", .owner = "engines/mlx", .since = "26.8.11", .doc = "rows per forward in the ubench" };
+     pub const DECODE_FWD_UBENCH_TREE: Var = .{ .kind = .diag, .type = .flag, .default = "off", .owner = "engines/mlx", .since = "26.10.1", .doc = "16-row ubench forwards as a spec tree" };
++    pub const INKLING2_VERIFY_CHECK: Var = .{ .kind = .diag, .type = .flag, .default = "off", .owner = "plugins/inkling2", .since = "unreleased", .doc = "every chunked fused verify against the one wide launch, bit for bit, in the visit" };
+     pub const DECODE_GRAPH_DUMP: Var = .{ .kind = .diag, .type = .text, .default = "unset", .owner = "engines/mlx", .since = "26.9.6", .doc = "path: print one decode forward's lazy graph" };
+     pub const DECODE_PROFILE: Var = .{ .kind = .diag, .type = .flag, .default = "off", .owner = "engines/mlx/diag", .since = "26.7.10", .doc = "per-layer decode profile (syncs every layer)" };
+     pub const DFLASH_TRACE: Var = .{ .kind = .diag, .type = .flag, .default = "off", .owner = "engines/mlx/spec/mtp", .since = "26.8.5", .doc = "DFlash per-round trace (exactly 1)" };
 diff --git c/src/kernels/digests.txt i/src/kernels/digests.txt
-index 9aca91c..d8c5136 100644
+index 9aca91c..a1da0ec 100644
 --- c/src/kernels/digests.txt
 +++ i/src/kernels/digests.txt
 @@ -121,7 +121,7 @@ c6b95bfd6b133eae7064dc5ddd0163dbc3a358d168220890463c2ce005d51509  kernels/moe/mo
@@ -22,7 +42,7 @@ index 9aca91c..d8c5136 100644
  df9489535f617dd857ff5efd7d334dda208544dc5b00d50688f9dfa0296b1d1c  plugins/inkling2/kernels/qkv_ink2.metal
  06c2c69d0485a2663b1b9830ed6633463c185cedda8c30d2b62adbaa8019444b  plugins/inkling2/kernels/qkv_ink2_merge.metal
 -15f01ef95b06dc8f9e2d49f5d031ae1736c9676d5219106ba50b689c6a998458  plugins/inkling2/kernels/qkv_ink2_verify.metal
-+ad4ba3405f27149d998204272ddf4efb072d560ec6a0b7dd5bdb55adcd5de83d  plugins/inkling2/kernels/qkv_ink2_verify.metal
++2db4d20d1ccb3ae1a4289fe9fafa68f504ee94306e5e9d006edfccb802ee91ce  plugins/inkling2/kernels/qkv_ink2_verify.metal
  a6d70e00bdc218f9a20b8fd9e410f079b84d9c07c27ccbf51fc51e95ca5002f3  plugins/inkling2/kernels/qkv_ink2_verify_merge.metal
  58257acc71f070a5c08eadac15135e438cc26f0a3ebc35ce56c859e2895c6a9b  plugins/inkling2/kernels/relattn.metal
  392e291b02a3abd9a85d9bee531d702c980662c1317ff0650b997d644f96026d  plugins/inkling2/kernels/relattn_nax.metal
@@ -66,10 +86,18 @@ index a869b63..b32443b 100644
      }
  
 diff --git c/src/plugins/inkling2/kernels.zig i/src/plugins/inkling2/kernels.zig
-index 7d39ab1..5f47447 100644
+index 7d39ab1..4c29dd2 100644
 --- c/src/plugins/inkling2/kernels.zig
 +++ i/src/plugins/inkling2/kernels.zig
-@@ -75,6 +75,12 @@ const lanes_header = "template <typename T> struct msv_ink2_el { typedef half ty
+@@ -13,6 +13,7 @@ const block = @import("../../sdk/bases/block.zig");
+ const kv = @import("../../sdk/bases/kv.zig");
+ const abi = @import("../../abi/plugin.zig");
+ const sdk_host = @import("../../sdk/host.zig");
++const log = @import("../../sdk/util/log.zig");
+ const band = @import("../../sdk/bases/blocks/sliding.zig");
+ const slot_state = @import("../../sdk/bases/blocks/state.zig");
+ const sdpaSinks = @import("../../sdk/bases/blocks/decoder_attention.zig").sdpaSinks;
+@@ -75,6 +76,12 @@ const lanes_header = "template <typename T> struct msv_ink2_el { typedef half ty
  /// ranks its row's picks: fewer, wider ones rank fewer times).
  const bank_rows: c_int = 1;
  const bank_groups: c_int = 8;
@@ -82,7 +110,7 @@ index 7d39ab1..5f47447 100644
  
  pub var pre_kernel: Kernel = .{ .name = "msv_inkling2_pre", .ins = &.{ "HIN", "BLK", "QY", "NW0", "NW1", "NW2", "BANK", "BPART", "MQ", "PR" }, .outs = &.{ "X", "NORMED", "A", "MSGO", "BOTH" }, .source = kernelSource("plugins/inkling2/kernels/pre.metal") };
  pub var prep_kernel: Kernel = .{ .name = "msv_inkling2_prep", .ins = &.{ "QP", "GP", "RP", "KP", "VP", "KDY", "VDY", "ST", "KW", "VW", "QS", "RS", "RJ", "PR", "PARENT" }, .outs = &.{ "Q", "GATE", "K", "V", "BIAS", "REL" }, .source = kernelSource("plugins/inkling2/kernels/prep.metal") };
-@@ -525,9 +531,11 @@ pub fn oGated(g: *Graph, o: *const layers.Linear, att: Array, gate_sigmoid: Arra
+@@ -525,9 +532,11 @@ pub fn oGated(g: *Graph, o: *const layers.Linear, att: Array, gate_sigmoid: Arra
      const f = oFormat(o, dt) orelse return error.Inkling2OutputLayout;
      const n = ops.shape(o.w)[0];
      const affine = f.fmt == 3;
@@ -95,7 +123,7 @@ index 7d39ab1..5f47447 100644
      });
      return y[0];
  }
-@@ -1225,6 +1233,12 @@ pub fn commitPath(c: *block.Ctx, cfg: *const Config, opens: []const Open, path:
+@@ -1225,6 +1234,12 @@ pub fn commitPath(c: *block.Ctx, cfg: *const Config, opens: []const Open, path:
      }
  }
  
@@ -108,7 +136,7 @@ index 7d39ab1..5f47447 100644
  /// Fused Q4/Q8 KV attention for S=1 decode (zero KV dequantization, optional fused sigmoid output gate).
  fn qkvInk2(g: *Graph, q: Array, dv: anytype, scale: f32, c_attn_scale: Array, bias: Array, sinks: Array, out_gate: ?Array) !Array {
      const qsh = ops.shape(q);
-@@ -1235,7 +1249,7 @@ fn qkvInk2(g: *Graph, q: Array, dv: anytype, scale: f32, c_attn_scale: Array, bi
+@@ -1235,7 +1250,7 @@ fn qkvInk2(g: *Graph, q: Array, dv: anytype, scale: f32, c_attn_scale: Array, bi
      const t_k = ksh[2];
      const gqa = @divExact(h_q, h_kv);
      const dt = ops.dtype(q);
@@ -117,7 +145,106 @@ index 7d39ab1..5f47447 100644
      const scl = if (c_attn_scale.ctx != null and ops.shape(c_attn_scale).len >= 1) c_attn_scale else try g.fromSlice(f32, &.{scale}, &.{1});
      const tk = try g.fromSlice(i32, &.{t_k}, &.{1});
      const parts = try launchGrid(
-@@ -1311,7 +1325,7 @@ fn qkvInk2Verify(g: *Graph, L: *const Layer, w: *const Body, p: *const Prep, sin
+@@ -1293,7 +1308,97 @@ fn qkvInk2(g: *Graph, q: Array, dv: anytype, scale: f32, c_attn_scale: Array, bi
+     return g.reshape(merged[0], &.{ 1, h_q, 1, hd });
+ }
+ 
+-/// Fused Q4/Q8 KV attention for S=2..8 single-slot verify (chain or tree, zero KV dequantization, zero Q transpose).
++/// What one fused verify launch reads: everything but the query rows it covers, which `verifyParts` templates.
++const VerifyArgs = struct {
++    ins: []const Array,
++    dt: Dtype,
++    bits: c_int,
++    group: c_int,
++    hd: c_int,
++    gqa: c_int,
++    h_q: c_int,
++    h_kv: c_int,
++    rel_r: c_int,
++    window: c_int,
++    s: c_int,
++    global: bool,
++    tree: bool,
++    nsplit: c_int,
++};
++
++/// The most query rows one fused verify launch reads, so its 8x8 MMA tile count (`ceil(QROWS * GQA / 8)`) stays
++/// where the kernel still holds its accumulators in registers and under 16 KB of threadgroup memory. A cap of 0 or
++/// one at or over `s` is one wide launch.
++///
++/// A chunk holds WHOLE tiles, so the cap rounds down to a multiple of `8 / gcd(8, GQA)` query rows. A chunk that
++/// split a tile would hand the online softmax another set of rows to decide its rescale on (`simd_any` runs over
++/// the tile), and its sums would land a few last bits from the wide launch's. `GQA` 3 leaves 8 as the only width,
++/// so 9 rows go 8 + 1: the tail chunk's two empty tiles are masked off and write nothing.
++fn verifyQRows(s: c_int, gqa: c_int) c_int {
++    const cap = env.int(.MLX_SERVE_INKLING2_VERIFY_QROWS, c_int, 8);
++    if (cap <= 0 or cap >= s) return s;
++    const tile: c_int = @intCast(@divExact(8, std.math.gcd(8, @as(u32, @intCast(gqa)))));
++    const q = @divTrunc(cap, tile) * tile;
++    return if (q > 0) q else s;
++}
++
++/// One verify launch of `qrows` query rows a chunk: the grid's z carries `ceil(s / qrows)` chunks beside the Tk
++/// splits, and every chunk writes its own rows of the same three partial arrays, so the merge is unchanged.
++fn verifyParts(g: *Graph, a: VerifyArgs, qrows: c_int) ![3]Array {
++    const nchunk = @divTrunc(a.s + qrows - 1, qrows);
++    return launchGrid(
++        g,
++        &qkv_ink2_verify_kernel,
++        a.ins,
++        3,
++        .{
++            .{ .shape = &.{ a.s * a.h_q, a.nsplit }, .dtype = .float32 },
++            .{ .shape = &.{ a.s * a.h_q, a.nsplit }, .dtype = .float32 },
++            .{ .shape = &.{ a.s * a.h_q, a.nsplit, a.hd }, .dtype = .float32 },
++        },
++        .{ 128, a.h_kv, a.nsplit * nchunk },
++        .{ 128, 1, 1 },
++        &.{
++            .{ "T", .{ .dtype = a.dt } },
++            .{ "BITS", .{ .int = a.bits } },
++            .{ "GS", .{ .int = a.group } },
++            .{ "DK", .{ .int = a.hd } },
++            .{ "DV", .{ .int = a.hd } },
++            .{ "GQA", .{ .int = a.gqa } },
++            .{ "HQ", .{ .int = a.h_q } },
++            .{ "R", .{ .int = a.rel_r } },
++            .{ "WINDOW", .{ .int = a.window } },
++            .{ "SROWS", .{ .int = a.s } },
++            .{ "QROWS", .{ .int = qrows } },
++            .{ "GLOBAL", .{ .int = @intFromBool(a.global) } },
++            .{ "TREE", .{ .int = @intFromBool(a.tree) } },
++        },
++    );
++}
++
++var verify_checked: u64 = 0;
++var verify_bad: u64 = 0;
++
++/// `inkling2-verify-check`: the chunked launch's three partial arrays against the one wide launch's, bit for bit,
++/// on every verify the server runs. It evaluates both inside the visit, so it is a correctness arm, never a timed one.
++fn verifyCheck(g: *Graph, got: [3]Array, want: [3]Array, s: c_int, qrows: c_int) void {
++    var same = true;
++    for (got, want, [_][]const u8{ "m_out", "l_out", "o_out" }) |a, b, name| {
++        const eq = g.call(mlx.mlx_array_equal, .{ a, b, false }) catch return;
++        ops.eval(eq) catch return;
++        var ok = false;
++        mlx.check(mlx.mlx_array_item_bool(&ok, eq)) catch return;
++        if (ok) continue;
++        same = false;
++        log.warn("[verify-chunk] {s} differs: {d} rows in chunks of {d}\n", .{ name, s, qrows });
++    }
++    verify_checked += 1;
++    if (!same) verify_bad += 1;
++    if (verify_checked % 256 == 0)
++        log.info("[verify-chunk] {d} verifies compared, {d} differ\n", .{ verify_checked, verify_bad });
++}
++
++/// Fused Q4/Q8 KV attention for S=2..16 single-slot verify (chain or tree, zero KV dequantization, zero Q transpose).
+ fn qkvInk2Verify(g: *Graph, L: *const Layer, w: *const Body, p: *const Prep, sinks: Array, dv: anytype, from: c_int, rows: c_int, offset: c_int, s: c_int, tree_meta: ?Array) !Array {
+     const cfg = &w.cfg;
+     const dt = ops.dtype(p.q);
+@@ -1311,37 +1416,29 @@ fn qkvInk2Verify(g: *Graph, L: *const Layer, w: *const Body, p: *const Prep, sin
      const vq = if (from > 0) try g.sliceAxis(dv.v_triple_q, 2, from, rows) else dv.v_triple_q;
      const vsc = if (from > 0) try g.sliceAxis(dv.v_triple_scales, 2, from, rows) else dv.v_triple_scales;
      const vbi = if (from > 0) try g.sliceAxis(dv.v_triple_biases, 2, from, rows) else dv.v_triple_biases;
@@ -126,7 +253,56 @@ index 7d39ab1..5f47447 100644
      const params = if (w.consts.rel_params.ctx != null) w.consts.rel_params else try g.fromSlice(f32, &.{ 1.0 / @sqrt(@as(f32, @floatFromInt(hd))), cfg.log_alpha }, &.{2});
      const sizes = try g.fromSlice(i32, &.{ t_k, offset, @intCast(cfg.log_n_floor) }, &.{3});
      const tmeta = tree_meta orelse (if (w.consts.zero_tmeta.ctx != null) w.consts.zero_tmeta else try g.zeros(&.{ 1, 2 }, .int32));
-@@ -1416,7 +1430,7 @@ fn attendOpen(c: *block.Ctx, L: *const Layer, w: *const Body, p: *const Prep, si
+-    const parts = try launchGrid(
+-        g,
+-        &qkv_ink2_verify_kernel,
+-        &.{ p.q, kq, ksc, kbi, vq, vsc, vbi, p.k, p.v, params, sizes, rel_c, tmeta },
+-        3,
+-        .{
+-            .{ .shape = &.{ s * h_q, nsplit }, .dtype = .float32 },
+-            .{ .shape = &.{ s * h_q, nsplit }, .dtype = .float32 },
+-            .{ .shape = &.{ s * h_q, nsplit, hd }, .dtype = .float32 },
+-        },
+-        .{ 128, h_kv, nsplit },
+-        .{ 128, 1, 1 },
+-        &.{
+-            .{ "T", .{ .dtype = dt } },
+-            .{ "BITS", .{ .int = @intCast(dv.bits) } },
+-            .{ "GS", .{ .int = @intCast(dv.group_size) } },
+-            .{ "DK", .{ .int = hd } },
+-            .{ "DV", .{ .int = hd } },
+-            .{ "GQA", .{ .int = gqa } },
+-            .{ "HQ", .{ .int = h_q } },
+-            .{ "R", .{ .int = ops.shape(rel_c)[3] } },
+-            .{ "WINDOW", .{ .int = window } },
+-            .{ "SROWS", .{ .int = s } },
+-            .{ "GLOBAL", .{ .int = @intFromBool(L.global) } },
+-            .{ "TREE", .{ .int = @intFromBool(tree_meta != null) } },
+-        },
+-    );
++    const args: VerifyArgs = .{
++        .ins = &.{ p.q, kq, ksc, kbi, vq, vsc, vbi, p.k, p.v, params, sizes, rel_c, tmeta },
++        .dt = dt,
++        .bits = @intCast(dv.bits),
++        .group = @intCast(dv.group_size),
++        .hd = hd,
++        .gqa = gqa,
++        .h_q = h_q,
++        .h_kv = h_kv,
++        .rel_r = ops.shape(rel_c)[3],
++        .window = window,
++        .s = s,
++        .global = L.global,
++        .tree = tree_meta != null,
++        .nsplit = nsplit,
++    };
++    const qrows = verifyQRows(s, gqa);
++    const parts = try verifyParts(g, args, qrows);
++    if (qrows != s and env.on(.INKLING2_VERIFY_CHECK)) verifyCheck(g, parts, try verifyParts(g, args, s), s, qrows);
+     const merged = try launchGrid(
+         g,
+         &qkv_ink2_verify_merge_kernel,
+@@ -1416,7 +1513,7 @@ fn attendOpen(c: *block.Ctx, L: *const Layer, w: *const Body, p: *const Prep, si
          // Single-slot Q4/Q8 KV verify (chain or tree): read quantized triple directly, avoiding full KV dequantization.
          if (n == 1) {
              const dt = ops.dtype(p.q);
@@ -207,17 +383,78 @@ index 8c9af56..7f23b1a 100644
 +  if (lane == 0) Y[n0 + r] = T(v);
 +}
 diff --git c/src/plugins/inkling2/kernels/qkv_ink2_verify.metal i/src/plugins/inkling2/kernels/qkv_ink2_verify.metal
-index 9bcedc4..d7fa168 100644
+index 9bcedc4..7fdd551 100644
 --- c/src/plugins/inkling2/kernels/qkv_ink2_verify.metal
 +++ i/src/plugins/inkling2/kernels/qkv_ink2_verify.metal
-@@ -1,5 +1,5 @@
+@@ -1,12 +1,23 @@
  #define UNR _Pragma("clang loop unroll(full)")
 -// Inkling 2 verify (S = 2..8 rows, chain OR tree) directly over Q4/Q8 KV cache + S tiny candidate rows (k_new, v_new).
 +// Inkling 2 verify (S = 2..16 rows, chain OR tree) directly over Q4/Q8 KV cache + S tiny candidate rows (k_new, v_new).
  // Zero KV dequantization, zero concat copy, zero Q transpose; reads Q4/Q8 KV ONCE for all S * GQA query rows!
  // q: [1, S, HQ, DK] (p.q directly), kq/vq: [1, HKV, Tk_old, DK/VPW] u32,
  // k_new/v_new: [1, HKV, S, DK] (T), params: [2] f32 { scale, log_alpha },
-@@ -176,12 +176,13 @@ if (s0 < s1) {
+ // sizes: [3] i32 { Tk, offset, log_n_floor }, rel: [1, S, HQ, R] (T), tmeta: [S, 2] i32 { depth, ancestors_mask }.
++//
++// QROWS query rows a launch, so the MMA tile count NHT stays at 3 however wide the verify is: the grid's z carries
++// NCHUNK row chunks beside the Tk splits, and chunk c reads rows [c * QROWS, min(SROWS, (c + 1) * QROWS)). SROWS
++// still sizes r_depth/r_mask/r_tau and the k_new/v_new pass, so a later chunk attends over every earlier row's
++// candidate. QROWS == SROWS (NCHUNK 1) is the one wide launch.
++//
++// QROWS * GQA MUST be a multiple of 8, so a chunk holds whole 8x8 tiles and tile h of chunk c is tile
++// c * NHT + h of the wide launch, down to the rows it masks off. The rescale below fires on `simd_any` over a
++// whole tile, so a chunk that split one would rescale on another set of rows and its sums would land a few last
++// bits from the wide launch's; aligned, every launch is bit for bit the wide one (`inkling2-verify-check`).
+ constexpr int VPW = 32 / BITS;
+-constexpr int M = SROWS * GQA;
++constexpr int M = QROWS * GQA;
+ constexpr int NHT = (M + 7) / 8;
++constexpr int NCHUNK = (SROWS + QROWS - 1) / QROWS;
+ constexpr int NDK = DK / 8;
+ constexpr int NDV = DV / 8;
+ constexpr int NSG = 4;
+@@ -16,8 +27,9 @@ const uint tid = thread_position_in_threadgroup.x;
+ const ushort lane = ushort(tid % 32);
+ const uint sg = tid / 32;
+ const uint hkv = threadgroup_position_in_grid.y;
+-const uint split = threadgroup_position_in_grid.z;
+-const uint nsplit = threadgroups_per_grid.z;
++const uint nsplit = threadgroups_per_grid.z / uint(NCHUNK);
++const uint split = threadgroup_position_in_grid.z % nsplit;
++const int row0 = int(threadgroup_position_in_grid.z / nsplit) * QROWS;
+ const int Tk = sizes[0];
+ const int offset = sizes[1];
+ const int log_n_floor = sizes[2];
+@@ -50,8 +62,8 @@ threadgroup float tg[TGF];
+ threadgroup float ml_tg[2 * NSG * NHT * 8];
+ for (int i = int(tid); i < QTG; i += NSG * 32) {
+   const int idx = i / DK, e = i % DK;
+-  if (idx < M) {
+-    const int r = idx / GQA;
++  const int r = row0 + idx / GQA;
++  if (idx < M && r < SROWS) {
+     const int gi = idx % GQA;
+     const long hq = (long)hkv * GQA + gi;
+     tg[i] = float(q[(long)r * (long)q_strides[1] + hq * (long)q_strides[2] + e]) * (scale * r_tau[r]);
+@@ -115,13 +127,15 @@ if (s0 < s1) {
+     simdgroup_float8x8 P[NHT];
+     UNR for (int h = 0; h < NHT; ++h) {
+       const int idx = int(fm) + 8 * h;
+-      const int r = min(idx / GQA, SROWS - 1);
++      const int qr = row0 + idx / GQA;
++      const bool q_ok = (idx < M) && (qr < SROWS);
++      const int r = min(qr, SROWS - 1);
+       const int gi = idx % GQA;
+       const long hq = (long)hkv * GQA + gi;
+       const int da = Tk + r_depth[r] - ra;
+       const int db = Tk + r_depth[r] - rb;
+-      const bool a_ok = (idx < M) && a_in && (WINDOW == 0 || da < WINDOW);
+-      const bool b_ok = (idx < M) && b_in && (WINDOW == 0 || db < WINDOW);
++      const bool a_ok = q_ok && a_in && (WINDOW == 0 || da < WINDOW);
++      const bool b_ok = q_ok && b_in && (WINDOW == 0 || db < WINDOW);
+       float x0 = -INFINITY, x1 = -INFINITY;
+       if (a_ok) {
+         x0 = S[h].thread_elements()[0];
+@@ -176,12 +190,13 @@ if (s0 < s1) {
    }
  }
  
@@ -233,7 +470,28 @@ index 9bcedc4..d7fa168 100644
    const bool ca_in = ca < SROWS, cb_in = cb < SROWS;
    const int ca_c = min(ca, SROWS - 1), cb_c = min(cb, SROWS - 1);
    const long rca = (long)ca_c, rcb = (long)cb_c;
-@@ -236,7 +237,7 @@ if (split == 0 && sg == 0) {
+@@ -201,15 +216,17 @@ if (split == 0 && sg == 0) {
+   simdgroup_float8x8 P[NHT];
+   UNR for (int h = 0; h < NHT; ++h) {
+     const int idx = int(fm) + 8 * h;
+-    const int r = min(idx / GQA, SROWS - 1);
++    const int qr = row0 + idx / GQA;
++    const bool q_ok = (idx < M) && (qr < SROWS);
++    const int r = min(qr, SROWS - 1);
+     const int gi = idx % GQA;
+     const long hq = (long)hkv * GQA + gi;
+     const bool vis_a = TREE ? (((r_mask[r] >> ca_c) & 1u) != 0u) : (ca <= r);
+     const bool vis_b = TREE ? (((r_mask[r] >> cb_c) & 1u) != 0u) : (cb <= r);
+     const int da = r_depth[r] - r_depth[ca_c];
+     const int db = r_depth[r] - r_depth[cb_c];
+-    const bool a_ok = (idx < M) && ca_in && vis_a && da >= 0 && (WINDOW == 0 || da < WINDOW);
+-    const bool b_ok = (idx < M) && cb_in && vis_b && db >= 0 && (WINDOW == 0 || db < WINDOW);
++    const bool a_ok = q_ok && ca_in && vis_a && da >= 0 && (WINDOW == 0 || da < WINDOW);
++    const bool b_ok = q_ok && cb_in && vis_b && db >= 0 && (WINDOW == 0 || db < WINDOW);
+     float x0 = -INFINITY, x1 = -INFINITY;
+     if (a_ok) {
+       x0 = S[h].thread_elements()[0];
+@@ -236,7 +253,7 @@ if (split == 0 && sg == 0) {
      l[h] += ps;
      P[h].thread_elements()[0] = p0; P[h].thread_elements()[1] = p1;
    }
@@ -242,7 +500,7 @@ index 9bcedc4..d7fa168 100644
    const bool rv_ok = rv < SROWS;
    const long rvc = (long)min(rv, SROWS - 1);
    UNR for (int j = 0; j < NDV; ++j) {
-@@ -246,6 +247,7 @@ if (split == 0 && sg == 0) {
+@@ -246,6 +263,7 @@ if (split == 0 && sg == 0) {
      vt.thread_elements()[1] = rv_ok ? float(vnh[rvc * vns + e + 1]) : 0.0f;
      UNR for (int h = 0; h < NHT; ++h) simdgroup_multiply_accumulate(O[h][j], P[h], vt, O[h][j]);
    }
@@ -250,6 +508,17 @@ index 9bcedc4..d7fa168 100644
  }
  
  // 3) Combine 4 simdgroups in threadgroup
+@@ -288,8 +306,8 @@ UNR for (int h = 0; h < NHT; ++h) {
+ if (sg == 0) {
+   UNR for (int h = 0; h < NHT; ++h) {
+     const int idx = int(fm) + 8 * h;
+-    if (idx < M) {
+-      const int r = idx / GQA;
++    const int r = row0 + idx / GQA;
++    if (idx < M && r < SROWS) {
+       const int gi = idx % GQA;
+       const long out_row = (long)r * HQ + (long)hkv * GQA + gi;
+       const long slot = out_row * (long)nsplit + (long)split;
 diff --git c/src/plugins/inkling2/plugin.zig i/src/plugins/inkling2/plugin.zig
 index ae16ad5..925da2b 100644
 --- c/src/plugins/inkling2/plugin.zig
