@@ -1,8 +1,8 @@
 # Connecting a client
 
 How to use the server from an agent client, OpenCode or pi. Another Linux or
-macOS machine reaches the server over Tailscale, and the server itself uses
-the local address ([on the server](#on-the-server-itself)). Do the steps in
+macOS machine reaches the server over Tailscale; the server itself uses the
+local address ([on the server](#on-the-server-itself)). Do the steps in
 order, and run each check before the next. Written for OpenCode 2.3.2, and
 not yet followed against mlx-serve.
 
@@ -146,10 +146,11 @@ Why each setting is there:
 - `agents`: OpenCode's docs do not say which model the hidden `title`,
   `summary` and `compaction` agents use, so the config pins each one.
 - `capabilities.reasoning` gives a variant for each effort word in Inkling's
-  template, sent as `reasoning_effort`. With none chosen, Inkling's default
-  `high` applies from r5; r4 and earlier render the level of `none`
-  ([reasoning effort](findings.md#reasoning-effort)). For a
-  quicker answer, press **Ctrl+T** in the TUI, or run
+  template, sent as `reasoning_effort`. With no variant chosen, OpenCode
+  sends none, and the server thinks at the template's default, `high`. r4
+  and earlier thought at the level of `none`
+  ([reasoning effort](findings.md#reasoning-effort)). For a quicker answer,
+  press **Ctrl+T** in the TUI, or run
   `opencode run --model tailnet/Inkling-2-Mini-Uncensored-8bit#medium`.
 - `chunkTimeout`: OpenCode gives up on a stream after 15 minutes without a
   chunk, and a cold prompt near the limit takes about 20 minutes to read.
@@ -191,16 +192,15 @@ first turn, because the server caches the conversation.
   ([known issues](production.md#known-issues)). Keep sessions going, and turn
   off MCP servers that a session does not need.
 - Requests share the GPU, so run one agent at a time.
-- The model takes text and images, and returns text, tool calls and JSON to
-  a schema (`response_format`). `/v1/models` lists these as `capabilities`
-  and `input_modalities`.
 
 ## Other clients
 
 Any OpenAI client (chat completions or Responses) works with the key, the
 model ID and the base URL `ENDPOINT/v1`. A Messages client or an Ollama
 client takes `ENDPOINT`. Set an output limit of about 32,768 tokens and long
-timeouts.
+timeouts. The model takes text and images, and returns text, tool calls and
+JSON to a schema (`response_format`); `/v1/models` lists these as
+`capabilities` and `input_modalities`.
 
 ## On the server itself
 

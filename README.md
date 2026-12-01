@@ -6,11 +6,11 @@ clients such as OpenCode and pi. [AGENTS.md](AGENTS.md#the-goal) states it in
 full, and [production](docs/production.md#distance-to-the-goal) says how close
 the setup is.
 
-These scripts turn the Mac into a model server that your other
-devices reach over [Tailscale](https://tailscale.com) with an API key. It
-serves Inkling 2 Mini Uncensored on the Mac's GPU with
+These scripts turn the Mac into a model server that your other devices reach
+over [Tailscale](https://tailscale.com) with an API key. It serves Inkling 2
+Mini Uncensored on the Mac's GPU with
 [mlx-serve](https://github.com/ddalcu/mlx-serve), which speaks the OpenAI,
-Anthropic and Ollama APIs to agent clients such as OpenCode and pi.
+Anthropic and Ollama APIs.
 
 ```
   laptop, phone, CI ──Tailscale──▶ tailscale serve :443 ──▶ mlx-serve 127.0.0.1:8000
@@ -33,8 +33,9 @@ Three pinned parts, each chosen by measurement on an M1 Max.
 - **mlx-serve** 26.11.4, built from source as upstream builds its releases,
   with namp's M1/M2 patch and this repo's on top ([`patches/`](patches)).
 - **The model**, Thinking Machines'
-  [Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini):
-  26.4B parameters, 3.4B active per token, text and images in. AtomicChat's
+  [Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini)
+  (*the release* below): 26.4B parameters, 3.4B active per token, text and
+  images in. AtomicChat's
   [uncensoring](https://huggingface.co/AtomicChat/Inkling-2-Mini-Uncensored-GGUF)
   is merged in, at 8 bits around the release's own experts.
 - **The draft model**, Inco's
@@ -128,10 +129,11 @@ sudo sh scripts/2-tailscale.sh
 
 The script runs a root-owned `tailscaled` as a system daemon, so the tailnet
 is up at boot, and makes your account Tailscale's operator, so step 5 needs
-no sudo. The first time, it prints a login URL. Open it, log in, and approve the machine on the admin console's
-**Machines** page. On the same page, **disable key expiry** for the machine,
-or the endpoint drops off the tailnet when the key expires. A `sudo brew
-services` tailscaled is replaced, and the tailnet drops while it restarts.
+no sudo. The first time, it prints a login URL. Open it, log in, and approve
+the machine on the admin console's **Machines** page. On the same page,
+**disable key expiry** for the machine, or the endpoint drops off the
+tailnet when the key expires. A `sudo brew services` tailscaled is replaced,
+and the tailnet drops while it restarts.
 
 ### 5. Start the server
 

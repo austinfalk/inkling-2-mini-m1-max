@@ -2,9 +2,7 @@
 
 The evidence and verdict behind each choice in [production](production.md),
 measured on a MacBook Pro 16" (M1 Max, 32-core GPU, 64 GB, macOS 27.x) from
-2026-11-23 to 2026-11-29, with the Mac to itself on AC power. The A/B that
-decided r1 is [mlx-serve 26.11.4 with namp's
-rebase](#mlx-serve-26114-with-namps-rebase).
+2026-11-23 to 2026-12-01, with the Mac to itself on AC power.
 
 ## How it is measured
 
@@ -14,12 +12,35 @@ arm (A B A) says so. Verdicts before 2026-11-30 used the older rule: the
 candidate's lowest run over every control's highest, with a loss bar of
 the Spread column of [Speed](production.md#speed).
 
+**The baseline.** r4's production panel, three runs on the r4 code (windows
+vchunk1 and vchunk2, 2026-11-30, ledger A rows 94, 103 and 105), medians:
+greedy 54.8 tok/s, sampled 52.2, reasoning at the default effort 58.0 (at
+effort 0, below), edits 360 chars/s, four at once 85.4 tok/s, and a plain
+step of 18.8-18.9 ms. [Production](production.md#speed) has the panel. r5,
+now in production, changes only how long a turn that names no effort
+reasons (window effdef1, 2026-12-01, [the ninth part](#this-repos-patch)):
+speed unchanged within noise, that reasoning about twice as long (median
+6,191 against 2,967 characters over 18 asks), and needles to 255K with every follow-up right.
+
+**"The default effort" before r5 was effort 0.** On 26.11.4 a request that
+names no effort renders level 0, the level of `none` ([Reasoning
+effort](#reasoning-effort)). Every row below labelled "at the default
+effort", and the harness's `thinkdef` metric, ran at 0 on r1 to r4 and
+their candidates, until effdef1's. Whether r0's older engine did the same
+was not checked. The fade at 0.95 was chosen on those rows
+([Not measured](#not-measured)).
+
 A number is *measured* unless labelled, cited as window, date and ledger
 rows, or "raw data not kept" from before the ledger. *Inferred* shows its
 inputs, *source* names the file at the pin, and *sourced* links the external
 document. Ledger A is `bench/out/ledger.jsonl` in the main checkout, and
 ledger B is `bench/out/2026-11-29/ledger.jsonl` with that day's gate, KLD,
 growth and log files. `bench/out/` stays untracked on the server Mac.
+
+"Every gate passed" means, since r2: graded edits, follow-ups with tools,
+the out-of-script count, long sessions, needles to 255K with their
+follow-ups, and memory with 0 MiB written to swap. r1's, in window final5,
+had needles to 242K and no out-of-script count or memory sampler.
 
 ## The engine
 
@@ -81,9 +102,10 @@ run an arm (window final5, 2026-11-29, ledger B rows 11-13):
 
 The gains are edits (11-25% faster), two requests at once (49% more), four
 (31% more), prompt reading (26-32% faster) and follow-ups (28-40% sooner).
-Greedy decode, reasoning and decode at depth land inside the noise. Sampled decode lost 3.4% to the first control and 1.0% to the second,
-which breaks the 3% rule ([Accepted trades](#accepted-trades)). Gates and KLD
-are in [production](production.md#gates-and-quality). **Kept** (r1).
+Greedy decode, reasoning and decode at depth land inside the noise. Sampled
+decode lost 3.4% to the first control and 1.0% to the second, which breaks
+the 3% rule ([Accepted trades](#accepted-trades)). KLD from the release was
+0.0109 ([The pack](#the-pack)), and every gate passed. **Kept** (r1).
 
 ### This repo's patch
 
@@ -177,9 +199,7 @@ and cand2 (2026-11-29 and 11-30, A B C A B C, then warm-up and A B A B A B):
 
 The plain step's 17.1 ms run is below what the projection's whole bandwidth
 gap allows (about 0.8 ms), so it is a noisy reading; the other four runs are
-18.7-19.1 ms. Gates passed on the candidate: graded edits, follow-ups with
-tools, the out-of-script count, long sessions, needles to 255K with their
-follow-ups, and memory with 0 MiB written to swap. The windows disagree on
+18.7-19.1 ms. Every gate passed on the candidate. The windows disagree on
 size: sampled decode gained about 4% in cand1 (two runs an arm) and 0.9% in
 cand2 (three), so the estimate is about 1-2%. **Kept** (r2).
 
@@ -214,9 +234,7 @@ In the three back-to-back pairs that no outlier spoiled, r3's GPU time was
 the decode and the products entirely saves nothing in isolation. One shift
 saved per field is about all the rewrite does, so read its gain as **about
 0.5%, not 1.3%**. Prompt reading at 30K read 2.0% lower, under its 3% loss
-bar. Gates passed: graded edits, follow-ups with tools, the out-of-script
-count, long sessions, needles to 255K with their follow-ups, and memory with
-0 MiB written to swap. **Kept** (r3).
+bar. Every gate passed. **Kept** (r3).
 
 **The fused verify reads at most 8 query rows a launch.** A verify of S rows
 gives `qkv_ink2_verify.metal` S times 3 query rows (3 query heads a KV head),
@@ -233,8 +251,7 @@ launch.
 - **Output:** the same bits. With `INKLING2_VERIFY_CHECK` on, the server
   compared every chunked verify with the wide launch inside the visit: 1,792
   verifies, 0 differed. KLD from the release is 0.0092 short and 0.0109 long,
-  as r3. Every gate passed, including needles to 255K and the out-of-script
-  count.
+  as r3. Every gate passed.
 - **Round costs:** the server's own `[rounds]` ladder, one binary with the
   setting off and on, 3 scored boots a side beside production (2026-11-30,
   `bench/out/decode/vchunk/results/ladder-20261130-145215.txt`). Rounds of
@@ -287,10 +304,16 @@ this part, 3 runs a side. Ranges are this window's; each change is
 | Decode, greedy (target) | 53.6-54.9 tok/s | 54.0-54.6 | +0.3% |
 | Plain step (target) | 16.5-18.7 ms | 18.2-19.1 | +1.3%, flagged a gain the change cannot reach |
 
+The plain step's 16.5 ms came from one start, the one that took 31.5 s to
+ready; the candidate's other starts read 18.6-18.8 ms (`logs/effdef.log`),
+so there is no plain-step gain.
+
 Prompt reading at 10K and 30K crossed their bars, but it fell through the
 window in both arms, and the candidate's last run (504 tok/s at 10K) beat
 the r4 run before it (469). Every gate passed: needles to 255K with each
-follow-up answered right, which r4 at effort 0 failed earlier the same day.
+follow-up answered right, as r4 did in window vchunk1. The follow-up
+failures that day were on r4 with upstream's #1400 (windows thinkoff1 and
+thinkoff2), not on r4.
 Decode speed holds; a turn that names no effort reasons about twice as long
 before it answers. **Kept** (r5): it serves the model as its template
 defines.
@@ -302,13 +325,14 @@ mlx-serve release, and is accepted with it.
 
 ### Accepted trades
 
-- **Sampled decode, 1.0-3.4% slower** than r0 in the qualifying window, from
-  the fade at 0.95. It buys 11-25% faster edits, 31-49% more throughput with
-  several requests, 26-32% faster prompt reading and follow-ups 28-40% sooner.
-- **A plain step about 3% longer**, 19.1-19.4 ms against r0's 18.6-18.8,
-  from something in 26.11.4 that the command-buffer fix did not undo. It is
-  inside the noise of greedy decode, and it is an
-  [open lever](production.md#open-levers).
+- **Sampled decode, 1.0-3.4% slower** on r1 than r0 in the qualifying
+  window, from the fade at 0.95. It buys 11-25% faster edits, 31-49% more
+  throughput with several requests, 26-32% faster prompt reading and
+  follow-ups 28-40% sooner.
+- **A plain step about 3% longer** on r1, 19.1-19.4 ms against r0's
+  18.6-18.8, from something in 26.11.4 that the command-buffer fix did not
+  undo. It was inside the noise of greedy decode. **Closed** by r3: 18.8 ms
+  at each of three starts (window base-r3), and r4's 18.8-18.9.
 - **Start to ready, 12.3-14.3 s** against r0's 2.2-4.3 s (n=13 and n=16),
   from `--warmup-full`. It buys drafting that survives a request arriving
   during the round timing.
@@ -393,7 +417,7 @@ buffers, with the GPU idle about 32 us between them. On the previous pack
 
 Prompt reading did not move. 25 ops was slower than 50, and 1,000 slowed
 prompt reading by 8%. **Kept:** `MLX_MAX_MB_PER_BUFFER=1000000` and
-`MLX_MAX_OPS_PER_BUFFER=100` (r0 to r3).
+`MLX_MAX_OPS_PER_BUFFER=100` (every release).
 
 On r3 a forward still closes 13 buffers, with 0.55-0.65 ms idle between them.
 Closing one a forward does not recover it. With the server's one-row
@@ -413,25 +437,28 @@ mlx-serve sends any word the template lacks as `high` *(source:
 `src/host/chat/effort.zig`)*. On 26.11.4, though, a request that names none
 renders 0, the level of `none`, until the patch's ninth part
 ([This repo's patch](#this-repos-patch)). OpenCode names no effort unless
-you pick a variant, so with that part a turn thinks at `high`, and on r4 and
-earlier at 0. This repo sets no rule in
+you pick a variant, so its turns think at `high` from r5, and thought at 0
+on r4 and earlier. This repo sets no rule in
 `~/.mlx-serve/generation-settings.json`, to run the model as its authors do,
 and `3-services.sh` removes the old `medium` rule. Longer reasoning was also
 more exact ([Known defects](#known-defects)).
 
 ## How close to the limit
 
-[Distance to the goal](production.md#distance-to-the-goal) gives the step's bytes, its floor
-and the largest gap, 12.7 ms outside the experts.
+[Distance to the goal](production.md#distance-to-the-goal) gives the step's
+bytes, its floor and where the rest of the step goes.
 
-- **Drafting adds little on prose.** Plain steps alone give 51.8 tok/s, and
-  r1 decodes 52.2-54.0 greedy and 50.5-51.6 sampled (inferred).
-- **Each verified row costs a different amount.** The server times rounds of
-  1 to 9 copied rows at load: 21.0, 35.1, 41.1, 43.7, 47.0, 52.6, 54.5, 55.0
-  and 66.7 ms (typical `[rounds]` lines in ledger B's logs, within a few
-  tenths). The 2nd row adds 14.1 ms and the 9th 11.7 ms, where rows
-  3-8 add 0.5-6.0 ms. MLX at the pin uses `qmv_mma` only from 3 rows on an M1,
-  and two row tiles only above 8 rows *(source:
+- **Drafting adds little on prose.** On r1, plain steps alone give 51.8
+  tok/s, and it decodes 52.2-54.0 greedy and 50.5-51.6 sampled. On r4, plain
+  steps of 18.8-18.9 ms give 53.0-53.2 tok/s, and it decodes 53.8-55.8
+  greedy and 52.0-52.3 sampled (inferred from
+  [production's panel](production.md#speed)).
+- **Each verified row costs a different amount.** On r1, the server times
+  rounds of 1 to 9 copied rows at load: 21.0, 35.1, 41.1, 43.7, 47.0, 52.6,
+  54.5, 55.0 and 66.7 ms (typical `[rounds]` lines in ledger B's logs, within
+  a few tenths). The 2nd row adds 14.1 ms and the 9th 11.7 ms, where rows 3-8
+  add 0.5-6.0 ms. MLX at the pin uses `qmv_mma` only from 3 rows on an M1, and
+  two row tiles only above 8 rows *(source:
   `mlx/backend/metal/quantized.cpp`)*. That matches both jumps (inferred).
 - **A full drafted round must keep 2.4 drafts to pay.** Seven drafts cost
   64.8 ms, 3.36 plain steps. The panel's drafted rounds kept 1.4-2.7 drafts on
@@ -483,6 +510,7 @@ The smoke test restored 125K after a restart, but its answers came back
 empty. **Not adopted** (2026-11-29). These steps, in order, could change that:
 
 1. Harness fixes: a 1 Hz memory sampler and a growth corpus of real code.
+   Both are now in `bench/` (`mem_peak` and `grow.txt`).
 2. `--ctx-size 458752` with 16 GB, where a whole 448K session fits the RAM
    cache.
 3. 737,280 tokens with a patch that evicts the RAM entries an SSD restore
@@ -528,7 +556,7 @@ an after-restart check pass with measured memory headroom.
 | The KV cache's quantize folded into `prep` | 96 fewer dispatches and 49 fewer dependent steps a forward, byte-identical (element-wise, identical greedy logprobs). Served plain step 18.3-19.2 ms against r3's 18.4-18.9, six boots an arm: neutral, against a predicted 0.16 ms | `bench/out/decode/fuse/`, runs 2026-11-30 13:54-14:22 | The dependent-step price rises, or the code is touched for another reason |
 | Byte-identical rewrites of the small kernels: the attention read's merge with 2 barriers in place of 9, the attention read holding its query tiles in registers, the router's normed row staged once a threadgroup | Exact on 456-1,104 served launches each (every output element) and in greedy logprobs. Served plain step, six paired boots: +0.10 ms, +0.60 ms (slower in 6 of 6 pairs) and 0.00 ms | `bench/out/decode/small/results/candidates.txt`, runs 2026-11-30 15:15-16:00 | The kernels' tile shapes change |
 | `prep` reading joined projections in place | Inside the controls | 2026-11-25, raw data not kept | A trace shows `prep` on the critical path |
-| Splash 1.7.3-m1.1 | Reasoned at 51.1 tok/s against 57.5-58.1, decoded 48.7 greedy and 44.9 sampled against 52.2-52.3 and 50.5-50.9. Faster on prompts, follow-ups, four at once and depth. Its decode gains need 4-bit or NVFP4 experts, and this pack's are 8-bit. Splash 1.7.3-m1 on 2026-11-25 decoded 45.0 short (raw data not kept) | splash11b, ledger B rows 21-23 | A release gains on 8-bit experts |
+| Splash 1.7.3-m1.1 | Reasoned at 51.1 tok/s against 57.5-58.1, decoded 48.7 greedy and 44.9 sampled against 52.2-52.3 and 50.5-50.9. Faster on prompts, follow-ups, four at once and depth. Its decode gains need 4-bit or NVFP4 experts, and this pack's are 8-bit. Splash 1.7.3-m1 on 2026-11-25 decoded 45.0 short (raw data not kept). Splash's reasoning ran at `high` (`--default-reasoning-effort high` in the window's wrapper, `bench/out/PLAN.md` 2026-11-29) and mlx-serve's at 0; `high` cost mlx-serve 1.7% in effdef1, inside noise, so the gap stands (inferred) | splash11b, ledger B rows 21-23 | A release gains on 8-bit experts |
 | megakernel-zoo's engine | Not run: kernels of 576 threads a group, over the 512 this GPU allows | 2026-11-25 | A port to groups of at most 512 threads |
 | LoopCD (`--loopcd`) | Not run: it changes the output distribution | | Never |
 
@@ -537,6 +565,7 @@ an after-restart check pass with measured memory headroom.
 - Any other Mac. An M2 takes the patch's M1/M2 paths, and an M3 or later
   takes upstream's.
 - Coding quality, and what the ablation changes beyond refusals.
+- Whether the fade at 0.95, chosen at effort 0, ranks the same at `high`.
 
 ## References
 
