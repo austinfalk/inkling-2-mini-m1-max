@@ -55,7 +55,7 @@ fi
 if [ -e "$MLX_SERVE_GEN_SETTINGS" ]; then
 	warn "$MLX_SERVE_GEN_SETTINGS holds rules this repo did not write; left in place"
 else
-	ok "reasoning effort high unless a request names one (the template's default)"
+	ok "no generation rules: a request that names no effort gets the server's default (verify.sh checks it is high)"
 fi
 
 step "Server"
