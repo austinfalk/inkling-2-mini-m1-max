@@ -149,6 +149,22 @@ class Steps(unittest.TestCase):
         self.assertEqual(b.check_config(self.d / "target.json"),
                          [f"{self.d / 'target.json'}: unknown target 'speed' (known: {', '.join(b.TARGETS)})"])
 
+    def test_env_null_removes(self):
+        """A null in env removes the LaunchAgent's variable; a number fails the check."""
+        import plistlib
+        pl = self.d / "agent.plist"
+        pl.write_bytes(plistlib.dumps({"ProgramArguments": ["/bin/sh", "-c", "s", "k", "/bin/true", "--port", "8000"],
+                                       "EnvironmentVariables": {"MLX_MAX_OPS_PER_BUFFER": "100", "KEEP": "1"}}))
+        (self.d / "unset.json").write_text('{"name": "u", "env": {"MLX_MAX_OPS_PER_BUFFER": null}}')
+        (self.d / "envnum.json").write_text('{"name": "n", "env": {"X": 1}}')
+        self.assertEqual(b.check_config(self.d / "unset.json"), [])
+        self.assertIn("null to remove it", b.check_config(self.d / "envnum.json")[0])
+        old, b.PLIST = b.PLIST, pl
+        try:
+            self.assertEqual(b.load(self.d / "unset.json")["env_all"], {"KEEP": "1"})
+        finally:
+            b.PLIST = old
+
     def test_parse_step(self):
         self.assertEqual(b.parse_step("configs/control.json"), ("run", "configs/control.json", []))
         self.assertEqual(b.parse_step("gates:c.json"), ("gates", "c.json", []))
