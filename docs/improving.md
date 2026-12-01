@@ -82,7 +82,11 @@ for r in paperniuk/splash incoai/splash; do gh release list -R "$r" -L 2; done
 A new AtomicChat commit counts only if the LoRA file changed, so `watch.sh`
 also compares `config/adapter-source.sha256` with the `lfs.oid` that
 `https://huggingface.co/api/models/AtomicChat/Inkling-2-Mini-Uncensored-GGUF/tree/main`
-lists for `Inkling-2-Mini-Uncensored-LoRA.gguf`. An upstream fix to Inkling,
+lists for `Inkling-2-Mini-Uncensored-LoRA.gguf`. A new revision of the
+release or the drafter counts only if a file that `1-install.sh` downloads
+changed, so its `its files` line counts the files in
+`config/model-source.sha256` or `config/draft-source.sha256` whose blob
+differs between the pin and `main`. An upstream fix to Inkling,
 sampling or M1 after the pin goes into the `NEXT.md` queue before a release
 ships it. Any MLX pack of Inkling 2 Mini is a conversion of the release, so
 build it here from the release and compare.
