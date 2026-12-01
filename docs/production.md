@@ -21,7 +21,7 @@ compares each source with its pin.
 |---|---|---|---|
 | mlx-serve | `v26.11.4`, `45df50e9` | the commit, after the fetch | [releases](https://github.com/ddalcu/mlx-serve/releases) and commits to `main` |
 | [namp's patch](findings.md#namps-patch) | `de6fddb2`, SHA-256 `21f06b14` | `scripts/check-patch.sh` applies it to `src/` | [namp/mlx-serve-inkling2-m1](https://github.com/namp/mlx-serve-inkling2-m1) |
-| [This repo's patch](findings.md#this-repos-patch), eight parts | SHA-256 `100603a9` | `scripts/check-patch.sh` applies it on top | upstream fixes it carries |
+| [This repo's patch](findings.md#this-repos-patch), nine parts | SHA-256 `bff8e7d4` | `scripts/check-patch.sh` applies it on top | upstream fixes it carries |
 | Zig | 0.17.0 | `ZIG_SHA256` | the version upstream's `fetch-zig.sh` names |
 | libllama | b12110 | `LLAMA_DYLIB_SHA256` | the tag upstream's `fetch-llama.sh` names |
 | The release | `thinkingmachines/Inkling-2-Mini` at `c9d02830` | `config/model-source.sha256` | the Hugging Face repo |
@@ -46,7 +46,8 @@ compares each source with its pin.
 - `--warmup-full`, which times the drafter's rounds before ready.
 - `MLX_MAX_MB_PER_BUFFER=1000000` and `MLX_MAX_OPS_PER_BUFFER=100`, fewer
   Metal command buffers a step ([Command buffers](findings.md#command-buffers)).
-- No generation rules, so a request that names no effort reasons at `high`
+- No generation rules, so a request that names no effort reasons at the
+  template's default, `high`, with the patch's ninth part
   ([Reasoning effort](findings.md#reasoning-effort)).
 
 ## Speed

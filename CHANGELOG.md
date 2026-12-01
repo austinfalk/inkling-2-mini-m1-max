@@ -3,6 +3,21 @@
 One entry for each [release](docs/improving.md#cutting-a-release), newest
 first. Each entry is the release's notes on GitHub.
 
+## r5 (draft)
+
+Not yet released: cut after `verify.sh` passes on the merged build.
+
+- **Change:** the speed patch's ninth part, upstream's `8dfc612`. A request
+  that names no effort, as OpenCode sends by default, thinks at the
+  template's `high` (0.9). r4 rendered 0, the level of `none`.
+- **Patches:** `inkling2-m1.patch` unchanged. `inkling2-m1-speed.patch`,
+  SHA-256 `bff8e7d4406837df44a5f368a96a63a57e32b065cf3fd32db2bf23421bb7c280`.
+- **Speed:** unchanged within noise.
+- **Trade:** a turn that names no effort reasons about twice as long, median
+  6,191 characters against 2,967, so its answer starts later
+  ([findings](docs/findings.md#this-repos-patch)).
+- **Quality:** gates passed, needles to 255K with every follow-up right.
+
 ## r4, 2026-12-01
 
 Code from PR #64 (`23db489`), tagged on this entry's docs merge. r3 with an

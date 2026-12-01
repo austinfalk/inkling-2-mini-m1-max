@@ -87,7 +87,7 @@ are in [production](production.md#gates-and-quality). **Kept** (r1).
 
 ### This repo's patch
 
-`patches/inkling2-m1-speed.patch` holds eight parts.
+`patches/inkling2-m1-speed.patch` holds nine parts.
 
 **Copied spans verify 16 rows at any context.** Upstream proposes up to 15
 copied tokens, but the fused verify read attended only the first 8 rows. The
@@ -265,6 +265,41 @@ binary, sampled decode alone, 19 runs off and 18 on after video encoding
 voided five. The sampled total read +0.3% (95% -0.1% to +7.2%), and the loss
 did not repeat. **Kept** (r4).
 
+**A request that names no effort thinks at `high`.** mlx-serve 26.11.4 gives
+Inkling 2 no thinking default, so a request without `reasoning_effort`
+rendered `Thinking effort level: 0`, the same prompt as `none`. Every
+OpenCode turn without a variant ran at 0. The model still reasoned, because
+the level is a hint and the minimum does not turn reasoning off (the model
+card). Upstream's `8dfc612`, on `main` after v26.11.4, sets
+`p.chat.thinking_default = .on` in `src/plugins/inkling2/config.zig`; the
+patch carries that line. On r4, a one-word request reports 15 prompt tokens
+with no effort, 15 at `none` and 17 at `high`; `verify.sh` now checks that
+no effort and `high` match. Window effdef1 (2026-12-01), r4 against r4 with
+this part, 3 runs a side. Ranges are this window's; each change is
+`bench.py compare` against r4's last 6 runs:
+
+| Workload | Candidate | r4 | Change |
+|---|---|---|---|
+| Reasoning at the default effort (target) | 55.5-57.5 tok/s | 57.8-59.3 | -1.7%, 95% -7.0% to +1.2% |
+| Its reasoning, median of 18 asks | 6,191 chars | 2,967 | about 2.1 times |
+| Its asks stopped at the token limit | 15 of 18 | 8 of 18 | |
+| Edits (target) | 362.6-365.7 chars/s | 355.9-367.9 | +1.5% |
+| Decode, greedy (target) | 53.6-54.9 tok/s | 54.0-54.6 | +0.3% |
+| Plain step (target) | 16.5-18.7 ms | 18.2-19.1 | +1.3%, flagged a gain the change cannot reach |
+
+Prompt reading at 10K and 30K crossed their bars, but it fell through the
+window in both arms, and the candidate's last run (504 tok/s at 10K) beat
+the r4 run before it (469). Every gate passed: needles to 255K with each
+follow-up answered right, which r4 at effort 0 failed earlier the same day.
+Decode speed holds; a turn that names no effort reasons about twice as long
+before it answers. **Kept** (r5): it serves the model as its template
+defines.
+
+Upstream's [#1400](https://github.com/ddalcu/mlx-serve/pull/1400), also
+unreleased, makes `none` skip reasoning: with thinking off and no tools it
+starts the answer channel. It is not carried. It comes with the next
+mlx-serve release, and is accepted with it.
+
 ### Accepted trades
 
 - **Sampled decode, 1.0-3.4% slower** than r0 in the qualifying window, from
@@ -375,8 +410,11 @@ Inkling's chat template maps `none` to 0.0, `minimal` to 0.1, `low` to 0.2,
 `medium` to 0.7, `high` to 0.9, and `xhigh` and `max` to 0.99, and a request
 that names none gets 0.9 *(sourced: the pack's `chat_template.jinja`)*.
 mlx-serve sends any word the template lacks as `high` *(source:
-`src/host/chat/effort.zig`)*. OpenCode names no effort unless you pick a
-variant, so a turn thinks at `high`. This repo sets no rule in
+`src/host/chat/effort.zig`)*. On 26.11.4, though, a request that names none
+renders 0, the level of `none`, until the patch's ninth part
+([This repo's patch](#this-repos-patch)). OpenCode names no effort unless
+you pick a variant, so with that part a turn thinks at `high`, and on r4 and
+earlier at 0. This repo sets no rule in
 `~/.mlx-serve/generation-settings.json`, to run the model as its authors do,
 and `3-services.sh` removes the old `medium` rule. Longer reasoning was also
 more exact ([Known defects](#known-defects)).
