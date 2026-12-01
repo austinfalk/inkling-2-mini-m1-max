@@ -117,9 +117,9 @@ prompt_tokens() {
 		"$EP/v1/chat/completions" | plutil -extract usage.prompt_tokens raw -o - - 2>/dev/null
 }
 n_default=$(prompt_tokens '')
-n_high=$(prompt_tokens ',\"reasoning_effort\":\"high\"')
-case "$n_default" in
-'' | *[!0-9]*) fail "no prompt token count for a request with no effort" ;;
+n_high=$(prompt_tokens ',"reasoning_effort":"high"')
+case "$n_default:$n_high" in
+:* | *: | *[!0-9:]*) fail "no prompt token count: no effort '$n_default', high '$n_high'" ;;
 *) expect "prompt tokens with no effort, as with high" "$n_default" "$n_high" ;;
 esac
 
