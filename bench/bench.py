@@ -192,8 +192,8 @@ def check_config(path):
         errs.append(f"{path}: set and drop name flags such as --kv-quant")
     if not all(v is None or isinstance(v, str) for v in cfg.get("set", {}).values()):
         errs.append(f"{path}: a value in set must be a string, or null for a bare flag")
-    if not all(isinstance(v, str) for v in cfg.get("env", {}).values()):
-        errs.append(f"{path}: a value in env must be a string")
+    if not all(v is None or isinstance(v, str) for v in cfg.get("env", {}).values()):
+        errs.append(f"{path}: a value in env must be a string, or null to remove it")
     return errs
 
 
@@ -269,7 +269,8 @@ def load(cfgpath):
     cmd = [os.path.expanduser(cfg.get("bin", argv[0]))]
     for f, v in flags.items():
         cmd += [f] if v is None else [f, os.path.expanduser(v)]
-    env = {k: os.path.expanduser(v) for k, v in {**pl.get("EnvironmentVariables", {}), **cfg.get("env", {})}.items()}
+    env = {k: os.path.expanduser(v) for k, v in {**pl.get("EnvironmentVariables", {}), **cfg.get("env", {})}.items()
+           if v is not None}  # null removes a LaunchAgent variable
     cfg["argv"], cfg["env_all"] = cmd, env
     return cfg
 

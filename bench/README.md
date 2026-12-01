@@ -223,7 +223,7 @@ harness reads the installed LaunchAgent for the rest, so
 | `model` | Another pack |
 | `set` | Flags to add or replace, `{"--flag": "value"}` |
 | `drop` | Flags to remove |
-| `env` | Environment variables to add |
+| `env` | Environment variables to add; `null` removes one the LaunchAgent sets |
 | `workloads` | A subset of the speed workloads. All of them by default |
 | `conc` | The concurrency levels of `conc`, `[2, 4]` by default |
 | `depths` | The prompt sizes of `depth` in tokens, `[32000, 64000]` by default |
