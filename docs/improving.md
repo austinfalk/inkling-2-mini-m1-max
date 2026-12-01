@@ -15,17 +15,17 @@ Stop at the first step a candidate fails.
    condition holds. Evidence: the queue in `NEXT.md`.
 2. **Build it beside production.** Build a code change with
    `sh bench/build.sh NAME change.diff`, or a new tag with
-   [a pin bump](#a-pin-bump). Put a new pack under `~/.mlx-serve/models/local/`. Write a config that names what
-   changes. Never build or download while a window runs. Evidence: the config
-   in `bench/out/configs/`.
+   [a pin bump](#a-pin-bump). Put a new pack under
+   `~/.mlx-serve/models/local/`. Write a config that names what changes.
+   Never build or download while a window runs. Evidence: the config in
+   `bench/out/configs/`.
 3. **Measure it in a window** by [the method](../bench/README.md#the-method).
    For a new pack, run `kld:` first. Declare the workload or mechanism
    metric the change is for in the config's `targets`, write down the effect
-   you expect, and get the runs an
-   arm from `bench.py plan EFFECT WORKLOAD`: 8 for 3% on `thinkdef`, 2 for
-   the plain step. Then run the current setup and the candidate in turn
-   that many times (`window.sh` adds the unscored warm-up), then `gates:`
-   on the candidate, and `refuse:` for a new pack.
+   you expect, and get the runs an arm from `bench.py plan EFFECT WORKLOAD`:
+   8 for 3% on `thinkdef`, 2 for the plain step. Then run the current setup
+   and the candidate in turn that many times (`window.sh` adds the unscored
+   warm-up), then `gates:` on the candidate, and `refuse:` for a new pack.
    Read the verdict of `bench.py compare` and each gate's `PASS` or `FAIL`
    line. Evidence: rows in `bench/out/ledger.jsonl` and a line for each window
    in `bench/out/PLAN.md`, with each gate's result.
@@ -35,8 +35,8 @@ Stop at the first step a candidate fails.
    [production.md](production.md) and adds a draft
    [CHANGELOG.md](../CHANGELOG.md) entry. A rejection is a findings-only PR.
    The PR body states the one change, the window and its arms in run order,
-   each workload's ranges against the controls', its interval and MDE, the gates
-   and KLD, any accepted trade, and the date of the upstream check.
+   each workload's ranges against the controls', its interval and MDE, the
+   gates and KLD, any accepted trade, and the date of the upstream check.
 5. **Install it.** The user merges on GitHub. Then run
    `sh scripts/1-install.sh` and `sh scripts/3-services.sh`. Give the user
    `sudo sh scripts/verify.sh` and its expected `0 failure(s)`. Run a
@@ -84,12 +84,12 @@ also compares `config/adapter-source.sha256` with the `lfs.oid` that
 `https://huggingface.co/api/models/AtomicChat/Inkling-2-Mini-Uncensored-GGUF/tree/main`
 lists for `Inkling-2-Mini-Uncensored-LoRA.gguf`. A new revision of the
 release or the drafter counts only if a file that `1-install.sh` downloads
-changed, so its `its files` line counts the files in
+changed: the source's `its files` line counts the files in
 `config/model-source.sha256` or `config/draft-source.sha256` whose blob
-differs between the pin and `main`. An upstream fix to Inkling,
-sampling or M1 after the pin goes into the `NEXT.md` queue before a release
-ships it. Any MLX pack of Inkling 2 Mini is a conversion of the release, so
-build it here from the release and compare.
+differs between the pin and `main`. An upstream fix to Inkling, sampling or
+M1 after the pin goes into the `NEXT.md` queue before a release ships it.
+Any MLX pack of Inkling 2 Mini is a conversion of the release, so build it
+here from the release and compare.
 
 ## A pin bump
 
@@ -105,6 +105,10 @@ especially anything about Inkling, M1 and M2, or the LaunchAgent's flags.
    checksum. Check its release, then set `LLAMA_DYLIB_SHA256` to it.
 3. Run `sh scripts/check-patch.sh`. If a patch no longer applies, rebase it on
    the new tag, namp's patch first. Drop each part that upstream now ships.
+   The ninth part is upstream's `8dfc612`, on `main` after v26.11.4. A tag
+   past it drops that part and brings upstream's
+   [#1400](https://github.com/ddalcu/mlx-serve/pull/1400), which this repo
+   accepts ([This repo's patch](findings.md#this-repos-patch)).
 4. Build it beside production with `sh scripts/1-install.sh`. Do not run
    `3-services.sh` yet, because the candidate goes through a window first.
 5. Bisect any slowdown with `decode-fwd-ubench` before you reject a bump.
@@ -121,8 +125,7 @@ A release is a merge to `main` that changes what production runs:
 installed state. A docs-only merge is not a release. The user decides when to
 cut one. The agent writes the notes and proposes the release after the user
 reports that `sudo sh scripts/verify.sh` passed, and creates it only when the
-user says to. Tags are
-`rN` on the merge commit of the release's docs PR, so they do not look like upstream's `v26.11.4`.
+user says to. Tags are `rN`, so they do not look like upstream's `v26.11.4`.
 
 The notes are the release's `CHANGELOG.md` entry, shaped like r1's: the build,
 the patches and their SHA-256, the model, the flags, the speed ranges with a
@@ -134,15 +137,15 @@ findings link, the quality checks, the accepted trades and the known issues.
    tagged tree describes itself. r2's tag predates this step: its tree's
    `production.md` still describes r1.
 2. Write the entry to a file outside the repository, such as
-   `~/release-notes/r2.md`.
+   `~/release-notes/rN.md`.
 3. Check it. `sh scripts/check-public.sh` scans tracked files only, so read the
    notes for usernames, hostnames, tailnet names, addresses and home paths by
    eye. A mode that scans one file is *(not yet)*.
 4. Ask the user. Create the release only when they say to:
 
    ```sh
-   gh release create r2 --target <merge-commit-sha> --title "r2, <date>: <one-line summary>" --notes-file ~/release-notes/r2.md --latest
-   gh release view r2
+   gh release create rN --target <merge-commit-sha> --title "rN, <date>: <one-line summary>" --notes-file ~/release-notes/rN.md --latest
+   gh release view rN
    ```
 
 Compare two releases with `git diff r1 r2 -- scripts/pins.sh patches config`.
