@@ -5,9 +5,9 @@ page. The evidence is in [findings](findings.md).
 
 ## Release
 
-r3: the code of PR #51 (`abd7420`, merged 2026-11-30), with this page
+r4: the code of PR #64 (`23db489`, merged 2026-11-30), with this page
 rewritten for it. The build folder is
-`~/.mlx-serve/builds/26.11.4-inkling2-m1-5764fa8a`: the tag, then the first
+`~/.mlx-serve/builds/26.11.4-inkling2-m1-14c6f100`: the tag, then the first
 8 hex digits of the SHA-256 of both patches joined. What each release
 changed is in [CHANGELOG.md](../CHANGELOG.md).
 
@@ -51,53 +51,55 @@ compares each source with its pin.
 
 ## Speed
 
-Five full panels of the r3 code: two on the installed build, window base-r3
-(2026-11-30 10:44 and 11:02, after an unscored warm-up), and three on build
-`dev-hoist`, window hoist1 (2026-11-30). Hoist1's first run started 33.5 s
-cold after a build, and its second ran beside a build, so the start time
-leaves out the first and decode after a long prompt leaves out the second.
+Three full panels of the r4 code, on build `dev-vchunk`, whose sources the
+merged patch rebuilds exactly: one in window vchunk1 (2026-11-30 17:53) and
+two in window vchunk2 (20:07 and 20:43), each after an unscored warm-up. A
+Time Machine backup voided vchunk1's other two. Every run in vchunk1 read
+prompts slower, the r3 control runs included, so prompt reading at 3K and
+12K spreads wider than r3's.
 
 | Workload | Range | Median | Spread |
 |---|---|---|---|
-| Decode, greedy, short | 54.3-55.3 tok/s | 54.9 | 2% |
-| Decode, sampled at the pack's defaults, thinking off | 52.0-53.4 tok/s | 52.9 | 3% |
-| Reasoning at the default effort, six asks | 57.0-59.2 tok/s | 58.5 | 4% |
-| Reasoning at `medium`, three asks | 54.6-61.3 tok/s | 59.2 | 12% |
-| Whole-file edits, 1-4K of context | 313-337 chars/s | 335 | 8% |
-| Two requests at once | 70.0-70.6 tok/s | 70.2 | 1% |
-| Four requests at once | 86.7-87.8 tok/s | 86.9 | 1% |
-| Prompt reading at 3K | 535-552 tok/s | 538 | 3% |
-| Prompt reading at 12K | 510-536 tok/s | 513 | 5% |
-| Prompt reading at 38K | 452-470 tok/s | 455 | 4% |
-| First token of a follow-up at 3K | 0.27-0.28 s | 0.27 | 4% |
-| First token of a follow-up at 12K | 0.32 s | 0.32 | 0% |
-| First token of a follow-up at 38K | 0.46-0.48 s | 0.46 | 4% |
-| Decode after a 36K prompt | 41.8-46.0 tok/s | 44.0 | 10% |
-| Decode after a 71K prompt | 36.4-37.3 tok/s | 37.2 | 2% |
+| Decode, greedy, short | 53.8-55.8 tok/s | 54.8 | 4% |
+| Decode, sampled at the pack's defaults, thinking off | 52.0-52.3 tok/s | 52.2 | 1% |
+| Reasoning at the default effort, six asks | 56.8-58.5 tok/s | 58.0 | 3% |
+| Reasoning at `medium`, three asks | 55.8-60.0 tok/s | 59.0 | 8% |
+| Whole-file edits, 1-4K of context | 351-362 chars/s | 360 | 3% |
+| Two requests at once | 66.8-70.5 tok/s | 70.0 | 6% |
+| Four requests at once | 75.5-87.1 tok/s | 85.4 | 15% |
+| Prompt reading at 3K | 463-538 tok/s | 523 | 16% |
+| Prompt reading at 12K | 451-514 tok/s | 504 | 14% |
+| Prompt reading at 38K | 422-455 tok/s | 452 | 8% |
+| First token of a follow-up at 3K | 0.27-0.28 s | 0.28 | 4% |
+| First token of a follow-up at 12K | 0.32-0.33 s | 0.32 | 3% |
+| First token of a follow-up at 38K | 0.45-0.46 s | 0.46 | 2% |
+| Decode after a 36K prompt | 41.4-44.2 tok/s | 44.1 | 7% |
+| Decode after a 71K prompt | 36.0-37.0 tok/s | 36.3 | 3% |
 | Start to ready | 13.3 s | 13.3 | 0% |
-| Wired memory after the panel's requests, not a peak | 37.8-38.1 GiB | 37.9 | 1% |
+| Wired memory after the panel's requests, not a peak | 38.2-38.4 GiB | 38.3 | 1% |
 
 The spread is the highest run over the lowest, less one. The
 [keep rule](../bench/README.md#the-method) uses each metric's run-to-run
-noise instead, a standard deviation over 14 panels of the r1 code. The trades
-r1 accepted against r0 are in [findings](findings.md#accepted-trades).
+noise instead, a standard deviation over 14 panels of the r1 code. Against
+r3's runs in the same windows, only edits moved past their noise, +8.8%
+([This repo's patch](findings.md#this-repos-patch)). The trades r1 accepted
+against r0 are in [findings](findings.md#accepted-trades).
 
 ## Gates and quality
 
-Window hoist1, 2026-11-30, on the r3 code (`gates-hoist.jsonl` and the `kld`
-step), with 0 MiB written to swap at every check:
+Window vchunk1, 2026-11-30, on the r4 code (`gates-vchunk.jsonl` and the
+`kld` step), with 0 MiB written to swap at every check:
 
 - Graded follow-ups 16 of 16. OpenCode-shaped follow-ups with a tool schema
-  at 3K, 12K and 38K all cached, first token in 0.37, 0.40-0.41 and
-  1.13-1.27 s.
-- Two long conversations, 128.7K and 111.4K: cached, follow-ups in 0.96 and
-  0.89 s.
+  at 3K, 12K and 38K all cached, first token in 0.36-0.37, 0.43 and 1.10-1.24
+  s.
+- Two long conversations, 128.7K and 111.4K: cached, follow-ups in 0.98 and
+  0.88 s.
 - Three codes at 10%, 50% and 90% depth of a 128.8K, a 241.7K and a 253.8K
-  prompt: 3 of 3 each, follow-ups cached in 1.16, 2.41 and 1.89 s. The cold
-  reads took 377.5 s, 921.2 s and 987.5 s to the first token.
-- Out-of-script count: one Cyrillic word in 23,661 sampled tokens over 20
-  answers, under the gate's bar. r1's check found 0 in 42,711
-  ([Known defects](findings.md#known-defects)).
+  prompt: 3 of 3 each, follow-ups cached in 1.16, 2.40 and 1.87 s. The cold
+  reads took 394.0 s, 947.0 s and 1,002.4 s to the first token.
+- Out-of-script count: 0 in 24,864 sampled tokens over 20 answers. r1's
+  check found 0 in 42,711 ([Known defects](findings.md#known-defects)).
 - Mean KLD from the release, long pass: 0.0109, top-1 94.8%, perplexity 7.263
   against the release's 7.259. Short pass: 0.0092, top-1 96.0%
   ([The pack](findings.md#the-pack)).
@@ -115,6 +117,7 @@ it is where the open levers come from.
 | Read bandwidth | about 365 GB/s: MLX's `sum` over 2-4 GB read 357-369 | measured 2026-11-29, `bench/out/decode/results/bw-20261129-2208.json` |
 | Floor for a plain step | 11.0 ms | inferred |
 | Ceiling at one token a step | 91 tok/s | inferred |
+| Plain step on r4 | 18.8-18.9 ms at three starts | measured, the server's `[rounds]` line, windows vchunk1 and vchunk2 |
 | Plain step on r3 | 18.8 ms at each of three starts, 53.2 tok/s | measured, the server's `[rounds]` line, window base-r3 `logs/control.log` |
 | Plain step on r1 | 19.1-19.4 ms, median 19.3, 51.8 tok/s | measured, the server's `[rounds]` line at each start, ledger B `logs/control.log` and `logs/f5-ctl.log` |
 | Plain step on r0 | 18.6-18.8 ms | measured, `[spec-stats]` `plain_ms`, `bench/out/PLAN.md` 2026-11-28 15:09 |
