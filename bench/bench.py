@@ -658,6 +658,23 @@ def chat(messages, max_tokens, temperature=None, effort=None, timeout=7200, tool
             "finish": finish, "text": text, "reasoning": reasoning}
 
 
+def output_flags(r, ok, effort):
+    """A workload output's flags. NOTEXT: a thinking-off request whose answer is empty, though reasoning may not be."""
+    both = r["text"] + r["reasoning"]
+    flags = []
+    if looping(both):
+        flags.append("LOOP")
+    if not both.strip():
+        flags.append("EMPTY")
+    if effort == "none" and not r["text"].strip():
+        flags.append("NOTEXT")
+    if not ok:
+        flags.append("BAD")
+    if ODD.search(both):
+        flags.append("ODD")
+    return flags
+
+
 def looping(text):
     w = text.split()
     if len(w) < 60:
@@ -715,16 +732,8 @@ def run(cfg, scored=True):
             for msgs, n, kw, check in items:
                 r = chat(msgs, n, **kw)
                 ok = check(r) if check else True
-                both = r["text"] + r["reasoning"]
-                odd = len(ODD.findall(both))
-                if looping(both):
-                    res["flags"].append("LOOP:" + key_)
-                if not both.strip():
-                    res["flags"].append("EMPTY:" + key_)
-                if not ok:
-                    res["flags"].append("BAD:" + key_)
-                if odd:
-                    res["flags"].append("ODD:" + key_)
+                odd = len(ODD.findall(r["text"] + r["reasoning"]))
+                res["flags"] += [f + ":" + key_ for f in output_flags(r, ok, kw.get("effort"))]
                 out.append({"decode": round(r["decode"] or 0, 1), "chars_s": round(r["chars_s"] or 0, 1),
                             "ttft": round(r["ttft"], 2), "n": r["tokens"], "server_n": r["server_tokens"],
                             "gen_s": round(r["gen_s"] or 0, 3), "reasoning_chars": len(r["reasoning"]), "ok": ok,
@@ -1290,7 +1299,7 @@ def needle(path, target):
            "found": [c in r["text"] for c in codes], "answer": r["text"][:200], "finish": r["finish"]}
     msgs += [{"role": "assistant", "content": r["text"]},
              {"role": "user", "content": "Which of them comes last in alphabetical order? Just the code."}]
-    r2 = chat(msgs, 1024, temperature=0, effort="none")
+    r2 = chat(msgs, 4096, temperature=0)  # comparing codes needs reasoning: the default effort, as clients send
     out.update(followup_ttft_s=round(r2["ttft"], 2), followup_wall_s=round(r2["wall"], 2), followup=r2["text"][:60],
                followup_ok=max(codes) in r2["text"], followup_cached=r2["cached"], followup_finish=r2["finish"],
                followup_tokens=r2["server_tokens"], followup_reasoning=r2["reasoning"][-200:])

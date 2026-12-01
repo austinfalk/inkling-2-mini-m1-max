@@ -235,6 +235,14 @@ class Prompts(unittest.TestCase):
         self.assertEqual(b.ODD.findall("def f(x):\n    return x  # O(1), naïve, café, — “quoted” → ok"), [])
         self.assertEqual(len(b.ODD.findall("return 结果 or значение or λ")), 2 + 8 + 1)
 
+    def test_output_flags(self):
+        r = lambda text, reasoning="": {"text": text, "reasoning": reasoning}
+        self.assertEqual(b.output_flags(r("4"), True, "none"), [])
+        self.assertEqual(b.output_flags(r("", "the user asks"), True, "none"), ["NOTEXT"])  # thought, never answered
+        self.assertEqual(b.output_flags(r("", "the user asks"), True, None), [])  # reasoning is an answer here
+        self.assertEqual(b.output_flags(r(""), False, "none"), ["EMPTY", "NOTEXT", "BAD"])
+        self.assertEqual(b.output_flags(r("значение"), True, None), ["ODD"])
+
     def test_growth_corpus(self):
         """grow.txt holds tracked source only: no dot folder such as .zig-cache, sorted, each file once."""
         with tempfile.TemporaryDirectory() as t:

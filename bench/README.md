@@ -50,8 +50,9 @@ noise in [the method](#the-method). The run also records:
   `config.json`, the harness commit and whether tracked files differ from it;
 - `env0` and `env1`: power, the full `pmset -g therm`, the load average, and
   video encoder and Time Machine use;
-- flags: `LOOP:`, `EMPTY:`, `BAD:` and `ODD:` (an out-of-script character)
-  for a workload's output, `VIDEO_ENCODING`, `BACKUP_RUNNING` and
+- flags: `LOOP:`, `EMPTY:`, `NOTEXT:` (a thinking-off request with no
+  answer text), `BAD:` and `ODD:` (an out-of-script character) for a
+  workload's output, `VIDEO_ENCODING`, `BACKUP_RUNNING` and
   `ON_BATTERY`.
 
 A step refuses to start on battery, or while the load average stays over 4
@@ -84,7 +85,7 @@ non-zero on a `FAIL`, which stops the window. The bounds, in `bench.py`:
 | `graded` | all 16 cases pass |
 | `followtools`, `longctx` and `needle` follow-ups | `cached` is at least the previous turn's prompt less 64 tokens, and the first token comes within 2 s plus 1 s for each 25K tokens of prompt |
 | `longctx` cold sessions | `cached` is at most 64: the nonce leaves nothing to restore |
-| `needle` | every code is found, and the follow-up names the right one |
+| `needle` | every code is found, and the follow-up, sent at the default effort because comparing the codes needs reasoning, names the right one |
 | `odd` | at most 1 answer holds an out-of-script character |
 | `mem` | the gate before it wrote at most 256 MiB to swap |
 | `grow` | the session reaches TARGET, every code is found, the code survives the restart, and the turn past `--ctx-size` is refused within 60 s |
