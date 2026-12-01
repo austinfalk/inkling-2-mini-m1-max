@@ -70,11 +70,6 @@ else
 	expect "mlx-serve runs as" "$(ps -o user= -p "$pid")" "$LLM_USER"
 fi
 expect "key file permissions" "$(stat -f %Sp:%Su "$KEY_FILE" 2>/dev/null)" "-rw-------:$LLM_USER"
-if [ -e "$MLX_SERVE_GEN_SETTINGS" ]; then
-	fail "$MLX_SERVE_GEN_SETTINGS exists, so requests that name no effort may not get the template's high (re-run scripts/3-services.sh)"
-else
-	pass "reasoning effort high unless a request names one (the template's default)"
-fi
 
 step "Nothing listens beyond loopback"
 # Every socket mlx-serve listens on, since by default it listens on every
@@ -113,6 +108,20 @@ answer=$(curl_hdr "Authorization: Bearer $KEY" -s -m 120 -H 'Content-Type: appli
 	-d "{\"model\":\"$LLM_MODEL_ID\",\"max_tokens\":2048,\"messages\":[{\"role\":\"user\",\"content\":\"What is 2+2?\"},{\"role\":\"assistant\",\"content\":\"4\"},{\"role\":\"user\",\"content\":\"And 3+3? Digits only.\"}]}" \
 	"$EP/v1/chat/completions" | plutil -extract choices.0.message.content raw -o - - 2>/dev/null)
 expect "a follow-up's answer" "$(printf '%s' "$answer" | tr -d '[:space:].')" 6
+# A request that names no effort must get the template's default, high: the
+# effort is rendered into the prompt, so the two prompts are the same length
+# only if the server filled in high. mlx-serve 26.11.4 renders 0 instead.
+prompt_tokens() {
+	curl_hdr "Authorization: Bearer $KEY" -s -m 60 -H 'Content-Type: application/json' \
+		-d "{\"model\":\"$LLM_MODEL_ID\",\"max_tokens\":1,\"messages\":[{\"role\":\"user\",\"content\":\"Hi.\"}]$1}" \
+		"$EP/v1/chat/completions" | plutil -extract usage.prompt_tokens raw -o - - 2>/dev/null
+}
+n_default=$(prompt_tokens '')
+n_high=$(prompt_tokens ',\"reasoning_effort\":\"high\"')
+case "$n_default" in
+'' | *[!0-9]*) fail "no prompt token count for a request with no effort" ;;
+*) expect "prompt tokens with no effort, as with high" "$n_default" "$n_high" ;;
+esac
 
 step "Machine"
 if fdesetup status 2>/dev/null | grep -q 'is On'; then
