@@ -21,7 +21,7 @@ compares each source with its pin.
 |---|---|---|---|
 | mlx-serve | `v26.11.4`, `45df50e9` | the commit, after the fetch | [releases](https://github.com/ddalcu/mlx-serve/releases) and commits to `main` |
 | [namp's patch](findings.md#namps-patch) | `de6fddb2`, SHA-256 `21f06b14` | `scripts/check-patch.sh` applies it to `src/` | [namp/mlx-serve-inkling2-m1](https://github.com/namp/mlx-serve-inkling2-m1) |
-| [This repo's patch](findings.md#this-repos-patch), seven parts | SHA-256 `e1b175ea` | `scripts/check-patch.sh` applies it on top | upstream fixes it carries |
+| [This repo's patch](findings.md#this-repos-patch), eight parts | SHA-256 `100603a9` | `scripts/check-patch.sh` applies it on top | upstream fixes it carries |
 | Zig | 0.17.0 | `ZIG_SHA256` | the version upstream's `fetch-zig.sh` names |
 | libllama | b12110 | `LLAMA_DYLIB_SHA256` | the tag upstream's `fetch-llama.sh` names |
 | The release | `thinkingmachines/Inkling-2-Mini` at `c9d02830` | `config/model-source.sha256` | the Hugging Face repo |
@@ -161,7 +161,8 @@ matches r0's 18.6-18.8), a one-row trunk kernel and fewer command buffers
 2. **The ninth verified row.** A round's cost jumps about 8.3 ms at 9 rows.
    About 4.9 ms of it is MLX's `affine_qmv_mma` switching to 16 row slots,
    which is arithmetic, and cutting it changes the sums. The other 3.4 ms is
-   in mlx-serve's own kernels and not yet attributed. Removing the whole step
+   in mlx-serve's own kernels. The patch's chunked verify took 4.9-11.3 ms off
+   rounds of 11-16 rows but only 1.0 ms at 9 and 10. Removing the whole step
    would make copy rounds 7% faster at 0.90 acceptance and 17% at 0.95
    (inferred from `rounds.chooseRows`). Estimate for the mlx-serve part:
    3-6% faster edits.

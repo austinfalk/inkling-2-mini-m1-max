@@ -87,7 +87,7 @@ are in [production](production.md#gates-and-quality). **Kept** (r1).
 
 ### This repo's patch
 
-`patches/inkling2-m1-speed.patch` holds seven parts.
+`patches/inkling2-m1-speed.patch` holds eight parts.
 
 **Copied spans verify 16 rows at any context.** Upstream proposes up to 15
 copied tokens, but the fused verify read attended only the first 8 rows. The
@@ -217,6 +217,53 @@ saved per field is about all the rewrite does, so read its gain as **about
 bar. Gates passed: graded edits, follow-ups with tools, the out-of-script
 count, long sessions, needles to 255K with their follow-ups, and memory with
 0 MiB written to swap. **Kept** (r3).
+
+**The fused verify reads at most 8 query rows a launch.** A verify of S rows
+gives `qkv_ink2_verify.metal` S times 3 query rows (3 query heads a KV head),
+held as `ceil(3S / 8)` 8x8 tiles in registers. Past 8 rows it needs 4 to 6
+tiles, and the round's cost climbs in steps at 9, 11 and 14 rows. The patch
+keeps 3 tiles a threadgroup: the launch's grid z carries the row chunks beside
+the key splits, and each chunk writes its own rows of the same partial
+arrays, so the merge is unchanged. A chunk must hold whole tiles, because the
+online softmax decides its rescale with `simd_any` over a tile, so 8 rows is
+the only exact width at 3 heads, and 9 rows go 8 + 1.
+`MLX_SERVE_INKLING2_VERIFY_QROWS` sets the width, and 0 restores the one wide
+launch.
+
+- **Output:** the same bits. With `INKLING2_VERIFY_CHECK` on, the server
+  compared every chunked verify with the wide launch inside the visit: 1,792
+  verifies, 0 differed. KLD from the release is 0.0092 short and 0.0109 long,
+  as r3. Every gate passed, including needles to 255K and the out-of-script
+  count.
+- **Round costs:** the server's own `[rounds]` ladder, one binary with the
+  setting off and on, 3 scored boots a side beside production (2026-11-30,
+  `bench/out/decode/vchunk/results/ladder-20261130-145215.txt`). Rounds of
+  11-16 copied rows took 4.9-11.3 ms less, 6-13%. Rows 1-10 moved 1.0 ms or
+  less, inside the noise. No width got slower.
+- **Edits, one binary:** window vq1 (2026-11-30), the setting off and on, 4
+  runs a side, alternating. Edits 356-372 chars/s against 325-333, +11.1%
+  (paired 95% interval +10.2% to +17.2%). Four requests at once +0.1% and
+  two at once -2.0%, both inside their noise. Verdict **KEEP**.
+- **Full panel against r3:** windows vchunk1 and vchunk2 (2026-11-30), 3 runs
+  a side after a Time Machine backup voided three:
+
+| Workload | Candidate | r3 | Change |
+|---|---|---|---|
+| Edits (target) | 351-362 chars/s | 323-337 | +8.8%, 95% +6.9% to +15.0% |
+| Decode, greedy (target) | 53.8-55.8 tok/s | 54.1-54.9 | +1.1% |
+| Reasoning at the default effort (target) | 56.8-58.5 | 58.4-58.7 | -1.0% |
+| Plain step (target) | 18.8-18.9 ms | 18.7-18.8 | -0.5% |
+| Decode, sampled, total | 52.3-53.1 tok/s | 54.5-55.9 | -3.6% |
+| Four at once | 75.5-87.1 | 79.2-87.4 | -1.6% |
+| Decode after 71K | 36.0-37.0 | 36.2-36.3 | 0.0% |
+
+The sampled total crossed its 3.3% bar, so the rule asked for a rerun
+(`CONFIRM`). Sampled requests never verified more than 8 rows in either
+arm's log, and at 8 rows or fewer the patch makes the same launch, so the
+change had no way to reach them. Window vt1 (2026-11-30) checked anyway: one
+binary, sampled decode alone, 19 runs off and 18 on after video encoding
+voided five. The sampled total read +0.3% (95% -0.1% to +7.2%), and the loss
+did not repeat. **Kept** (r4).
 
 ### Accepted trades
 
