@@ -605,6 +605,14 @@ class KeepRule(unittest.TestCase):
         cand = [mech_row("x", 18.8, t1_med=49.0), mech_row("x", 18.9, t1_med=49.5)]
         self.assertEqual(self.verdicts(ctrl, cand, ["plain_step_ms"])[1], "TRADE")
 
+    def test_zero_mechanism_has_no_ratio(self):
+        """A sampled-only panel can run no copy round: copy_per_round reads 0 and gets no ratio, not a crash."""
+        mk = lambda name, plain, cp: {**row(name), "server": {"plain_step_ms": plain, "spec": {"copy_per_round": cp}}}
+        ctrl = [mk("c", 18.8, 0), mk("c", 18.7, 7.0)]
+        cand = [mk("x", 18.8, 0), mk("x", 18.8, 0)]
+        lines, _ = b.keep_rule(ctrl, cand, ["plain_step_ms"])
+        self.assertIn("a run reads 0", next(l for l in lines if l.startswith("copy_per_round ")))
+
     def test_mechanism_needs_the_same_workloads(self):
         ctrl = [{**mech_row("c", 19.3), "cfg": {}} for _ in range(2)]
         cand = [{**mech_row("x", 18.8), "cfg": {"workloads": ["greedy"]}} for _ in range(2)]

@@ -998,6 +998,9 @@ def keep_rule(ctrl, cand, targets=(), effect=EFFECT):
                          f"{MIN_RUNS} an arm; {size}")
             continue
         cv, nv = [scores(r)[m] for r in cr], [scores(r)[m] for r in nr]
+        if 0 in cv or 0 in nv:  # copy_per_round in a panel with no copy rounds: no ratio to take
+            lines.append(f"{m:18} -      a run reads 0{tag}; no ratio")
+            continue
         med_c, med_n = statistics.median(cv), statistics.median(nv)
         change = ((med_n / med_c - 1) if up else (1 - med_n / med_c)) if med_c else 0.0  # above 0 is better
         r, lo, hi, paired = ratio_interval(m, up, cr, nr, rng)
