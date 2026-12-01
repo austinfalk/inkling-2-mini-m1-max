@@ -3,19 +3,32 @@
 One entry for each [release](docs/improving.md#cutting-a-release), newest
 first. Each entry is the release's notes on GitHub.
 
-## r4 (draft)
+## r4, 2026-12-01
 
-Not yet released: cut after `verify.sh` passes on the merged build.
+Code from PR #64 (`23db489`), tagged on this entry's docs merge. r3 with an
+eighth part in the speed patch: the fused verify reads at most 8 query rows
+a launch, with the rest in further chunks of the same launch. Byte-identical
+output.
 
-- **Change:** the speed patch's eighth part. The fused verify reads at most 8
-  query rows a launch, with the rest in further chunks of the same launch.
-  Byte-identical output.
-- **Patches:** `inkling2-m1.patch` unchanged. `inkling2-m1-speed.patch`,
-  SHA-256 `100603a9f395774a5a76f948891df9c1d2482f88aee2066a154471824639200c`.
-- **Speed:** edits about 9-11% faster than r3. Other workloads unchanged
-  within their noise ([findings](docs/findings.md#this-repos-patch)).
+- **Build:** `26.11.4-inkling2-m1-14c6f100`, from mlx-serve `v26.11.4`
+  (`45df50e9adf7975bf31ee198c7440ec511c6162e`).
+- **Patches:** `inkling2-m1.patch` unchanged, SHA-256
+  `21f06b14df4fa85a276bd4ff7ab7f138f83d6591ffdd80298fb0275371657ee9`.
+  `inkling2-m1-speed.patch`, eight parts, SHA-256
+  `100603a9f395774a5a76f948891df9c1d2482f88aee2066a154471824639200c`.
+- **Model:** r3's pack and drafter.
+- **Flags:** r3's.
+- **Speed:** whole-file edits 351-362 chars/s against r3's 323-337 in the
+  same windows, +8.8%; +11.1% with one binary and the setting off and on.
+  Rounds of 11-16 copied rows take 4.9-11.3 ms less. Greedy 53.8-55.8 tok/s,
+  sampled 52.0-52.3, default effort 56.8-58.5 over 3 panels, unchanged within
+  their noise. A sampled-decode loss flagged in the full panel did not repeat
+  over 19 runs against 18. The A/B is in
+  [findings](docs/findings.md#this-repos-patch).
 - **Quality:** gates passed, needles to 255K; KLD 0.0092 short and 0.0109
-  long, as r3.
+  long from the release, as r3. `verify.sh` passed on the installed build.
+- **Accepted trades:** none beyond r1's.
+- **Known issues:** as r1. The out-of-script count found 0 in 24,864 tokens.
 
 ## r3, 2026-11-30
 
