@@ -37,7 +37,7 @@ reasoning) is not carried; it comes with the next mlx-serve release.
   ([production](docs/production.md#speed)).
 - **Quality:** gates passed, needles to 255K with every follow-up right; 0
   out-of-script tokens in 30,236. KLD as r4, not rerun: the part changes only
-  the prompt. verify.sh: TODO
+  the prompt. `verify.sh` passed on the installed build, 0 failures.
 - **Accepted trades:** a turn that names no effort reasons about twice as
   long, median 6,191 characters against 2,967 over 18 asks, with 15 against
   8 stopped at the token limit, so its answer starts later. The model runs
