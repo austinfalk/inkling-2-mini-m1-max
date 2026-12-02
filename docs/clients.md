@@ -3,8 +3,9 @@
 How to use the server from an agent client, OpenCode or pi. Another Linux or
 macOS machine reaches the server over Tailscale; the server itself uses the
 local address ([on the server](#on-the-server-itself)). Do the steps in
-order, and run each check before the next. Written for OpenCode 2.3.2, and
-not yet followed against mlx-serve.
+order, step 3 for OpenCode and step 4 for pi, and run each check before the
+next. Written for OpenCode 2.3.2 and pi 1.7.0. pi's server setup was
+followed against mlx-serve on 2026-12-02.
 
 **If you are an agent:** do one step at a time and run its check. If a check
 fails, or a command, flag or config key is missing from the installed
@@ -23,7 +24,7 @@ Below, `ENDPOINT` is the `Endpoint` line that `3-services.sh` printed,
 without the trailing `/v1`: `https://<machine>.<tailnet>.ts.net`, with
 `:PORT` if the server sets `LLM_HTTPS_PORT`. Use the full name, not the short
 one `tailscale status` shows, or TLS fails. Replace `ENDPOINT` in the config
-in step 3, and in a shell run `export ENDPOINT=https://...` once.
+in steps 3 and 4, and in a shell run `export ENDPOINT=https://...` once.
 
 ## 1. Tailscale
 
@@ -169,9 +170,90 @@ opencode models --standalone | grep '^tailnet/'    # tailnet/Inkling-2-Mini-Unce
 `opencode debug config --standalone` shows how OpenCode read the file.
 Without `--standalone`, a background `opencode serve` keeps its old config.
 
-## 4. Check a session
+## 4. pi
 
-Run a first turn, a follow-up and a tool call in a scratch folder:
+Install pi with Homebrew (`brew install pi-coding-agent`). Put this in
+`~/.pi/agent/models.json`. pi runs the `apiKey` command at each request, so
+the key stays in its file.
+
+```json
+{
+  "$schema": "https://pi.dev/schemas/models.schema.json",
+  "providers": {
+    "tailnet": {
+      "name": "LLM server",
+      "baseUrl": "ENDPOINT/v1",
+      "api": "openai-completions",
+      "apiKey": "!cat ~/.config/llm-server/api-key",
+      "compat": {
+        "thinkingFormat": "openai",
+        "supportsReasoningEffort": true,
+        "maxTokensField": "max_tokens"
+      },
+      "models": [
+        {
+          "id": "Inkling-2-Mini-Uncensored-8bit",
+          "name": "Inkling 2 Mini Uncensored",
+          "reasoning": true,
+          "input": ["text", "image"],
+          "contextWindow": 262144,
+          "maxTokens": 32768,
+          "thinkingLevelMap": {
+            "off": "none", "minimal": "minimal", "low": "low", "medium": "medium",
+            "high": "high", "xhigh": "xhigh", "max": "max"
+          }
+        }
+      ]
+    }
+  }
+}
+```
+
+And this in `~/.pi/agent/settings.json`:
+
+```json
+{
+  "defaultProvider": "tailnet",
+  "defaultModel": "Inkling-2-Mini-Uncensored-8bit",
+  "defaultThinkingLevel": "high",
+  "enabledModels": ["tailnet/*"],
+  "selfUpdateCommand": ["brew", "upgrade", "pi-coding-agent"]
+}
+```
+
+Why each setting is there:
+
+- `compat`: pi guesses these from the URL and knows only hosted services.
+  With them, pi sends `reasoning_effort`, and `--thinking off` reaches the
+  server as `thinking=false`.
+- `thinkingLevelMap` maps each of pi's levels to the effort word of the same
+  name, and `off` to `none`. pi offers `xhigh` and `max` only when the map
+  names them.
+- `defaultThinkingLevel` `high`: pi's own default is `medium`. `high` is the
+  template's default, the effort OpenCode gets when it sends none.
+- `enabledModels`: pi starts with and cycles through only this server's
+  model. pi lists a hosted provider only once it has that provider's
+  credentials, so it offers no hosted models by default.
+- `selfUpdateCommand`: `pi update` upgrades through Homebrew.
+- Homebrew's `pi-coding-agent` depends on `node` and links it over a linked
+  `node@N`. pi runs on its own `node` either way, so relink yours after the
+  install if you need it.
+
+**Check:**
+
+```sh
+pi --list-models    # tailnet  Inkling-2-Mini-Uncensored-8bit  262.1K  32.8K  yes  yes
+```
+
+Several pi workers can share the server. In one informal trial on
+2026-12-02, outside a bench window, two workers each decoded at 35 to
+40 tok/s while both ran, against 50 to 75 alone. The drafter stayed on,
+and each worker's prompt stayed cached.
+
+## 5. Check a session
+
+Run a first turn, a follow-up and a tool call in a scratch folder. For
+OpenCode:
 
 ```sh
 cd "$(mktemp -d)" && printf 'blue heron\n' > note.txt
@@ -180,9 +262,20 @@ opencode run --standalone -c "Now reply with the single word YES."
 opencode run --standalone "Read note.txt with your tool and reply with its contents only."
 ```
 
+For pi:
+
+```sh
+cd "$(mktemp -d)" && printf 'blue heron\n' > note.txt
+pi -p "Reply with the single word OK." </dev/null
+pi -c -p "Now reply with the single word YES." </dev/null
+pi -p "Read note.txt with your tool and reply with its contents only." </dev/null
+```
+
 The replies are `OK`, `YES` and `blue heron`. `opencode run` exits 0 even
-after an error, so read each reply. The follow-up starts sooner than the
-first turn, because the server caches the conversation.
+after an error, so read each reply. In print mode pi reads piped standard
+input to its end, so without `</dev/null` it waits forever under a script or
+an agent's shell. The follow-up starts sooner than the first turn, because
+the server caches the conversation.
 `scripts/check-client.sh`, one command for these checks, is *(not yet)*.
 
 ## Keep sessions fast
@@ -191,7 +284,7 @@ first turn, because the server caches the conversation.
   about 2,000 tokens back makes the server read the prompt again
   ([known issues](production.md#known-issues)). Keep sessions going, and turn
   off MCP servers that a session does not need.
-- Requests share the GPU, so run one agent at a time.
+- Requests share the GPU, so each agent slows while another runs.
 
 ## Other clients
 
@@ -217,18 +310,8 @@ only this model and never its hosted free models:
 ]
 ```
 
-## pi *(not yet tested)*
-
-[pi](https://pi.dev) reads custom providers from `~/.pi/agent/models.json`.
-Check each field name against pi's
-[models configuration](https://pi.dev/docs/latest/models-configuration) docs
-for the installed version. The provider needs:
-
-- `api` `openai-completions`, and `baseUrl` `ENDPOINT/v1`.
-- `apiKey` `"!cat ~/.config/llm-server/api-key"`, never the key itself.
-- One model: `id` `Inkling-2-Mini-Uncensored-8bit`, `reasoning` true,
-  `input` text and image, `contextWindow` 262144, `maxTokens` 32768.
-- A `thinkingLevelMap` with `off` to `none` and pi's other levels to the
-  effort words of the same name.
-
-Check it with the three asks of [step 4](#4-check-a-session).
+For pi, use the provider ID `local` instead of `tailnet` in both files, and
+set `baseUrl` to that address. `defaultProvider` is `local`, and
+`enabledModels` is `["local/*"]`. pi needs no rule like OpenCode's
+`policies`. With no other credentials, `pi --list-models` lists only
+`local`.
