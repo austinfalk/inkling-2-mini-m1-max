@@ -191,7 +191,7 @@ first turn, because the server caches the conversation.
   about 2,000 tokens back makes the server read the prompt again
   ([known issues](production.md#known-issues)). Keep sessions going, and turn
   off MCP servers that a session does not need.
-- Requests share the GPU, so run one agent at a time.
+- Requests share the GPU, so each agent slows while another runs.
 
 ## Other clients
 
@@ -217,18 +217,80 @@ only this model and never its hosted free models:
 ]
 ```
 
-## pi *(not yet tested)*
+## pi
 
-[pi](https://pi.dev) reads custom providers from `~/.pi/agent/models.json`.
-Check each field name against pi's
-[models configuration](https://pi.dev/docs/latest/models-configuration) docs
-for the installed version. The provider needs:
+Install pi with Homebrew (`brew install pi-coding-agent`). Put this in
+`~/.pi/agent/models.json`. pi runs the `apiKey` command at each request, so
+the key stays in its file.
 
-- `api` `openai-completions`, and `baseUrl` `ENDPOINT/v1`.
-- `apiKey` `"!cat ~/.config/llm-server/api-key"`, never the key itself.
-- One model: `id` `Inkling-2-Mini-Uncensored-8bit`, `reasoning` true,
-  `input` text and image, `contextWindow` 262144, `maxTokens` 32768.
-- A `thinkingLevelMap` with `off` to `none` and pi's other levels to the
-  effort words of the same name.
+```json
+{
+  "$schema": "https://pi.dev/schemas/models.schema.json",
+  "providers": {
+    "tailnet": {
+      "name": "LLM server",
+      "baseUrl": "ENDPOINT/v1",
+      "api": "openai-completions",
+      "apiKey": "!cat ~/.config/llm-server/api-key",
+      "compat": {
+        "thinkingFormat": "openai",
+        "supportsReasoningEffort": true,
+        "maxTokensField": "max_tokens"
+      },
+      "models": [
+        {
+          "id": "Inkling-2-Mini-Uncensored-8bit",
+          "name": "Inkling 2 Mini Uncensored",
+          "reasoning": true,
+          "input": ["text", "image"],
+          "contextWindow": 262144,
+          "maxTokens": 32768,
+          "thinkingLevelMap": {
+            "off": "none", "minimal": "minimal", "low": "low", "medium": "medium",
+            "high": "high", "xhigh": "xhigh", "max": "max"
+          }
+        }
+      ]
+    }
+  }
+}
+```
 
-Check it with the three asks of [step 4](#4-check-a-session).
+And this in `~/.pi/agent/settings.json`:
+
+```json
+{
+  "defaultProvider": "tailnet",
+  "defaultModel": "Inkling-2-Mini-Uncensored-8bit",
+  "defaultThinkingLevel": "high",
+  "selfUpdateCommand": ["brew", "upgrade", "pi-coding-agent"]
+}
+```
+
+Why each setting is there:
+
+- `compat`: pi guesses these from the URL and knows only hosted services.
+  With them, pi sends `reasoning_effort`, and `--thinking off` reaches the
+  server as `thinking=false`.
+- `thinkingLevelMap` maps each of pi's levels to the effort word of the same
+  name, and `off` to `none`. pi offers `xhigh` and `max` only when the map
+  names them.
+- `defaultThinkingLevel` `high`: pi's own default is `medium`. `high` is the
+  template's default, the effort OpenCode gets when it sends none.
+- `selfUpdateCommand`: `pi update` upgrades through Homebrew.
+- Homebrew's `pi-coding-agent` depends on `node` and links it over a linked
+  `node@N`. pi runs on its own `node` either way, so relink yours after the
+  install if you need it.
+
+On the server itself, use the provider ID `local` and `baseUrl`
+`http://127.0.0.1:8000/v1`.
+
+**Check** with the three asks of [step 4](#4-check-a-session), run as
+`pi -p "..." </dev/null` and `pi -c -p "..." </dev/null`. In print mode pi
+reads piped standard input to its end, so without `</dev/null` it waits
+forever under a script or an agent's shell.
+
+Several pi workers can share the server. In one informal trial on
+2026-12-02, outside a bench window, two workers each decoded at 35 to
+40 tok/s while both ran, against 50 to 75 alone. The drafter stayed on,
+and each worker's prompt stayed cached.
