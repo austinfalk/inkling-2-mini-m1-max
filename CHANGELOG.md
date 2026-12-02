@@ -3,20 +3,46 @@
 One entry for each [release](docs/improving.md#cutting-a-release), newest
 first. Each entry is the release's notes on GitHub.
 
-## r5 (draft)
+## r5, 2026-12-01
 
-Not yet released: cut after `verify.sh` passes on the merged build.
+Code from PR #70 (`205f8d2`), tagged on this entry's docs merge. r4 with a
+ninth part in the speed patch, upstream's `8dfc612`
+(`p.chat.thinking_default = .on`): a request that names no effort, as
+OpenCode sends by default, thinks at the template's `high` (0.9). r4
+rendered 0, the same prompt as `none`. Upstream's #1400 (`none` skips
+reasoning) is not carried; it comes with the next mlx-serve release.
 
-- **Change:** the speed patch's ninth part, upstream's `8dfc612`. A request
-  that names no effort, as OpenCode sends by default, thinks at the
-  template's `high` (0.9). r4 rendered 0, the level of `none`.
-- **Patches:** `inkling2-m1.patch` unchanged. `inkling2-m1-speed.patch`,
-  SHA-256 `bff8e7d4406837df44a5f368a96a63a57e32b065cf3fd32db2bf23421bb7c280`.
-- **Speed:** unchanged within noise.
-- **Trade:** a turn that names no effort reasons about twice as long, median
-  6,191 characters against 2,967, so its answer starts later
-  ([findings](docs/findings.md#this-repos-patch)).
-- **Quality:** gates passed, needles to 255K with every follow-up right.
+- **Build:** `26.11.4-inkling2-m1-0d116a86`, from mlx-serve `v26.11.4`
+  (`45df50e9adf7975bf31ee198c7440ec511c6162e`).
+- **Patches:** `inkling2-m1.patch` unchanged, SHA-256
+  `21f06b14df4fa85a276bd4ff7ab7f138f83d6591ffdd80298fb0275371657ee9`.
+  `inkling2-m1-speed.patch`, nine parts, SHA-256
+  `bff8e7d4406837df44a5f368a96a63a57e32b065cf3fd32db2bf23421bb7c280`.
+- **Model:** r4's pack and drafter.
+- **Flags:** r4's.
+- **Speed:** unchanged within noise. Window effdef1 (2026-12-01), 3 runs of
+  the r5 code alternating with 3 of r4, with r4's baseline median in
+  brackets: greedy 53.6-54.9 tok/s (54.8), sampled 52.8-53.7 (52.2),
+  default effort 55.5-57.5 (58.0), edits 362.6-365.7 chars/s (360), four at
+  once 81.3-87.7 (85.4), plain step 18.6-18.8 ms at three starts (18.8-18.9).
+  Prompt reading at 12K and 38K read 6% lower, drift through the window in
+  both arms. The A/B is in
+  [findings](docs/findings.md#this-repos-patch).
+- **Against stock** mlx-serve `v26.11.4`, no patches, serving the release
+  (window stock1, 2026-12-01, 3 runs a side): greedy 54.5-55.3 tok/s against
+  38.1-38.2 (+43%), edits 352-364 chars/s against 82-85 (4.4 times), four at
+  once 70.7-87.7 against 42.6-43.4, follow-ups about 30% sooner. Stock does
+  not draft on this model, and re-reads the prompt when a client switches
+  between two long conversations (338-412 s against 0.9-1.0)
+  ([production](docs/production.md#speed)).
+- **Quality:** gates passed, needles to 255K with every follow-up right; 0
+  out-of-script tokens in 30,236. KLD as r4, not rerun: the part changes only
+  the prompt. `verify.sh` passed on the installed build, 0 failures.
+- **Accepted trades:** a turn that names no effort reasons about twice as
+  long, median 6,191 characters against 2,967 over 18 asks, with 15 against
+  8 stopped at the token limit, so its answer starts later. The model runs
+  as its template defines.
+- **Known issues:** as r1. Effort `none` still reasons, until #1400.
 
 ## r4, 2026-12-01
 

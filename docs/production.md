@@ -5,11 +5,14 @@ page. The evidence is in [findings](findings.md).
 
 ## Release
 
-r4: the code of PR #64 (`23db489`, merged 2026-11-30), with this page
+r5: the code of PR #70 (`205f8d2`, merged 2026-12-01), with this page
 rewritten for it. The build folder is
-`~/.mlx-serve/builds/26.11.4-inkling2-m1-14c6f100`: the tag, then the first
-8 hex digits of the SHA-256 of both patches joined. What each release
-changed is in [CHANGELOG.md](../CHANGELOG.md).
+`~/.mlx-serve/builds/26.11.4-inkling2-m1-0d116a86`: the tag, then the first
+8 hex digits of the SHA-256 of both patches joined. r5 is r4 with a ninth
+speed-patch part, upstream's `8dfc612`: a request that names no effort, as
+OpenCode sends by default, thinks at the template's `high` (0.9) instead of
+0, the level of `none`. Decode speed is unchanged. What each release changed
+is in [CHANGELOG.md](../CHANGELOG.md).
 
 ## Pins
 
@@ -52,58 +55,78 @@ compares each source with its pin.
 
 ## Speed
 
-Three full panels of the r4 code, on build `dev-vchunk`, whose sources the
-merged patch rebuilds exactly: one in window vchunk1 (2026-11-30 17:53) and
-two in window vchunk2 (20:07 and 20:43), each after an unscored warm-up. A
-Time Machine backup voided vchunk1's other two. Every run in vchunk1 read
-prompts slower, the r3 control runs included, so prompt reading at 3K and
-12K spreads wider than r3's.
+**Against stock mlx-serve.** Window stock1 (2026-12-01, 14:47-19:13), same
+Mac: stock is upstream mlx-serve `v26.11.4` built from the tag with no
+patches, upstream's default flags and MLX's own command-buffer caps, serving
+the release as Thinking Machines ships it (`c9d02830`). r5 is production as
+installed. Three scored runs of stock alternate with three of r5 after an
+unscored warm-up; r5's ranges also hold its three production runs of window
+r5base (13:46-14:42). Ranges over each arm's runs; the change is between medians:
 
-| Workload | Range | Median | Spread |
+| Workload | Stock | r5 | r5 against stock |
 |---|---|---|---|
-| Decode, greedy, short | 53.8-55.8 tok/s | 54.8 | 4% |
-| Decode, sampled at the pack's defaults, thinking off | 52.0-52.3 tok/s | 52.2 | 1% |
-| Reasoning at the default effort, six asks | 56.8-58.5 tok/s | 58.0 | 3% |
-| Reasoning at `medium`, three asks | 55.8-60.0 tok/s | 59.0 | 8% |
-| Whole-file edits, 1-4K of context | 351-362 chars/s | 360 | 3% |
-| Two requests at once | 66.8-70.5 tok/s | 70.0 | 6% |
-| Four requests at once | 75.5-87.1 tok/s | 85.4 | 15% |
-| Prompt reading at 3K | 463-538 tok/s | 523 | 16% |
-| Prompt reading at 12K | 451-514 tok/s | 504 | 14% |
-| Prompt reading at 38K | 422-455 tok/s | 452 | 8% |
-| First token of a follow-up at 3K | 0.27-0.28 s | 0.28 | 4% |
-| First token of a follow-up at 12K | 0.32-0.33 s | 0.32 | 3% |
-| First token of a follow-up at 38K | 0.45-0.46 s | 0.46 | 2% |
-| Decode after a 36K prompt | 41.4-44.2 tok/s | 44.1 | 7% |
-| Decode after a 71K prompt | 36.0-37.0 tok/s | 36.3 | 3% |
-| Start to ready | 13.3 s | 13.3 | 0% |
-| Wired memory after the panel's requests, not a peak | 38.2-38.4 GiB | 38.3 | 1% |
+| Decode, greedy, short | 38.1-38.2 tok/s | 54.5-55.3 | +43% |
+| Decode, sampled at the pack's defaults | 37.9-38.0 tok/s | 52.0-53.0 | +38% |
+| Reasoning with no effort named, six asks | 33.0-34.5 tok/s | 52.8-57.8 | +64% |
+| Whole-file edits, 1-4K of context | 82-85 chars/s | 352-364 | 4.4 times |
+| Two requests at once | 25.2-25.5 tok/s | 62.4-70.9 | 2.8 times |
+| Four requests at once | 42.6-43.4 tok/s | 70.7-87.7 | 1.9 times |
+| Prompt reading at 3K | 359-389 tok/s | 440-552 | +28% |
+| Prompt reading at 12K | 366-389 tok/s | 427-537 | +22% |
+| Prompt reading at 38K | 362-376 tok/s | 403-481 | +14% |
+| First token of a follow-up at 3K | 0.38-0.42 s | 0.27-0.28 | 30% sooner |
+| First token of a follow-up at 12K | 0.46-0.47 s | 0.31-0.32 | 32% sooner |
+| First token of a follow-up at 38K | 0.64-0.66 s | 0.45-0.48 | 28% sooner |
+| Decode after a 36K prompt | 30.3-30.7 tok/s | 41.8-43.5 | +38% |
+| Decode after a 71K prompt | 25.6-26.0 tok/s | 34.0-37.2 | +39% |
+| Switching between two long conversations | 338-412 s to the first token | 0.9-1.0 s | stock re-reads the prompt |
+| Start to ready | 3.3-4.4 s | 13.3-14.3 | stock is 9 s quicker |
 
-The spread is the highest run over the lowest, less one. The
-[keep rule](../bench/README.md#the-method) uses each metric's run-to-run
-noise instead, a standard deviation over 14 panels of the r1 code. Against
-r3's runs in the same windows, only edits moved past their noise, +8.8%
-([This repo's patch](findings.md#this-repos-patch)). The trades r1 accepted
-against r0 are in [findings](findings.md#accepted-trades).
+Every change but start-up is a `GAIN` or outside its noise in `bench.py
+compare stock vs r5` (greedy 95% interval +41.7% to +44.8%, edits 4.26 to
+4.46 times). Stock serves this model without speculative decoding
+(`spec=disabled (inkling2_loop serves serial-only)` in its log): that and
+the copied prompt spans account for most of the decode and edit gap. Its
+default prefix cache, about 8.8 GB, keeps one long conversation, so a switch
+reads the whole prompt again; r5's 16 GB keeps both. Two caveats: the arms
+serve different weights (r5's pack is 8-bit with an uncensoring merged, at
+0.0109 KLD from the release, see below), and stock renders a request with no
+effort at level 0 while r5 renders `high`, so the reasoning row times
+different answers at each arm's own default. The rows go stale with each pin
+bump.
+
+**Against r4.** r5 changes no speed: every metric was inside its noise in
+window effdef1 (2026-12-01), r4 against r5's code, three runs a side. A
+request that names no effort now reasons at `high`: over 18 asks the median
+reasoning was 6,191 characters against r4's 2,967, and 15 against 8 stopped
+at the token limit ([This repo's patch](findings.md#this-repos-patch)).
+From r0 to r5, greedy decode went from 51.5-53.8 tok/s to 54.5-55.3 and
+edits from 255-291 chars/s to 352-364 ([CHANGELOG.md](../CHANGELOG.md)).
+The [keep rule](../bench/README.md#the-method) judges each metric against its
+run-to-run noise.
 
 ## Gates and quality
 
-Window vchunk1, 2026-11-30, on the r4 code (`gates-vchunk.jsonl` and the
-`kld` step), with 0 MiB written to swap at every check:
+Window effdef1, 2026-12-01, on the r5 code (`gates-effdef.jsonl`), every
+gate passed, with 0 MiB written to swap at every check:
 
 - Graded follow-ups 16 of 16. OpenCode-shaped follow-ups with a tool schema
-  at 3K, 12K and 38K all cached, first token in 0.36-0.37, 0.43 and 1.10-1.24
+  at 3K, 12K and 38K all cached, first token in 0.36-0.37, 0.41 and 1.20-1.27
   s.
-- Two long conversations, 128.7K and 111.4K: cached, follow-ups in 0.98 and
-  0.88 s.
+- Two long conversations, 128.7K and 111.4K: cached, follow-ups in 1.01 and
+  0.90 s.
 - Three codes at 10%, 50% and 90% depth of a 128.8K, a 241.7K and a 253.8K
-  prompt: 3 of 3 each, follow-ups cached in 1.16, 2.40 and 1.87 s. The cold
-  reads took 394.0 s, 947.0 s and 1,002.4 s to the first token.
-- Out-of-script count: 0 in 24,864 sampled tokens over 20 answers. r1's
-  check found 0 in 42,711 ([Known defects](findings.md#known-defects)).
-- Mean KLD from the release, long pass: 0.0109, top-1 94.8%, perplexity 7.263
-  against the release's 7.259. Short pass: 0.0092, top-1 96.0%
-  ([The pack](findings.md#the-pack)).
+  prompt: 3 of 3 each, and each follow-up, which asks for the last code
+  alphabetically, answered right; r4's were right too (window vchunk1).
+  Follow-ups cached in 1.13, 2.42 and 1.90 s; the cold reads
+  took 381.2 s, 928.1 s and 1,008.4 s to the first token. Peak wired memory
+  55.0 GiB, at the 253.8K needle.
+- Out-of-script count: 0 in 30,236 sampled tokens over 20 answers
+  ([Known defects](findings.md#known-defects)).
+- Mean KLD from the release, not rerun: the ninth part changes only the
+  prompt a request with no effort renders. r4's long pass: 0.0109, top-1
+  94.8%, perplexity 7.263 against the release's 7.259. Short pass: 0.0092,
+  top-1 96.0% ([The pack](findings.md#the-pack)).
 - Refusals: not run since r0. On r0's engine the pack declined none of 12.
 
 ## Distance to the goal
@@ -118,9 +141,9 @@ it is where the open levers come from.
 | Read bandwidth | about 365 GB/s: MLX's `sum` over 2-4 GB read 357-369 | measured 2026-11-29, `bench/out/decode/results/bw-20261129-2208.json` |
 | Floor for a plain step | 11.0 ms | inferred |
 | Ceiling at one token a step | 91 tok/s | inferred |
+| Plain step on r5 | 18.6-18.8 ms at three starts; a fourth, after a 31.5 s start, read 16.5 | measured, the server's `[rounds]` line, window effdef1's runs and gates |
 | Plain step on r4 | 18.8-18.9 ms at three starts | measured, the server's `[rounds]` line, windows vchunk1 and vchunk2 |
 | Plain step on r3 | 18.8 ms at each of three starts, 53.2 tok/s | measured, the server's `[rounds]` line, window base-r3 `logs/control.log` |
-| Plain step on r1 | 19.1-19.4 ms, median 19.3, 51.8 tok/s | measured, the server's `[rounds]` line at each start, ledger B `logs/control.log` and `logs/f5-ctl.log` |
 | Plain step on r0 | 18.6-18.8 ms | measured, `[spec-stats]` `plain_ms`, `bench/out/PLAN.md` 2026-11-28 15:09 |
 | GPU busy a forward | 17.54 ms | measured, Metal System Trace of r3 at production's caps, 2026-11-30, `bench/out/decode/budget/` |
 | Dispatches a forward | 1,153, of which 699 wait on a barrier for the one before | measured by kernel name, MLX's dispatch log, `bench/out/decode/fuse/results/table-named-dispatches.txt` |
@@ -143,8 +166,9 @@ shader time (experts 8.73 ms, trunk 7.12, `oproj` 1.84), which counted the
 gaps between dispatches as busy.
 
 **The current gap.** The plain step runs at 59% of the bandwidth floor, and
-greedy decode at 54.9 against 91 tok/s. The largest term over the floor is
-the small one-row kernels' own time, then the chain of dependent steps. A drafted round yields more than one
+greedy decode at 54.7 against 91 tok/s. The largest term over the floor is
+the small one-row kernels' own time, then the chain of dependent steps. A
+drafted round yields more than one
 token, so 91 tok/s is not the limit
 ([How close to the limit](findings.md#how-close-to-the-limit)).
 
@@ -180,11 +204,20 @@ matches r0's 18.6-18.8), a one-row trunk kernel and fewer command buffers
    and time the round costs at more than one depth. Estimate: 5-12% deep, at
    high cost.
 6. **Upstream since the pin.** A rebase onto `47dbf8ca` was neutral on every
-   target in window cand1 (2026-11-30), so it waits for a reason.
+   target in window cand1 (2026-11-30). The next mlx-serve release brings
+   [#1400](https://github.com/ddalcu/mlx-serve/pull/1400), which r5 does not
+   carry, and is the time to bump.
 7. **megakernel-zoo's engine**, ported to groups of at most 512 threads.
 8. **A 6-bit head.** It reads 0.13 GB less a step but changes the output.
 
 ## Known issues
+
+- Effort `none` still reasons: the level is a hint, and the template's
+  minimum does not turn reasoning off. Upstream's #1400 makes `none` skip
+  it and comes with the next mlx-serve release
+  ([Reasoning effort](findings.md#reasoning-effort)).
+- A turn that names no effort reasons about twice as long as on r4, so its
+  answer starts later.
 
 - One whole-file edit, a rename in `verify.sh`, is exact on 9 to 13 of 16
   tries at effort `none` ([Known defects](findings.md#known-defects)).
