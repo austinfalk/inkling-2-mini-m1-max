@@ -10,13 +10,13 @@ Every verdict uses the [keep rule](../bench/README.md#the-method), whose
 *(not yet)* rows are the harness's known limits. A window that ran one run an
 arm (A B A) says so. Verdicts before 2026-11-30 used the older rule: the
 candidate's lowest run over every control's highest, with a loss bar of
-the Spread column of [Speed](production.md#speed).
+the workload's spread over production's panel of the time.
 
 **The baseline.** r4's production panel, three runs on the r4 code (windows
 vchunk1 and vchunk2, 2026-11-30, ledger A rows 94, 103 and 105), medians:
 greedy 54.8 tok/s, sampled 52.2, reasoning at the default effort 58.0 (at
 effort 0, below), edits 360 chars/s, four at once 85.4 tok/s, and a plain
-step of 18.8-18.9 ms. [Production](production.md#speed) has the panel. r5,
+step of 18.8-18.9 ms ([CHANGELOG.md](../CHANGELOG.md), r4). r5,
 now in production, changes only how long a turn that names no effort
 reasons (window effdef1, 2026-12-01, [the ninth part](#this-repos-patch)):
 speed unchanged within noise, that reasoning about twice as long (median
@@ -451,8 +451,8 @@ bytes, its floor and where the rest of the step goes.
 - **Drafting adds little on prose.** On r1, plain steps alone give 51.8
   tok/s, and it decodes 52.2-54.0 greedy and 50.5-51.6 sampled. On r4, plain
   steps of 18.8-18.9 ms give 53.0-53.2 tok/s, and it decodes 53.8-55.8
-  greedy and 52.0-52.3 sampled (inferred from
-  [production's panel](production.md#speed)).
+  greedy and 52.0-52.3 sampled (inferred from r4's panel in
+  [CHANGELOG.md](../CHANGELOG.md)).
 - **Each verified row costs a different amount.** On r1, the server times
   rounds of 1 to 9 copied rows at load: 21.0, 35.1, 41.1, 43.7, 47.0, 52.6,
   54.5, 55.0 and 66.7 ms (typical `[rounds]` lines in ledger B's logs, within

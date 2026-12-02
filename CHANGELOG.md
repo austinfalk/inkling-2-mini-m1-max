@@ -28,6 +28,13 @@ reasoning) is not carried; it comes with the next mlx-serve release.
   Prompt reading at 12K and 38K read 6% lower, drift through the window in
   both arms. The A/B is in
   [findings](docs/findings.md#this-repos-patch).
+- **Against stock** mlx-serve `v26.11.4`, no patches, serving the release
+  (window stock1, 2026-12-01, 3 runs a side): greedy 54.5-55.3 tok/s against
+  38.1-38.2 (+43%), edits 352-364 chars/s against 82-85 (4.4 times), four at
+  once 70.7-87.7 against 42.6-43.4, follow-ups about 30% sooner. Stock does
+  not draft on this model, and re-reads the prompt when a client switches
+  between two long conversations (338-412 s against 0.9-1.0)
+  ([production](docs/production.md#speed)).
 - **Quality:** gates passed, needles to 255K with every follow-up right; 0
   out-of-script tokens in 30,236. KLD as r4, not rerun: the part changes only
   the prompt. verify.sh: TODO

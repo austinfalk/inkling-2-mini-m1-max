@@ -55,46 +55,55 @@ compares each source with its pin.
 
 ## Speed
 
-r5's panel is window effdef1 (2026-12-01, 09:13-12:25): three scored runs
-of build `dev-effdef`, r4 plus the ninth part and so r5's sources,
-alternating with three of r4, after an unscored warm-up. The r4 baseline is
-r4's three production panels (windows vchunk1 and vchunk2, 2026-11-30). The
-change is `bench.py compare` against r4's last six runs (windows thinkoff1
-and effdef1, 2026-12-01), with `-` inside the metric's noise.
+**Against stock mlx-serve.** Window stock1 (2026-12-01, 14:47-19:13), same
+Mac: stock is upstream mlx-serve `v26.11.4` built from the tag with no
+patches, upstream's default flags and MLX's own command-buffer caps, serving
+the release as Thinking Machines ships it (`c9d02830`). r5 is production as
+installed. Three scored runs of stock alternate with three of r5 after an
+unscored warm-up; r5's ranges also hold its three production runs of window
+r5base (13:46-14:42). Ranges over each arm's runs; the change is between medians:
 
-| Workload | r5 range | r5 median | r4 baseline | Change |
-|---|---|---|---|---|
-| Decode, greedy, short | 53.6-54.9 tok/s | 54.7 | 54.8 | +0.3%, `-` |
-| Decode, sampled at the pack's defaults, thinking off | 52.8-53.7 tok/s | 52.8 | 52.2 | +1.1%, `-` |
-| Reasoning at the default effort, six asks | 55.5-57.5 tok/s | 57.4 | 58.0 | -1.7%, `-` |
-| Reasoning at `medium`, three asks | 56.8-61.6 tok/s | 60.4 | 59.0 | +3.6%, `-` |
-| Whole-file edits, 1-4K of context | 362.6-365.7 chars/s | 363.1 | 360 | +1.5%, `-` |
-| Two requests at once | 70.2-70.6 tok/s | 70.5 | 70.0 | +0.4%, `-` |
-| Four requests at once | 81.3-87.7 tok/s | 85.6 | 85.4 | -2.0%, `-` |
-| Prompt reading at 3K | 497-552 tok/s | 524 | 523 | -4.8%, `-` |
-| Prompt reading at 12K | 478-537 tok/s | 504 | 504 | -6.1%, drift |
-| Prompt reading at 38K | 429-481 tok/s | 449 | 452 | -6.6%, drift |
-| First token of a follow-up at 3K | 0.27-0.28 s | 0.28 | 0.28 | `-` |
-| First token of a follow-up at 12K | 0.31-0.32 s | 0.32 | 0.32 | `-` |
-| First token of a follow-up at 38K | 0.46-0.47 s | 0.46 | 0.46 | `-` |
-| Decode after a 36K prompt | 43.0-44.6 tok/s | 43.1 | 44.1 | +1.8%, `-` |
-| Decode after a 71K prompt | 36.7-37.2 tok/s | 36.8 | 36.3 | +1.0%, `-` |
-| Start to ready | 13.3-31.5 s | 13.3 | 13.3 | the first start of a new build |
-| Wired memory after the panel's requests, not a peak | 38.4-38.5 GiB | 38.5 | 38.3 | |
+| Workload | Stock | r5 | r5 against stock |
+|---|---|---|---|
+| Decode, greedy, short | 38.1-38.2 tok/s | 54.5-55.3 | +43% |
+| Decode, sampled at the pack's defaults | 37.9-38.0 tok/s | 52.0-53.0 | +38% |
+| Reasoning with no effort named, six asks | 33.0-34.5 tok/s | 52.8-57.8 | +64% |
+| Whole-file edits, 1-4K of context | 82-85 chars/s | 352-364 | 4.4 times |
+| Two requests at once | 25.2-25.5 tok/s | 62.4-70.9 | 2.8 times |
+| Four requests at once | 42.6-43.4 tok/s | 70.7-87.7 | 1.9 times |
+| Prompt reading at 3K | 359-389 tok/s | 440-552 | +28% |
+| Prompt reading at 12K | 366-389 tok/s | 427-537 | +22% |
+| Prompt reading at 38K | 362-376 tok/s | 403-481 | +14% |
+| First token of a follow-up at 3K | 0.38-0.42 s | 0.27-0.28 | 30% sooner |
+| First token of a follow-up at 12K | 0.46-0.47 s | 0.31-0.32 | 32% sooner |
+| First token of a follow-up at 38K | 0.64-0.66 s | 0.45-0.48 | 28% sooner |
+| Decode after a 36K prompt | 30.3-30.7 tok/s | 41.8-43.5 | +38% |
+| Decode after a 71K prompt | 25.6-26.0 tok/s | 34.0-37.2 | +39% |
+| Switching between two long conversations | 338-412 s to the first token | 0.9-1.0 s | stock re-reads the prompt |
+| Start to ready | 3.3-4.4 s | 13.3-14.3 | stock is 9 s quicker |
 
-`compare` flagged prompt reading at 12K and 38K as losses. It fell through
-the window in both arms: r4 read 537 tok/s at 12K in its first run and 469 in
-its last, and r5's last run (504) beat the r4 run before it. At the default
-effort r5 reasons at `high` and r4 at 0, so that row times longer answers:
-over 18 asks a side the median reasoning was 6,191 characters against 2,967,
-and 15 against 8 stopped at the token limit
-([This repo's patch](findings.md#this-repos-patch)). The
-[keep rule](../bench/README.md#the-method) judges each metric against its
-run-to-run noise. The trades r1 accepted against r0 are in
-[findings](findings.md#accepted-trades).
+Every change but start-up is a `GAIN` or outside its noise in `bench.py
+compare stock vs r5` (greedy 95% interval +41.7% to +44.8%, edits 4.26 to
+4.46 times). Stock serves this model without speculative decoding
+(`spec=disabled (inkling2_loop serves serial-only)` in its log): that and
+the copied prompt spans account for most of the decode and edit gap. Its
+default prefix cache, about 8.8 GB, keeps one long conversation, so a switch
+reads the whole prompt again; r5's 16 GB keeps both. Two caveats: the arms
+serve different weights (r5's pack is 8-bit with an uncensoring merged, at
+0.0109 KLD from the release, see below), and stock renders a request with no
+effort at level 0 while r5 renders `high`, so the reasoning row times
+different answers at each arm's own default. The rows go stale with each pin
+bump.
 
-From r0 to r5, greedy decode went from 51.5-53.8 tok/s to 53.6-54.9 and
-edits from 255-291 chars/s to 363-366 ([CHANGELOG.md](../CHANGELOG.md)).
+**Against r4.** r5 changes no speed: every metric was inside its noise in
+window effdef1 (2026-12-01), r4 against r5's code, three runs a side. A
+request that names no effort now reasons at `high`: over 18 asks the median
+reasoning was 6,191 characters against r4's 2,967, and 15 against 8 stopped
+at the token limit ([This repo's patch](findings.md#this-repos-patch)).
+From r0 to r5, greedy decode went from 51.5-53.8 tok/s to 54.5-55.3 and
+edits from 255-291 chars/s to 352-364 ([CHANGELOG.md](../CHANGELOG.md)).
+The [keep rule](../bench/README.md#the-method) judges each metric against its
+run-to-run noise.
 
 ## Gates and quality
 

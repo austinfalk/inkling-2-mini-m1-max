@@ -17,6 +17,20 @@ Anthropic and Ollama APIs.
                                    TLS, tailnet only        API key, model on the GPU
 ```
 
+Against stock mlx-serve 26.11.4 serving the release on the same Mac
+(medians, window stock1, 2026-12-01; [details](docs/production.md#speed)):
+
+| | Stock | This repo, r5 |
+|---|---|---|
+| Decode | 38.2 tok/s | 54.7 (+43%) |
+| Whole-file edits | 83 chars/s | 361 (4.4 times) |
+| Reasoning, each at its default effort | 34.1 tok/s | 56.0 (+64%) |
+| Four requests at once | 43.0 tok/s | 80.7 (1.9 times) |
+| Switching between two long conversations | 338-412 s | 0.9-1.0 s |
+
+Stock runs this model without speculative decoding; namp's patch turns it
+on, and this repo's patch and flags add the rest.
+
 When you finish:
 
 - mlx-serve runs in your login session as a LaunchAgent, restarted if it fails.
