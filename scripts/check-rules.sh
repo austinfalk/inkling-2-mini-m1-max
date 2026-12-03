@@ -22,14 +22,18 @@ trap 'rm -f "$out"' EXIT
 
 fail() { printf 'FAIL %s\n' "$1" >>"$out"; }
 
-git grep -n -I -e 'Authorization' -- '*.sh' | grep -v 'curl_hdr "Authorization' \
+# code FLAGS... -e PATTERN -- PATHS: `file:line:text` matches outside comment
+# lines and outside this file, whose comments and patterns name what it bans.
+code() { git grep -n -I "$@" ':!scripts/check-rules.sh' | grep -v -E '^[^:]+:[0-9]+:[[:space:]]*#'; }
+
+code -e 'Authorization' -- '*.sh' | grep -v 'curl_hdr "Authorization' \
 	| while IFS= read -r l; do fail "$l: send the header with curl_hdr"; done
 
 # shellcheck disable=SC2016 # the pattern names shell variables, unexpanded
-git grep -n -I -E -e '(echo|printf)[^|]*(\$KEY\b|\$\{KEY\}|\$\(key\)|\$\(head -1 "?\$KEY_FILE)' -- '*.sh' \
+code -E -e '(echo|printf)[^|]*(\$KEY\b|\$\{KEY\}|\$\(key\)|\$\(head -1 "?\$KEY_FILE)' -- '*.sh' \
 	| while IFS= read -r l; do fail "$l: prints the API key"; done
 
-git grep -n -I -E -e 'launchctl +(bootout|bootstrap)' -- 'scripts/*.sh' ':!scripts/lib.sh' \
+code -E -e '(^|[;&|({]|\$\(|then|do|else)[[:space:]]*launchctl +(bootout|bootstrap)' -- 'scripts/*.sh' ':!scripts/lib.sh' \
 	| while IFS= read -r l; do fail "$l: use start_job or stop_job from lib.sh"; done
 
 if [ $# -gt 0 ]; then
