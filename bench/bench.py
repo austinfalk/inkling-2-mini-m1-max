@@ -42,6 +42,9 @@ SRC = Path("~/.mlx-serve/builds/src").expanduser()
 MLXLM_PY = Path("~/.mlx-serve/builds/venv-mlxlm/bin/python").expanduser()
 RELEASE = Path("~/.mlx-serve/models/thinkingmachines/Inkling-2-Mini").expanduser()
 PIDFILE = OUT / "server.pid"
+# One GPU job a machine. window.sh takes it for a whole window and sets BENCH_LOCK_HELD; a server booted any
+# other way takes it here, and stop() gives it back.
+LOCK = Path("~/.mlx-serve/window.lock").expanduser()
 LEDGER = OUT / "ledger.jsonl"
 PORT = 8001
 BASE = f"http://127.0.0.1:{PORT}"
@@ -340,6 +343,22 @@ def stop():
             pass
         time.sleep(3)
     PIDFILE.unlink()
+    if (LOCK / "bench.py").exists():
+        (LOCK / "bench.py").unlink()
+        LOCK.rmdir()
+        log(f"gave back {LOCK}")
+
+
+def take_lock():
+    if os.environ.get("BENCH_LOCK_HELD") == "1":
+        return
+    LOCK.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        LOCK.mkdir()
+    except FileExistsError:
+        sys.exit(f"another GPU job holds {LOCK}")
+    (LOCK / "bench.py").write_text(str(os.getpid()))
+    log(f"took {LOCK}")
 
 
 def quiet():
@@ -404,6 +423,7 @@ def server_stats(text):
 def serve(cfg):
     global TOK
     stop()
+    take_lock()
     quiet()
     if subprocess.run(["lsof", "-nP", f"-iTCP:{PORT}", "-sTCP:LISTEN"], capture_output=True).returncode == 0:
         sys.exit(f"port {PORT} is taken")

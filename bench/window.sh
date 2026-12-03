@@ -77,6 +77,7 @@ mkdir "$LOCK" 2>/dev/null || {
 	echo "another window holds $LOCK"
 	exit 1
 }
+export BENCH_LOCK_HELD=1  # bench.py's servers run under this window's lock
 restore() {
 	rmdir "$LOCK"
 	python3 bench.py stop

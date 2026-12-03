@@ -321,6 +321,8 @@ class Server(unittest.TestCase):
         b.PORT, b.BASE = self.port, f"http://127.0.0.1:{self.port}"
         b.OUT = b.REPO = self.d
         b.PIDFILE = self.d / "server.pid"
+        self.saved["LOCK"], b.LOCK = b.LOCK, self.d / "window.lock"
+        self.held = os.environ.pop("BENCH_LOCK_HELD", None)
         b.key, b.Tok, b.MAX_LOAD1 = (lambda: "test"), (lambda model: FakeTok()), 1e9
         b.TOK = FakeTok()
         b.time = Clock
@@ -330,6 +332,9 @@ class Server(unittest.TestCase):
         b.stop()
         for k, v in self.saved.items():
             setattr(b, k, v)
+        os.environ.pop("BENCH_LOCK_HELD", None)
+        if self.held is not None:
+            os.environ["BENCH_LOCK_HELD"] = self.held
         self.tmp.cleanup()
 
     def serve(self, mode, boot):
@@ -343,6 +348,29 @@ class Server(unittest.TestCase):
         self.assertLess(self.serve("ok", BOOT_OK), 30)
         r = b.chat([{"role": "user", "content": "x"}], 4)
         self.assertEqual((r["text"], r["finish"]), ("Hi", "length"))
+
+    def test_lock_held_for_the_server(self):
+        """A server takes the GPU lock and stop() gives it back; a 4xx boot gives it back too."""
+        self.serve("ok", BOOT_OK)
+        self.assertTrue(b.LOCK.is_dir())
+        b.stop()
+        self.assertFalse(b.LOCK.exists())
+        with self.assertRaises(SystemExit):
+            self.serve("404", BOOT_OK)
+        self.assertFalse(b.LOCK.exists())
+
+    def test_lock_held_elsewhere(self):
+        b.LOCK.mkdir()
+        with self.assertRaises(SystemExit) as e:
+            self.serve("ok", BOOT_OK)
+        self.assertIn("holds", str(e.exception))
+        self.assertFalse(b.PIDFILE.exists())
+        self.assertTrue(b.LOCK.is_dir())
+
+    def test_window_holds_lock(self):
+        os.environ["BENCH_LOCK_HELD"] = "1"
+        self.serve("ok", BOOT_OK)
+        self.assertFalse(b.LOCK.exists())
 
     def test_4xx_stops_at_once(self):
         with self.assertRaises(SystemExit) as e:
