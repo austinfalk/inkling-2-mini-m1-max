@@ -4,8 +4,10 @@
 # (`<machine>.<tailnet>.ts.net`, `100.64.0.0/10`, `alice@example.com`).
 #
 #     sh scripts/check-public.sh
+#     git log --format=%B main..HEAD | sh scripts/check-public.sh --stdin
 #
-# Checks, in tracked text files:
+# Checks, in tracked text files, or with --stdin in the text it reads (commit
+# messages, a PR's title and body):
 #   - a home directory path, `/Users/` and then a name (`/Users/$VAR` is fine)
 #   - a `.ts.net` name other than `<machine>.<tailnet>.ts.net`
 #   - an IPv4 address in 100.64.0.0/10 other than that literal range
@@ -20,7 +22,19 @@ set -u
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
 out=$(mktemp) || exit 1
-trap 'rm -f "$out"' EXIT
+text=$(mktemp) || exit 1
+trap 'rm -f "$out" "$text"' EXIT
+
+# search GREP-FLAGS... -e PATTERN: `file:line:match` lines, from the tracked
+# files or, with --stdin, from the text read.
+if [ "${1:-}" = --stdin ]; then
+	cat >"$text"
+	search() { grep -I -n -o "$@" "$text" | sed 's/^/stdin:/'; }
+	what="the text read"
+else
+	search() { git grep -I -n -o "$@"; }
+	what="$(git ls-files | wc -l | tr -d ' ') tracked files"
+fi
 
 # Reads `file:line:match` lines and appends `FAIL file:line: label match`.
 add() {
@@ -31,13 +45,13 @@ add() {
 	}' >>"$out"
 }
 
-git grep -I -n -o -E -e '/Users/[A-Za-z0-9][A-Za-z0-9._-]*' | add "home directory path"
+search -E -e '/Users/[A-Za-z0-9][A-Za-z0-9._-]*' | add "home directory path"
 
-git grep -I -n -o -i -E -e '[A-Za-z0-9<>._-]+\.ts\.net' \
+search -i -E -e '[A-Za-z0-9<>._-]+\.ts\.net' \
 	| grep -v ':<machine>\.<tailnet>\.ts\.net$' | add "tailnet name"
 
 # Every dotted quad, optionally with a prefix length, classified by awk.
-ipv4=$(git grep -I -n -o -E -e '[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(/[0-9]{1,2})?')
+ipv4=$(search -E -e '[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(/[0-9]{1,2})?')
 printf '%s\n' "$ipv4" | awk -F: '
 	{
 		n = split($3, p, /[.\/]/)
@@ -51,9 +65,9 @@ printf '%s\n' "$ipv4" | awk -F: '
 		if (p[1] == 10 || (p[1] == 172 && p[2] >= 16 && p[2] <= 31) || (p[1] == 192 && p[2] == 168)) print
 	}' | add "private LAN address"
 
-git grep -I -n -o -i -E -e 'fd7a:115c:a1e0:[0-9a-f]{1,4}:[0-9a-f:]*' | add "tailnet IPv6 address"
+search -i -E -e 'fd7a:115c:a1e0:[0-9a-f]{1,4}:[0-9a-f:]*' | add "tailnet IPv6 address"
 
-git grep -I -n -o -i -E -e '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}' \
+search -i -E -e '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}' \
 	| grep -v -i -e '@users\.noreply\.github\.com$' -e ':noreply@anthropic\.com$' -e '@example\.com$' \
 	| add "email address"
 
@@ -63,4 +77,4 @@ if [ "$problems" -gt 0 ]; then
 	printf '\n%s problem(s). Use the placeholders in README.md.\n' "$problems"
 	exit 1
 fi
-printf 'ok   %s tracked files: no identifying details\n' "$(git ls-files | wc -l | tr -d ' ')"
+printf 'ok   %s: no identifying details\n' "$what"
