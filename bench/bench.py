@@ -324,6 +324,7 @@ FOOTPRINT_AT_STOP = {}  # the server's footprint read as stop() begins, for the 
 
 def stop():
     if not PIDFILE.exists():
+        give_back_lock()
         return
     pid = int(PIDFILE.read_text())
     FOOTPRINT_AT_STOP["gib"] = parse_footprint(sh("footprint", "-p", str(pid)))
@@ -343,8 +344,14 @@ def stop():
             pass
         time.sleep(3)
     PIDFILE.unlink()
-    if (LOCK / "bench.py").exists():
-        (LOCK / "bench.py").unlink()
+    give_back_lock()
+
+
+def give_back_lock():
+    """Free the lock if this checkout's serve() took it: its marker names this checkout's pidfile."""
+    mark = LOCK / "bench.py"
+    if mark.exists() and mark.read_text() == str(PIDFILE):
+        mark.unlink()
         LOCK.rmdir()
         log(f"gave back {LOCK}")
 
@@ -357,7 +364,7 @@ def take_lock():
         LOCK.mkdir()
     except FileExistsError:
         sys.exit(f"another GPU job holds {LOCK}")
-    (LOCK / "bench.py").write_text(str(os.getpid()))
+    (LOCK / "bench.py").write_text(str(PIDFILE))
     log(f"took {LOCK}")
 
 
@@ -424,17 +431,21 @@ def serve(cfg):
     global TOK
     stop()
     take_lock()
-    quiet()
-    if subprocess.run(["lsof", "-nP", f"-iTCP:{PORT}", "-sTCP:LISTEN"], capture_output=True).returncode == 0:
-        sys.exit(f"port {PORT} is taken")
-    (OUT / "logs").mkdir(parents=True, exist_ok=True)
-    logpath = OUT / "logs" / f"{cfg['name']}.log"
-    BOOT.update(log=logpath, offset=logpath.stat().st_size if logpath.exists() else 0)
-    env = dict(os.environ, MLX_SERVE_API_KEY=key(), **cfg["env_all"])
-    t0 = time.monotonic()
-    p = subprocess.Popen(cfg["argv"], stdout=open(logpath, "ab"), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                         env=env, start_new_session=True)
-    PIDFILE.write_text(str(p.pid))
+    try:  # until the pidfile exists, stop() cannot know the lock is ours: give it back on any exit
+        quiet()
+        if subprocess.run(["lsof", "-nP", f"-iTCP:{PORT}", "-sTCP:LISTEN"], capture_output=True).returncode == 0:
+            sys.exit(f"port {PORT} is taken")
+        (OUT / "logs").mkdir(parents=True, exist_ok=True)
+        logpath = OUT / "logs" / f"{cfg['name']}.log"
+        BOOT.update(log=logpath, offset=logpath.stat().st_size if logpath.exists() else 0)
+        env = dict(os.environ, MLX_SERVE_API_KEY=key(), **cfg["env_all"])
+        t0 = time.monotonic()
+        p = subprocess.Popen(cfg["argv"], stdout=open(logpath, "ab"), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                             env=env, start_new_session=True)
+        PIDFILE.write_text(str(p.pid))
+    except BaseException:
+        give_back_lock()
+        raise
     TOK = Tok(flag(cfg, "--model"))
     where = logpath.relative_to(REPO)
 

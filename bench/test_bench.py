@@ -367,6 +367,25 @@ class Server(unittest.TestCase):
         self.assertFalse(b.PIDFILE.exists())
         self.assertTrue(b.LOCK.is_dir())
 
+    def test_lock_given_back_before_boot(self):
+        """An exit before the server starts (port taken, load too high) gives the lock back."""
+        import socket
+        with socket.socket() as sk:
+            sk.bind(("127.0.0.1", self.port)); sk.listen()
+            with self.assertRaises(SystemExit) as e:
+                self.serve("ok", BOOT_OK)
+        self.assertIn("is taken", str(e.exception))
+        self.assertFalse(b.LOCK.exists())
+
+    def test_stop_frees_own_stale_lock(self):
+        """A lock left by this checkout's serve() with no server running is freed by stop(); another's is kept."""
+        b.LOCK.mkdir(); (b.LOCK / "bench.py").write_text(str(b.PIDFILE))
+        b.stop()
+        self.assertFalse(b.LOCK.exists())
+        b.LOCK.mkdir(); (b.LOCK / "bench.py").write_text("/elsewhere/server.pid")
+        b.stop()
+        self.assertTrue(b.LOCK.is_dir())
+
     def test_window_holds_lock(self):
         os.environ["BENCH_LOCK_HELD"] = "1"
         self.serve("ok", BOOT_OK)
