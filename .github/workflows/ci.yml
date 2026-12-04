@@ -3,7 +3,9 @@
 name: CI
 
 on:
+  # edited: a corrected title or body is scanned again
   pull_request:
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
 
