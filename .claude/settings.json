@@ -13,10 +13,6 @@
   },
   "permissions": {
     "ask": [
-      "Bash(sh scripts/3-services.sh*)",
-      "Bash(sh ./scripts/3-services.sh*)",
-      "Bash(bash scripts/3-services.sh*)",
-      "Bash(sudo *)",
       "Bash(gh release create*)"
     ]
   }
