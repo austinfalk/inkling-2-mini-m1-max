@@ -347,32 +347,58 @@ def stop():
     give_back_lock()
 
 
-def give_back_lock():
-    """Free the lock if this checkout's serve() took it: its marker names this checkout's pidfile."""
+def lock_marker():
+    """(pidfile, holder pid) from the lock's marker, or None for a lock bench.py did not take. The holder is the
+    bench.py process that took it; a marker from before the holder was recorded has none."""
     mark = LOCK / "bench.py"
-    if mark.exists() and mark.read_text() == str(PIDFILE):
-        mark.unlink()
+    if not mark.exists():
+        return None
+    lines = mark.read_text().split("\n")
+    return lines[0], int(lines[1]) if len(lines) > 1 and lines[1].isdigit() else None
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
+def lock_is_ours():
+    """This checkout's lock, held by this process or by none: a live holder (a kldref, or a serve still booting in
+    another process) is never ours, even in this checkout."""
+    m = lock_marker()
+    return bool(m) and m[0] == str(PIDFILE) and (m[1] is None or m[1] == os.getpid() or not alive(m[1]))
+
+
+def give_back_lock():
+    if lock_is_ours():
+        (LOCK / "bench.py").unlink()
         LOCK.rmdir()
         log(f"gave back {LOCK}")
 
 
 def held():
-    """Why the lock is refused, naming the checkout when bench.py serve took it."""
-    mark = LOCK / "bench.py"
-    if mark.exists():
-        pid = Path(mark.read_text())
-        return (f"another GPU job holds {LOCK}: bench.py serve in the checkout with {pid}. Run "
+    """Why the lock is refused, naming the holder when bench.py took it."""
+    m = lock_marker()
+    if m and m[1] is not None and alive(m[1]):
+        return (f"another GPU job holds {LOCK}: bench.py pid {m[1]} (a serve or kldref) in the checkout with {m[0]}. "
+                f"Wait for it to end; if pid {m[1]} is not bench.py, rm -r {LOCK}")
+    if m:
+        return (f"another GPU job holds {LOCK}: a server bench.py serve started in the checkout with {m[0]}. Run "
                 f"`python3 bench/bench.py stop` there; if that checkout is gone and no server runs, rm -r {LOCK}")
     return (f"another GPU job holds {LOCK}: a window frees it when it ends, 3-services.sh when it exits. If none "
             f"runs, rm -r {LOCK}")
 
 
 def lock_held_elsewhere():
-    """The lock exists and neither window.sh (BENCH_LOCK_HELD) nor this checkout's serve() took it."""
+    """The lock exists, window.sh (BENCH_LOCK_HELD) does not hold it for us, and it is not ours."""
     if os.environ.get("BENCH_LOCK_HELD") == "1" or not LOCK.exists():
         return False
-    mark = LOCK / "bench.py"
-    return not (mark.exists() and mark.read_text() == str(PIDFILE))
+    return not lock_is_ours()
 
 
 def take_lock():
@@ -383,7 +409,11 @@ def take_lock():
         LOCK.mkdir()
     except FileExistsError:
         sys.exit(held())
-    (LOCK / "bench.py").write_text(str(PIDFILE))
+    try:  # a bare lock reads as a window's, so never leave one without its marker
+        (LOCK / "bench.py").write_text(f"{PIDFILE}\n{os.getpid()}\n")
+    except BaseException:
+        LOCK.rmdir()
+        raise
     log(f"took {LOCK}")
 
 

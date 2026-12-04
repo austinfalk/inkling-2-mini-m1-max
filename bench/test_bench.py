@@ -359,6 +359,21 @@ class Lock(unittest.TestCase):
         b.PIDFILE.unlink()
 
 
+    def test_live_holder_in_this_checkout_is_not_ours(self):
+        """A lock a running kldref, or a serve still booting, holds in this checkout survives stop() and refuses
+        serve(); once its holder has exited, stop() frees it."""
+        import subprocess as sp
+        b.LOCK.mkdir(); (b.LOCK / "bench.py").write_text(f"{b.PIDFILE}\n{os.getppid()}\n")
+        b.stop()
+        self.assertTrue(b.LOCK.is_dir())
+        with self.assertRaises(SystemExit) as e:
+            self.serve("ok", "")
+        self.assertIn(f"pid {os.getppid()}", str(e.exception))
+        done = sp.run([sys.executable, "-c", "import os; print(os.getpid())"], capture_output=True, text=True)
+        (b.LOCK / "bench.py").write_text(f"{b.PIDFILE}\n{done.stdout.strip()}\n")
+        b.stop()
+        self.assertFalse(b.LOCK.exists())
+
     def test_kldref_takes_lock(self):
         """kldref runs the release on the GPU, so it holds the lock while it runs and refuses another job's."""
         seen = []

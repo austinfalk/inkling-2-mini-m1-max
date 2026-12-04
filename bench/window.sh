@@ -18,8 +18,9 @@
 #
 # The log is bench/out/logs/window-NAME.log. If the window dies with the
 # server stopped, start it again with: sh scripts/3-services.sh. A window
-# killed hard leaves ~/.mlx-serve/window.lock behind, and 3-services.sh
-# refuses until it is gone: check no window runs, then rm -r it.
+# killed hard skips its restore: its step server keeps running and the lock
+# stays. Run python3 bench/bench.py stop in its checkout, check no window
+# runs, rm -r ~/.mlx-serve/window.lock, then sh scripts/3-services.sh.
 caller=$(pwd)
 cd "$(dirname "$0")" || exit 1
 H=$(pwd)
@@ -76,13 +77,16 @@ P=$HOME/Library/LaunchAgents/$L.plist
 LOCK=$HOME/.mlx-serve/window.lock
 mkdir -p "$HOME/.mlx-serve"
 mkdir "$LOCK" 2>/dev/null || {
-	echo "another GPU job holds $LOCK: a window, 3-services.sh, or bench.py serve (python3 bench/bench.py stop, in the checkout that served, frees that one)"
+	if [ -f "$LOCK/bench.py" ]; then
+		echo "another GPU job holds $LOCK: bench.py in the checkout with $(head -1 "$LOCK/bench.py"). Wait for it, or run python3 bench/bench.py stop there"
+	else
+		echo "another GPU job holds $LOCK: another window, or a script that took the lock"
+	fi
 	exit 1
 }
 export BENCH_LOCK_HELD=1  # bench.py's servers run under this window's lock
 restore() {
-	python3 bench.py stop  # before the lock goes, so no other job starts beside this window's server
-	rmdir "$LOCK"
+	python3 bench.py stop
 	launchctl bootstrap "$D" "$P" 2>/dev/null || {
 		sleep 3
 		launchctl bootstrap "$D" "$P"
@@ -93,6 +97,7 @@ restore() {
 		n=$((n + 1))
 	done
 	echo "$(date +%T) production restored, health after ${n}s"
+	rmdir "$LOCK"  # last, so no queued job starts beside this window's server or production's load
 }
 trap restore EXIT
 trap 'exit 1' INT TERM HUP
