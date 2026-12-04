@@ -2,9 +2,8 @@
 
 **The goal:** Inkling 2 Mini decoding on an M1 Max with 64 GB as fast as its
 memory bandwidth and KV cache allow, with speculative decoding on, for agent
-clients such as OpenCode and pi. [AGENTS.md](AGENTS.md#the-goal) states it in
-full, and [production](docs/production.md#distance-to-the-goal) says how close
-the setup is.
+clients such as OpenCode and pi. [Production](docs/production.md#distance-to-the-goal)
+states it in full and says how close the setup is.
 
 These scripts turn the Mac into a model server that your other devices reach
 over [Tailscale](https://tailscale.com) with an API key. It serves Inkling 2

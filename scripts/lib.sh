@@ -196,6 +196,19 @@ start_job() {  # domain label plist
 	return 1
 }
 
+# gpu_lock: take ~/.mlx-serve/window.lock, held by one GPU job a machine (a
+# bench window, or anything that starts mlx-serve), until the script exits.
+# check-rules.sh fails a script that starts mlx-serve without it.
+GPU_LOCK=$LLM_HOME/.mlx-serve/window.lock
+gpu_lock() {
+	mkdir -p "$LLM_HOME/.mlx-serve"
+	mkdir "$GPU_LOCK" 2>/dev/null \
+		|| die "another GPU job holds $GPU_LOCK, such as a bench window, which brings production back when it ends. If none runs: rmdir $GPU_LOCK"
+	trap 'rmdir "$GPU_LOCK" 2>/dev/null' EXIT
+	trap 'exit 1' INT TERM HUP
+	info "took $GPU_LOCK"
+}
+
 # pf expands the port list into one rule per port, and drops nothing unless pf
 # itself is enabled.
 pf_loaded() {
