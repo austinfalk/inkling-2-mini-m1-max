@@ -207,6 +207,25 @@ Until the client workloads exist, test a change to client behaviour by hand.
 Work on a real task in one OpenCode or pi session past 64K tokens of context.
 Note anything refused, dropped or sent again, and each turn's time to start.
 
+### Outside a window
+
+A study outside `window.sh` runs without these checks. Three that misled:
+
+- **A microbenchmark measures the GPU's power state too.** Thirty kernel
+  variants timed in one process spread 12.9% across ten copies of one
+  kernel. Time three to five arms a process, rotated each round, with two
+  copies of the production kernel as an A/A pair (as in
+  `bench/out/decode/experts/xf.py`), and read a gap only above their spread.
+- **A sampled trace counts dispatch gaps as busy.** Split by kernel family,
+  each share overstated its kernels by about 1.4 times, and three kernel
+  studies chased time that was dispatch cost. Count the dispatches and price
+  an empty one before you blame a kernel.
+- **A cache prime can cause the swapping it was meant to avoid.** Reading
+  the whole 38 GB pack when it was already cached evicted everything else:
+  the plain step drifted from 18.9 to 24-33 ms, and a block-ordered A/B read
+  the drift as an effect. Prime only when the base arm reads slow, run
+  boot-level A/Bs in neighbouring pairs, and record free memory at each boot.
+
 ## A config
 
 A JSON file names only what a candidate changes from production. The

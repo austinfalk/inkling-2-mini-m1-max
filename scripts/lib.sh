@@ -4,6 +4,10 @@
 #
 #     LLM_REPO=$(cd "$(dirname "$0")/.." && pwd)
 #     . "$LLM_REPO/scripts/lib.sh"
+#
+# A setup script is idempotent: a second run changes nothing and says so. It
+# checks its own result before it reports success, and if it stops the
+# endpoint it says so and prints how to recover.
 
 : "${LLM_REPO:?set LLM_REPO before sourcing lib.sh}"
 

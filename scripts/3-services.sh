@@ -72,6 +72,7 @@ else
 		die "something else listens on port $LLM_PORT: $(lsof -nP -iTCP:"$LLM_PORT" -sTCP:LISTEN | awk 'NR == 2 {print $1, "pid", $2}'). Stop it, then re-run this script."
 	fi
 	job_loaded "gui/$LLM_UID/$MLX_SERVE_LABEL" && info "restarting with new settings: the endpoint is down until it is back"
+	[ -d "$GPU_LOCK" ] && rm -f "$new"  # gpu_lock is about to refuse: leave no rendered plist behind
 	gpu_lock
 	mv -f "$new" "$MLX_SERVE_PLIST"
 	start_job "gui/$LLM_UID" "$MLX_SERVE_LABEL" "$MLX_SERVE_PLIST" \
