@@ -309,6 +309,77 @@ class FakeTok:
         return len(s.split())
 
 
+class Lock(unittest.TestCase):
+    """The GPU lock's protocol, which needs no macOS tool: serve() refuses before it starts anything."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = Path(self.tmp.name)
+        self.saved = {k: getattr(b, k) for k in ("LOCK", "PIDFILE", "OUT")}
+        b.LOCK, b.PIDFILE, b.OUT = self.d / "window.lock", self.d / "server.pid", self.d
+        self.held = os.environ.pop("BENCH_LOCK_HELD", None)
+
+    def tearDown(self):
+        for k, v in self.saved.items():
+            setattr(b, k, v)
+        if self.held is not None:
+            os.environ["BENCH_LOCK_HELD"] = self.held
+        self.tmp.cleanup()
+
+    def serve(self, mode, boot):
+        return b.serve({"name": f"fake-{mode}", "argv": [], "env_all": {}})
+
+    def test_lock_held_elsewhere(self):
+        b.LOCK.mkdir()
+        with self.assertRaises(SystemExit) as e:
+            self.serve("ok", BOOT_OK)
+        self.assertIn("holds", str(e.exception))
+        self.assertFalse(b.PIDFILE.exists())
+        self.assertTrue(b.LOCK.is_dir())
+
+
+    def test_stop_frees_own_stale_lock(self):
+        """A lock left by this checkout's serve() with no server running is freed by stop(); another's is kept."""
+        b.LOCK.mkdir(); (b.LOCK / "bench.py").write_text(str(b.PIDFILE))
+        b.stop()
+        self.assertFalse(b.LOCK.exists())
+        b.LOCK.mkdir(); (b.LOCK / "bench.py").write_text("/elsewhere/server.pid")
+        b.stop()
+        self.assertTrue(b.LOCK.is_dir())
+
+
+    def test_held_lock_kills_nothing(self):
+        """Another job's lock refuses before stop(), so the server this checkout started keeps running."""
+        b.PIDFILE.write_text("999999999")
+        b.LOCK.mkdir(); (b.LOCK / "bench.py").write_text("/elsewhere/server.pid")
+        with self.assertRaises(SystemExit) as e:
+            self.serve("ok", BOOT_OK)
+        self.assertIn("holds", str(e.exception))
+        self.assertTrue(b.PIDFILE.exists())
+        b.PIDFILE.unlink()
+
+
+    def test_kldref_takes_lock(self):
+        """kldref runs the release on the GPU, so it holds the lock while it runs and refuses another job's."""
+        seen = []
+        class Sub:
+            @staticmethod
+            def run(c, check):
+                seen.append(b.LOCK.is_dir())
+        saved = b.subprocess
+        b.subprocess = Sub
+        try:
+            b.kldref()
+            self.assertEqual(seen, [True, True])
+            self.assertFalse(b.LOCK.exists())
+            b.LOCK.mkdir()
+            with self.assertRaises(SystemExit):
+                b.kldref()
+            self.assertEqual(len(seen), 2)
+            self.assertTrue(b.LOCK.is_dir())
+        finally:
+            b.subprocess = saved
+
+
 @unittest.skipUnless(sys.platform == "darwin", "serve() and the sampler read macOS tools")
 class Server(unittest.TestCase):
     """serve() and chat() against the stand-in: what a boot or a stream must show before a number counts."""
@@ -361,14 +432,6 @@ class Server(unittest.TestCase):
             self.serve("404", BOOT_OK)
         self.assertFalse(b.LOCK.exists())
 
-    def test_lock_held_elsewhere(self):
-        b.LOCK.mkdir()
-        with self.assertRaises(SystemExit) as e:
-            self.serve("ok", BOOT_OK)
-        self.assertIn("holds", str(e.exception))
-        self.assertFalse(b.PIDFILE.exists())
-        self.assertTrue(b.LOCK.is_dir())
-
     def test_lock_given_back_before_boot(self):
         """An exit before the server starts (port taken, load too high) gives the lock back."""
         import socket
@@ -379,52 +442,12 @@ class Server(unittest.TestCase):
         self.assertIn("is taken", str(e.exception))
         self.assertFalse(b.LOCK.exists())
 
-    def test_stop_frees_own_stale_lock(self):
-        """A lock left by this checkout's serve() with no server running is freed by stop(); another's is kept."""
-        b.LOCK.mkdir(); (b.LOCK / "bench.py").write_text(str(b.PIDFILE))
-        b.stop()
-        self.assertFalse(b.LOCK.exists())
-        b.LOCK.mkdir(); (b.LOCK / "bench.py").write_text("/elsewhere/server.pid")
-        b.stop()
-        self.assertTrue(b.LOCK.is_dir())
-
-    def test_held_lock_kills_nothing(self):
-        """Another job's lock refuses before stop(), so the server this checkout started keeps running."""
-        b.PIDFILE.write_text("999999999")
-        b.LOCK.mkdir(); (b.LOCK / "bench.py").write_text("/elsewhere/server.pid")
-        with self.assertRaises(SystemExit) as e:
-            self.serve("ok", BOOT_OK)
-        self.assertIn("holds", str(e.exception))
-        self.assertTrue(b.PIDFILE.exists())
-        b.PIDFILE.unlink()
-
     def test_crash_at_boot_gives_lock_back(self):
         with self.assertRaises(SystemExit) as e:
             self.serve("crash", BOOT_OK)
         self.assertIn("server exited 3", str(e.exception))
         self.assertFalse(b.PIDFILE.exists())
         self.assertFalse(b.LOCK.exists())
-
-    def test_kldref_takes_lock(self):
-        """kldref runs the release on the GPU, so it holds the lock while it runs and refuses another job's."""
-        seen = []
-        class Sub:
-            @staticmethod
-            def run(c, check):
-                seen.append(b.LOCK.is_dir())
-        saved = b.subprocess
-        b.subprocess = Sub
-        try:
-            b.kldref()
-            self.assertEqual(seen, [True, True])
-            self.assertFalse(b.LOCK.exists())
-            b.LOCK.mkdir()
-            with self.assertRaises(SystemExit):
-                b.kldref()
-            self.assertEqual(len(seen), 2)
-            self.assertTrue(b.LOCK.is_dir())
-        finally:
-            b.subprocess = saved
 
     def test_window_holds_lock(self):
         os.environ["BENCH_LOCK_HELD"] = "1"

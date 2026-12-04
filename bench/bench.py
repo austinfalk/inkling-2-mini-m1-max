@@ -356,6 +356,10 @@ def give_back_lock():
         log(f"gave back {LOCK}")
 
 
+HELD = ("another GPU job holds {}: a window frees it when it ends, 3-services.sh when it exits, and "
+        "`python3 bench/bench.py stop` in the checkout that ran `serve` frees a lock `serve` took")
+
+
 def lock_held_elsewhere():
     """The lock exists and neither window.sh (BENCH_LOCK_HELD) nor this checkout's serve() took it."""
     if os.environ.get("BENCH_LOCK_HELD") == "1" or not LOCK.exists():
@@ -371,7 +375,7 @@ def take_lock():
     try:
         LOCK.mkdir()
     except FileExistsError:
-        sys.exit(f"another GPU job holds {LOCK}")
+        sys.exit(HELD.format(LOCK))
     (LOCK / "bench.py").write_text(str(PIDFILE))
     log(f"took {LOCK}")
 
@@ -438,7 +442,7 @@ def server_stats(text):
 def serve(cfg):
     global TOK
     if lock_held_elsewhere():  # before stop(): another job's server is not this checkout's to kill
-        sys.exit(f"another GPU job holds {LOCK}")
+        sys.exit(HELD.format(LOCK))
     stop()
     take_lock()
     try:  # until the pidfile exists, stop() cannot know the lock is ours: give it back on any exit
@@ -1580,7 +1584,7 @@ def kld(cfg):
 def kldref():
     """The release in its own NVFP4/MXFP8 weights, run by mlx-lm in-process: the reference every pack is scored on."""
     if lock_held_elsewhere():
-        sys.exit(f"another GPU job holds {LOCK}")
+        sys.exit(HELD.format(LOCK))
     take_lock()
     try:
         (OUT / "kld").mkdir(parents=True, exist_ok=True)
