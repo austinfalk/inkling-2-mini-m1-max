@@ -213,6 +213,8 @@ A study outside `window.sh` runs without these checks, but still takes the
 lock: any script that times the GPU holds `~/.mlx-serve/window.lock` for its
 whole run and refuses if it is held. A shell script calls `gpu_lock` from
 `scripts/lib.sh`; a Python study makes the folder and removes it at exit.
+A study that holds the lock and then boots through `bench.py` exports
+`BENCH_LOCK_HELD=1`, as `window.sh` does, or `bench.py` refuses its own lock.
 Three lessons that misled:
 
 - **A microbenchmark measures the GPU's power state too.** Thirty kernel

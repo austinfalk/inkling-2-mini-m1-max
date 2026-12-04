@@ -5,7 +5,7 @@
 #     printf '%s\n' "$PR_BODY" | sh scripts/check-tradeoffs.sh
 awk '
 { sub(/\r$/, "") }
-/^## Tradeoffs[[:space:]]*$/ { t = 1; found = 1; next }
+/^## Tradeoffs([[:space:]:]|$)/ { t = 1; found = 1; sub(/^## Tradeoffs[[:space:]:]*/, ""); if ($0 ~ /[^[:space:]]/) text = 1; next }
 t && /^## / { t = 0 }
 t {
 	line = $0

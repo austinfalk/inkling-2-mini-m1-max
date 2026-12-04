@@ -208,8 +208,14 @@ gpu_lock() {
 	mkdir -p "$LLM_HOME/.mlx-serve"
 	mkdir "$GPU_LOCK" 2>/dev/null || {
 		holder="such as a bench window, which brings production back when it ends"
-		[ -f "$GPU_LOCK/bench.py" ] \
-			&& holder="bench.py serve in the checkout with $(head -1 "$GPU_LOCK/bench.py"): run python3 bench/bench.py stop there"
+		if [ -f "$GPU_LOCK/bench.py" ]; then
+			_pid=$(sed -n 2p "$GPU_LOCK/bench.py")
+			if [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null; then
+				holder="bench.py pid $_pid (a serve or kldref) in the checkout with $(head -1 "$GPU_LOCK/bench.py"): wait for it to end"
+			else
+				holder="a server bench.py serve started in the checkout with $(head -1 "$GPU_LOCK/bench.py"): run python3 bench/bench.py stop there"
+			fi
+		fi
 		die "another GPU job holds $GPU_LOCK, $holder. If none runs, free it with: rm -r $GPU_LOCK"
 	}
 	trap 'rmdir "$GPU_LOCK" 2>/dev/null' EXIT

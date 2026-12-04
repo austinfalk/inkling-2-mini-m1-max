@@ -140,9 +140,10 @@ findings link, the quality checks, the accepted trades and the known issues.
    `production.md` still describes r1.
 2. Write the entry to a file outside the repository, such as
    `~/release-notes/rN.md`.
-3. Check it: `sh scripts/check-public.sh --stdin < ~/release-notes/rN.md`
-   scans the notes for usernames, hostnames, tailnet names, addresses, home
-   paths and email addresses.
+3. Check it. `sh scripts/check-public.sh --stdin < ~/release-notes/rN.md`
+   catches `/Users/` paths, `.ts.net` names, tailnet and LAN addresses and
+   email addresses. It cannot know a bare username or machine name (`.local`,
+   `.home.arpa`, `user@host` in an ssh line), so read the notes for those.
 4. Ask the user. Create the release only when they say to:
 
    ```sh
