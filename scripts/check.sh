@@ -3,7 +3,7 @@
 #
 #     sh scripts/check.sh [BASE]
 #
-# With BASE (main for a branch), it also checks the branch's commit messages
+# With BASE (origin/main for a branch), it also checks the branch's commit messages
 # and the files it changes against BASE.
 set -u
 cd "$(git rev-parse --show-toplevel)" || exit 1

@@ -5,7 +5,8 @@ Scripts and a guide for a private Inkling 2 Mini server
 
 - Never print or paste the API key or the Hugging Face token. Pass the key
   to curl with `curl_hdr` from `scripts/lib.sh`.
-- The repository is public. Keep usernames, hostnames, tailnet names and IP
-  addresses out of everything you publish, issues and release notes included.
+- The repository is public. Keep usernames, home paths, email addresses,
+  hostnames, tailnet names and IP addresses out of everything you publish,
+  issues, comments and release notes included.
 
-Run `sh scripts/check.sh main` before each commit.
+Run `sh scripts/check.sh origin/main` before each commit.

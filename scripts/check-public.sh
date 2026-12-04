@@ -13,7 +13,7 @@
 #   - an IPv4 address in 100.64.0.0/10 other than that literal range
 #   - a Tailscale IPv6 address under fd7a:115c:a1e0: other than the `::/48` range
 #   - a private LAN IPv4 address (10/8, 172.16/12, 192.168/16)
-#   - an email address other than `*@users.noreply.github.com`,
+#   - an email address other than `*@users.noreply.github.com`, `support@github.com` (Dependabot's sign-off),
 #     `noreply@anthropic.com` and `*@example.com`. `alice@github`, Tailscale's
 #     user form, has no domain and is not an email address.
 #
@@ -68,7 +68,7 @@ printf '%s\n' "$ipv4" | awk -F: '
 search -i -E -e 'fd7a:115c:a1e0:[0-9a-f]{1,4}:[0-9a-f:]*' | add "tailnet IPv6 address"
 
 search -i -E -e '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}' \
-	| grep -v -i -e '@users\.noreply\.github\.com$' -e ':noreply@anthropic\.com$' -e '@example\.com$' \
+	| grep -v -i -e '@users\.noreply\.github\.com$' -e ':noreply@anthropic\.com$' -e ':support@github\.com$' -e '@example\.com$' \
 	| add "email address"
 
 problems=$(wc -l <"$out" | tr -d ' ')
