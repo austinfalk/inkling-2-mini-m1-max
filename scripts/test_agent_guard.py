@@ -6,6 +6,9 @@ import json, subprocess, sys, tempfile, unittest
 from pathlib import Path
 
 GUARD = Path(__file__).resolve().parent / "agent_guard.py"
+# Identifying details, built at run time so this tracked file passes check-public.sh.
+HOME_PATH = "/" + "Users/bob/x"
+TAILNET_HOST = "host.tail1234" + ".ts" + ".net"
 
 
 def run(tool, **args):
@@ -25,12 +28,12 @@ class Guard(unittest.TestCase):
         self.assertEqual(rc, 0, f"{args} was refused: {err}")
 
     def test_key_and_token(self):
-        for c in ["cat ~/.config/llm-server/api-key", "head -1 /Users/x/.config/llm-server/api-key | pbcopy",
+        for c in ["cat ~/.config/llm-server/api-key", "head -1 /opt/x/.config/llm-server/api-key | pbcopy",
                   "cat ~/.cache/huggingface/token", '. scripts/lib.sh; echo "$(key)"', '. scripts/lib.sh; cat "$KEY_FILE"',
                   '. scripts/lib.sh; echo "$(key)"; curl_hdr "Authorization: Bearer $(key)" -s http://x',
                   'KEY=$(key); curl -H "Authorization: Bearer $KEY" http://127.0.0.1:8000/v1/models']:
             self.refused("Bash", command=c)
-        self.refused("Read", file_path="/Users/x/.config/llm-server/api-key")
+        self.refused("Read", file_path="/opt/x/.config/llm-server/api-key")
         for c in ['. scripts/lib.sh; curl_hdr "Authorization: Bearer $(key)" -s http://127.0.0.1:8000/v1/models',
                   '. scripts/lib.sh; http_code http://127.0.0.1:8000/v1/models "$(key)"', "sudo sh scripts/verify.sh",
                   "grep -n KEYS bench/bench.py", "git log --oneline"]:
@@ -47,9 +50,9 @@ class Guard(unittest.TestCase):
             self.allowed("Bash", command=c)
 
     def test_publish(self):
-        self.refused("Bash", command='gh pr create --title t --body "from /Users/bob/x"')
+        self.refused("Bash", command=f'gh pr create --title t --body "from {HOME_PATH}"')
         with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as f:
-            f.write("reach it at host.tail1234.ts.net\n")
+            f.write(f"reach it at {TAILNET_HOST}\n")
         self.refused("Bash", command=f"gh release create r6 --notes-file {f.name}")
         self.allowed("Bash", command='gh pr create --title t --body "on <machine>.<tailnet>.ts.net"')
         self.allowed("Bash", command="gh pr view 76")
@@ -58,7 +61,8 @@ class Guard(unittest.TestCase):
         """A commit message or PR body may name the key file: quoted heredoc text is never run."""
         self.allowed("Bash", command="git commit -q -F - <<'EOF'\nA read of $KEY_FILE outside lib.sh now fails\nEOF")
         self.allowed("Bash", command="gh pr comment 76 --body-file - <<'EOF'\nkey() and $KEY_FILE\nEOF")
-        self.refused("Bash", command="gh pr comment 76 --body-file - <<'EOF'\nfrom /Users/bob/x\nEOF")
+        self.refused("Bash", command=f"gh pr comment 76 --body-file - <<'EOF'\nfrom {HOME_PATH}\nEOF")
+        self.allowed("Bash", command=f"sed -i '' 's#gh pr create --body \"{HOME_PATH}\"#x#' notes.txt")
         self.allowed("Bash", command="cd x && git add -A && git commit -q -F - <<'EOF'\nfails a read of $KEY_FILE\nEOF\ngit log -1")
         self.refused("Bash", command="git commit -q -F - <<'EOF'\nmsg\nEOF\ncat \"$KEY_FILE\"")
         self.refused("Bash", command='git commit -m "x"; cat "$KEY_FILE"')

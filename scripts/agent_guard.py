@@ -22,7 +22,7 @@ VIA_HELPER = re.compile(r"\b(curl_hdr|http_code)\b")
 PRINTS_KEY = re.compile(r"\b(echo|printf|cat|pbcopy|tee)\b[^;&|]*(\$\{?KEY_FILE\}?|\$\(\s*key\s*\)|`key`|\$\{?KEY\}?(?![A-Za-z0-9_]))")
 SERVER = re.compile(r"(^|[;&|(]|\b(nohup|exec|env|time)\s)\s*([A-Za-z_][A-Za-z0-9_]*=\S*\s+)*"
                     r"(\"?\$\{?MLX_SERVE_BIN\}?\"?|\"?[^\s;&|\"']*/mlx-serve\"?)(\s|$)")
-PUBLISH = re.compile(r"\bgh\s+((pr|issue)\s+(create|edit|comment|review)|release\s+(create|edit)|api\b)")
+PUBLISH = re.compile(r"(^|[;&|(]|\n)\s*gh\s+((pr|issue)\s+(create|edit|comment|review)|release\s+(create|edit)|api\b)")
 BODY_FILE = re.compile(r"--(body-file|notes-file)[= ]\s*(\S+)|\s-F\s+(\S+)")
 
 
