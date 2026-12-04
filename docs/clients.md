@@ -12,6 +12,9 @@ fails, or a command, flag or config key is missing from the installed
 version's docs or `--help`, stop and tell the user. Never print the key, put
 it on a command line, or write it anywhere but the file in step 2. Give
 anything that needs `sudo` or a GUI to the user.
+When a client misbehaves with the server, check the client's and
+mlx-serve's docs and issues. Never rewrite requests or put a proxy in
+between: wait for a release, or carry the fix in this repo's mlx-serve patch.
 
 ## What you need
 

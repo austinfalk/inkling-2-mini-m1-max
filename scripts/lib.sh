@@ -4,6 +4,10 @@
 #
 #     LLM_REPO=$(cd "$(dirname "$0")/.." && pwd)
 #     . "$LLM_REPO/scripts/lib.sh"
+#
+# A setup script is idempotent: a second run changes nothing and says so. It
+# checks its own result before it reports success, and if it stops the
+# endpoint it says so and prints how to recover.
 
 : "${LLM_REPO:?set LLM_REPO before sourcing lib.sh}"
 
@@ -194,6 +198,29 @@ start_job() {  # domain label plist
 	done
 	launchctl bootstrap "$1" "$3"   # once more, unmuted, to show the error
 	return 1
+}
+
+# gpu_lock: take ~/.mlx-serve/window.lock, held by one GPU job a machine (a
+# bench window, or anything that starts mlx-serve), until the script exits.
+# check-rules.sh fails a script that starts mlx-serve without it.
+GPU_LOCK=$LLM_HOME/.mlx-serve/window.lock
+gpu_lock() {
+	mkdir -p "$LLM_HOME/.mlx-serve"
+	mkdir "$GPU_LOCK" 2>/dev/null || {
+		holder="such as a bench window, which brings production back when it ends"
+		if [ -f "$GPU_LOCK/bench.py" ]; then
+			_pid=$(sed -n 2p "$GPU_LOCK/bench.py")
+			if [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null; then
+				holder="bench.py pid $_pid (a serve or kldref) in the checkout with $(head -1 "$GPU_LOCK/bench.py"): wait for it to end"
+			else
+				holder="a server bench.py serve started in the checkout with $(head -1 "$GPU_LOCK/bench.py"): run python3 bench/bench.py stop there"
+			fi
+		fi
+		die "another GPU job holds $GPU_LOCK, $holder. If none runs, free it with: rm -r $GPU_LOCK"
+	}
+	trap 'rmdir "$GPU_LOCK" 2>/dev/null' EXIT
+	trap 'exit 1' INT TERM HUP
+	info "took $GPU_LOCK"
 }
 
 # pf expands the port list into one rule per port, and drops nothing unless pf

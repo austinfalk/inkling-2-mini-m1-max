@@ -37,7 +37,9 @@ Stop at the first step a candidate fails.
    The PR body states the one change, the window and its arms in run order,
    each workload's ranges against the controls', its interval and MDE, the
    gates and KLD, any accepted trade, and the date of the upstream check.
-5. **Install it.** The user merges on GitHub. Then run
+5. **Install it.** The user merges on GitHub. If another PR that changes the
+   install is open, ask whether to wait for it, so one `verify.sh` covers both.
+   Then run
    `sh scripts/1-install.sh` and `sh scripts/3-services.sh`. Give the user
    `sudo sh scripts/verify.sh` and its expected `0 failure(s)`. Run a
    production panel and record it in `NEXT.md` as the new baseline.
@@ -138,9 +140,10 @@ findings link, the quality checks, the accepted trades and the known issues.
    `production.md` still describes r1.
 2. Write the entry to a file outside the repository, such as
    `~/release-notes/rN.md`.
-3. Check it. `sh scripts/check-public.sh` scans tracked files only, so read the
-   notes for usernames, hostnames, tailnet names, addresses and home paths by
-   eye. A mode that scans one file is *(not yet)*.
+3. Check it. `sh scripts/check-public.sh --stdin < ~/release-notes/rN.md`
+   catches `/Users/` paths, `.ts.net` names, tailnet and LAN addresses and
+   email addresses. It cannot know a bare username or machine name (`.local`,
+   `.home.arpa`, `user@host` in an ssh line), so read the notes for those.
 4. Ask the user. Create the release only when they say to:
 
    ```sh

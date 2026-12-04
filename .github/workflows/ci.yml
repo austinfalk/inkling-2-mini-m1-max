@@ -1,9 +1,11 @@
-# Checks every pull request and every push to main: shellcheck on the scripts,
-# and a scan of tracked files for identifying details this repo must not carry.
+# Checks every pull request and every push to main with scripts/check.sh, and a
+# pull request's title and body for identifying details.
 name: CI
 
 on:
+  # edited: a corrected title or body is scanned again
   pull_request:
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
 
@@ -25,25 +27,35 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       # The runner's preinstalled ShellCheck (0.9.0) reports notes that the
       # 0.11.0 used on the maintainer's Mac does not, so CI installs 0.11.0
-      # pinned by checksum and runs the command AGENTS.md asks for.
+      # pinned by checksum.
       - run: |
           url=https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
           curl -fsSLo "$RUNNER_TEMP/shellcheck.tar.xz" "$url"
           echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c -
           tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/shellcheck-v0.11.0" >> "$GITHUB_PATH"
-      - run: |
-          shellcheck --version
-          shellcheck -x -s sh scripts/*.sh config/*.sh bench/*.sh
+      - run: shellcheck --version
 
-      # The harness's pure parts: config and step checks, log parsing, gate
-      # verdicts and the keep rule. No server and no GPU.
-      - run: python3 bench/test_bench.py
+      # shellcheck, the harness's pure tests, the patch against the pinned tag,
+      # the public scan and the rule lints. On a pull request, also the commit
+      # messages and the PR scope against its base.
+      - run: sh scripts/check.sh ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
 
-      # The patch must still apply to the pinned upstream tag.
-      - run: sh scripts/check-patch.sh
+      # The PR's title and body are public too. Passed through the environment,
+      # never interpolated into the script.
+      - if: github.event_name == 'pull_request'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: printf '%s\n%s\n' "$PR_TITLE" "$PR_BODY" | sh scripts/check-public.sh --stdin
 
-      - run: sh scripts/check-public.sh
+      # Every change states what it costs before review. Dependabot's PRs
+      # are exempt: they only bump pinned GitHub Actions.
+      - if: github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]'
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: printf '%s\n' "$PR_BODY" | sh scripts/check-tradeoffs.sh

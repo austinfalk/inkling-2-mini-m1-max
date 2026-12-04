@@ -131,9 +131,12 @@ gate passed, with 0 MiB written to swap at every check:
 
 ## Distance to the goal
 
-[The goal](../AGENTS.md#the-goal) is decode as fast as this Mac's memory
-bandwidth and KV cache allow. The ceiling below is that limit, and the gap to
-it is where the open levers come from.
+The goal is Inkling 2 Mini, in MLX weights, decoding on this M1 Max as fast
+as its memory bandwidth and KV cache allow, with speculative decoding on, for
+agent clients. The engine, the patches and the model each change only when a
+measurement shows the change gets closer. MLX weights only: a model that ships
+in another format is converted, and a GGUF is never served. The ceiling below
+is that limit, and the gap to it is where the open levers come from.
 
 | Quantity | Value | Label |
 |---|---|---|
