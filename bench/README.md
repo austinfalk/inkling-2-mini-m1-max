@@ -277,8 +277,9 @@ python3 bench/bench.py compare -4 -2 vs -3 -1
 
 A step is a config (a speed run), `CMD:CONFIG` for the steps above, or
 `kldref`. When a speed run would be the first scored step, `window.sh` puts
-`warm:` of its config first. If a window dies with production stopped, run
-`sh scripts/3-services.sh`. A window killed hard skips that restore: its step
+`warm:` of its config first. With `--keep-down` the window leaves production
+stopped when it ends, for a study that needs its memory. If a window dies
+with production stopped, run `sh scripts/3-services.sh`. A window killed hard skips that restore: its step
 server keeps running and the lock stays, so first run `python3 bench/bench.py
 stop` in its checkout and, when no window runs, `rm -r ~/.mlx-serve/window.lock`.
 
@@ -289,7 +290,9 @@ APIs only, so it runs during a window.
 
 `sh bench/build.sh NAME [DIFF...]` builds the pinned tag with both patches
 and each diff into `~/.mlx-serve/builds/dev-NAME/mlx-serve`, with `--mlx` for
-a diff to MLX. Never run it during a window.
+a diff to MLX. `--tag TAG COMMIT` builds another upstream tag, in a source
+tree of its own with that tag's MLX and libllama, and `--stock` leaves out
+both patches. Never run it during a window.
 
 ## Once per machine
 
