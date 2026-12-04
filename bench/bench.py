@@ -42,6 +42,9 @@ SRC = Path("~/.mlx-serve/builds/src").expanduser()
 MLXLM_PY = Path("~/.mlx-serve/builds/venv-mlxlm/bin/python").expanduser()
 RELEASE = Path("~/.mlx-serve/models/thinkingmachines/Inkling-2-Mini").expanduser()
 PIDFILE = OUT / "server.pid"
+# One GPU job a machine. window.sh takes it for a whole window and sets BENCH_LOCK_HELD; a server booted any
+# other way takes it here, and stop() gives it back.
+LOCK = Path("~/.mlx-serve/window.lock").expanduser()
 LEDGER = OUT / "ledger.jsonl"
 PORT = 8001
 BASE = f"http://127.0.0.1:{PORT}"
@@ -321,6 +324,7 @@ FOOTPRINT_AT_STOP = {}  # the server's footprint read as stop() begins, for the 
 
 def stop():
     if not PIDFILE.exists():
+        give_back_lock()
         return
     pid = int(PIDFILE.read_text())
     FOOTPRINT_AT_STOP["gib"] = parse_footprint(sh("footprint", "-p", str(pid)))
@@ -340,6 +344,78 @@ def stop():
             pass
         time.sleep(3)
     PIDFILE.unlink()
+    give_back_lock()
+
+
+def lock_marker():
+    """(pidfile, holder pid) from the lock's marker, or None for a lock bench.py did not take. The holder is the
+    bench.py process that took it; a marker from before the holder was recorded has none."""
+    mark = LOCK / "bench.py"
+    if not mark.exists():
+        return None
+    lines = mark.read_text().split("\n")
+    return lines[0], int(lines[1]) if len(lines) > 1 and lines[1].isdigit() else None
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
+def lock_is_ours():
+    """This checkout's lock, held by this process or by none: a live holder (a kldref, or a serve still booting in
+    another process) is never ours, even in this checkout."""
+    m = lock_marker()
+    return bool(m) and m[0] == str(PIDFILE) and (m[1] is None or m[1] == os.getpid() or not alive(m[1]))
+
+
+def give_back_lock():
+    if lock_is_ours():
+        (LOCK / "bench.py").unlink()
+        LOCK.rmdir()
+        log(f"gave back {LOCK}")
+
+
+def held():
+    """Why the lock is refused, naming the holder when bench.py took it."""
+    m = lock_marker()
+    if m and m[1] is not None and alive(m[1]):
+        return (f"another GPU job holds {LOCK}: bench.py pid {m[1]} (a serve or kldref) in the checkout with {m[0]}. "
+                f"Wait for it to end; if pid {m[1]} is not bench.py, rm -r {LOCK}")
+    if m:
+        return (f"another GPU job holds {LOCK}: a server bench.py serve started in the checkout with {m[0]}. Run "
+                f"`python3 bench/bench.py stop` there; if that checkout is gone and no server runs, rm -r {LOCK}")
+    return (f"another GPU job holds {LOCK}: a window frees it when it ends, 3-services.sh when it exits. If none "
+            f"runs, rm -r {LOCK}")
+
+
+def lock_held_elsewhere():
+    """The lock exists, window.sh (BENCH_LOCK_HELD) does not hold it for us, and it is not ours."""
+    if os.environ.get("BENCH_LOCK_HELD") == "1" or not LOCK.exists():
+        return False
+    return not lock_is_ours()
+
+
+def take_lock():
+    if os.environ.get("BENCH_LOCK_HELD") == "1":
+        return
+    LOCK.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        LOCK.mkdir()
+    except FileExistsError:
+        sys.exit(held())
+    try:  # a bare lock reads as a window's, so never leave one without its marker
+        (LOCK / "bench.py").write_text(f"{PIDFILE}\n{os.getpid()}\n")
+    except BaseException:
+        (LOCK / "bench.py").unlink(missing_ok=True)
+        LOCK.rmdir()
+        raise
+    log(f"took {LOCK}")
 
 
 def quiet():
@@ -403,18 +479,25 @@ def server_stats(text):
 
 def serve(cfg):
     global TOK
+    if lock_held_elsewhere():  # before stop(): another job's server is not this checkout's to kill
+        sys.exit(held())
     stop()
-    quiet()
-    if subprocess.run(["lsof", "-nP", f"-iTCP:{PORT}", "-sTCP:LISTEN"], capture_output=True).returncode == 0:
-        sys.exit(f"port {PORT} is taken")
-    (OUT / "logs").mkdir(parents=True, exist_ok=True)
-    logpath = OUT / "logs" / f"{cfg['name']}.log"
-    BOOT.update(log=logpath, offset=logpath.stat().st_size if logpath.exists() else 0)
-    env = dict(os.environ, MLX_SERVE_API_KEY=key(), **cfg["env_all"])
-    t0 = time.monotonic()
-    p = subprocess.Popen(cfg["argv"], stdout=open(logpath, "ab"), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                         env=env, start_new_session=True)
-    PIDFILE.write_text(str(p.pid))
+    take_lock()
+    try:  # until the pidfile exists, stop() cannot know the lock is ours: give it back on any exit
+        quiet()
+        if subprocess.run(["lsof", "-nP", f"-iTCP:{PORT}", "-sTCP:LISTEN"], capture_output=True).returncode == 0:
+            sys.exit(f"port {PORT} is taken")
+        (OUT / "logs").mkdir(parents=True, exist_ok=True)
+        logpath = OUT / "logs" / f"{cfg['name']}.log"
+        BOOT.update(log=logpath, offset=logpath.stat().st_size if logpath.exists() else 0)
+        env = dict(os.environ, MLX_SERVE_API_KEY=key(), **cfg["env_all"])
+        t0 = time.monotonic()
+        p = subprocess.Popen(cfg["argv"], stdout=open(logpath, "ab"), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                             env=env, start_new_session=True)
+        PIDFILE.write_text(str(p.pid))
+    except BaseException:
+        give_back_lock()
+        raise
     TOK = Tok(flag(cfg, "--model"))
     where = logpath.relative_to(REPO)
 
@@ -422,7 +505,7 @@ def serve(cfg):
         stop(); sys.exit(f"{cfg['name']}: {why}; see {where}")
     while True:
         if p.poll() is not None:
-            sys.exit(f"server exited {p.returncode}; see {where}")
+            fail(f"server exited {p.returncode}")
         if time.monotonic() - t0 > 1800:
             fail("not ready after 1800 s")
         code = health()
@@ -1538,10 +1621,21 @@ def kld(cfg):
 
 def kldref():
     """The release in its own NVFP4/MXFP8 weights, run by mlx-lm in-process: the reference every pack is scored on."""
-    (OUT / "kld").mkdir(parents=True, exist_ok=True)
-    c = [str(MLXLM_PY), "-I", str(HERE / "mlxlm_collect.py"), str(RELEASE)]
-    subprocess.run(c + [str(OUT / "kld" / "release.short.json")], check=True)
-    subprocess.run(c + [str(OUT / "kld" / "release.long.json"), *KLD_LONG], check=True)
+    if lock_held_elsewhere():
+        sys.exit(held())
+    take_lock()
+    # A TERM or HUP to this process alone must not leave mlx-lm running on the GPU after the lock is freed:
+    # as an exception, it makes subprocess.run kill its child first.
+    old = {sg: signal.signal(sg, lambda n, f: sys.exit(128 + n)) for sg in (signal.SIGTERM, signal.SIGHUP)}
+    try:
+        (OUT / "kld").mkdir(parents=True, exist_ok=True)
+        c = [str(MLXLM_PY), "-I", str(HERE / "mlxlm_collect.py"), str(RELEASE)]
+        subprocess.run(c + [str(OUT / "kld" / "release.short.json")], check=True)
+        subprocess.run(c + [str(OUT / "kld" / "release.long.json"), *KLD_LONG], check=True)
+    finally:
+        for sg, h in old.items():
+            signal.signal(sg, h)
+        give_back_lock()
 
 
 # ---------------------------------------------------------------- the command line

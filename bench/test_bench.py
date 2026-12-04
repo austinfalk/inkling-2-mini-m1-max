@@ -271,6 +271,8 @@ import json, random, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 port, mode, boot = int(sys.argv[1]), sys.argv[2], sys.argv[3]
 print(open(boot).read(), flush=True)
+if mode == "crash":
+    sys.exit(3)
 EVENTS = {"ok": [{"choices": [{"delta": {"content": "Hi"}}]}, {"choices": [{"delta": {}, "finish_reason": "length"}]}],
           "error-event": [{"choices": [{"delta": {"content": "Hi"}}]}, {"error": {"message": "GenerationOutOfMemory"}}],
           "no-finish": [{"choices": [{"delta": {"content": "Hi"}}]}],
@@ -307,6 +309,116 @@ class FakeTok:
         return len(s.split())
 
 
+class Lock(unittest.TestCase):
+    """The GPU lock's protocol, which needs no macOS tool: serve() refuses before it starts anything."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = Path(self.tmp.name)
+        self.saved = {k: getattr(b, k) for k in ("LOCK", "PIDFILE", "OUT")}
+        b.LOCK, b.PIDFILE, b.OUT = self.d / "window.lock", self.d / "server.pid", self.d
+        self.held = os.environ.pop("BENCH_LOCK_HELD", None)
+
+    def tearDown(self):
+        for k, v in self.saved.items():
+            setattr(b, k, v)
+        if self.held is not None:
+            os.environ["BENCH_LOCK_HELD"] = self.held
+        self.tmp.cleanup()
+
+    def serve(self, mode, boot):
+        return b.serve({"name": f"fake-{mode}", "argv": [], "env_all": {}})
+
+    def test_lock_held_elsewhere(self):
+        b.LOCK.mkdir()
+        with self.assertRaises(SystemExit) as e:
+            self.serve("ok", BOOT_OK)
+        self.assertIn("holds", str(e.exception))
+        self.assertFalse(b.PIDFILE.exists())
+        self.assertTrue(b.LOCK.is_dir())
+
+
+    def test_stop_frees_own_stale_lock(self):
+        """A lock left by this checkout's serve() with no server running is freed by stop(); another's is kept."""
+        b.LOCK.mkdir(); (b.LOCK / "bench.py").write_text(str(b.PIDFILE))
+        b.stop()
+        self.assertFalse(b.LOCK.exists())
+        b.LOCK.mkdir(); (b.LOCK / "bench.py").write_text("/elsewhere/server.pid")
+        b.stop()
+        self.assertTrue(b.LOCK.is_dir())
+
+
+    def test_held_lock_kills_nothing(self):
+        """Another job's lock refuses before stop(), so the server this checkout started keeps running."""
+        b.PIDFILE.write_text("999999999")
+        b.LOCK.mkdir(); (b.LOCK / "bench.py").write_text("/elsewhere/server.pid")
+        with self.assertRaises(SystemExit) as e:
+            self.serve("ok", BOOT_OK)
+        self.assertIn("holds", str(e.exception))
+        self.assertIn("/elsewhere/server.pid", str(e.exception))
+        self.assertTrue(b.PIDFILE.exists())
+        b.PIDFILE.unlink()
+
+
+    def test_live_holder_in_this_checkout_is_not_ours(self):
+        """A lock a running kldref, or a serve still booting, holds in this checkout survives stop() and refuses
+        serve(); once its holder has exited, stop() frees it."""
+        import subprocess as sp
+        b.LOCK.mkdir(); (b.LOCK / "bench.py").write_text(f"{b.PIDFILE}\n{os.getppid()}\n")
+        b.stop()
+        self.assertTrue(b.LOCK.is_dir())
+        with self.assertRaises(SystemExit) as e:
+            self.serve("ok", "")
+        self.assertIn(f"pid {os.getppid()}", str(e.exception))
+        done = sp.run([sys.executable, "-c", "import os; print(os.getpid())"], capture_output=True, text=True)
+        (b.LOCK / "bench.py").write_text(f"{b.PIDFILE}\n{done.stdout.strip()}\n")
+        b.stop()
+        self.assertFalse(b.LOCK.exists())
+
+    def test_kldref_term_stops_its_child(self):
+        """A TERM to kldref's bench.py alone stops mlx-lm before the lock is freed, not after."""
+        import signal
+        (self.d / "mlxlm_collect.py").write_text(
+            "import os, sys, time\nopen(sys.argv[-1] + '.pid', 'w').write(str(os.getpid()))\ntime.sleep(60)\n")
+        driver = (f"import sys; sys.path.insert(0, {str(HERE)!r}); import bench as b; from pathlib import Path\n"
+                  f"d = Path({str(self.d)!r}); b.LOCK, b.PIDFILE, b.OUT, b.HERE = d / 'window.lock', d / 'server.pid', d, d\n"
+                  f"b.MLXLM_PY = Path(sys.executable); b.kldref()\n")
+        p = subprocess.Popen([sys.executable, "-c", driver])
+        pidfile = self.d / "kld" / "release.short.json.pid"
+        for _ in range(100):
+            if pidfile.exists() and pidfile.read_text():
+                break
+            time.sleep(0.05)
+        child = int(pidfile.read_text())
+        self.assertTrue(b.LOCK.is_dir())
+        p.send_signal(signal.SIGTERM)
+        p.wait(10)
+        time.sleep(0.2)
+        self.assertFalse(b.LOCK.exists())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(child, 0)
+
+    def test_kldref_takes_lock(self):
+        """kldref runs the release on the GPU, so it holds the lock while it runs and refuses another job's."""
+        seen = []
+        class Sub:
+            @staticmethod
+            def run(c, check):
+                seen.append(b.LOCK.is_dir())
+        saved = b.subprocess
+        b.subprocess = Sub
+        try:
+            b.kldref()
+            self.assertEqual(seen, [True, True])
+            self.assertFalse(b.LOCK.exists())
+            b.LOCK.mkdir()
+            with self.assertRaises(SystemExit):
+                b.kldref()
+            self.assertEqual(len(seen), 2)
+            self.assertTrue(b.LOCK.is_dir())
+        finally:
+            b.subprocess = saved
+
+
 @unittest.skipUnless(sys.platform == "darwin", "serve() and the sampler read macOS tools")
 class Server(unittest.TestCase):
     """serve() and chat() against the stand-in: what a boot or a stream must show before a number counts."""
@@ -321,6 +433,8 @@ class Server(unittest.TestCase):
         b.PORT, b.BASE = self.port, f"http://127.0.0.1:{self.port}"
         b.OUT = b.REPO = self.d
         b.PIDFILE = self.d / "server.pid"
+        self.saved["LOCK"], b.LOCK = b.LOCK, self.d / "window.lock"
+        self.held = os.environ.pop("BENCH_LOCK_HELD", None)
         b.key, b.Tok, b.MAX_LOAD1 = (lambda: "test"), (lambda model: FakeTok()), 1e9
         b.TOK = FakeTok()
         b.time = Clock
@@ -330,6 +444,9 @@ class Server(unittest.TestCase):
         b.stop()
         for k, v in self.saved.items():
             setattr(b, k, v)
+        os.environ.pop("BENCH_LOCK_HELD", None)
+        if self.held is not None:
+            os.environ["BENCH_LOCK_HELD"] = self.held
         self.tmp.cleanup()
 
     def serve(self, mode, boot):
@@ -343,6 +460,38 @@ class Server(unittest.TestCase):
         self.assertLess(self.serve("ok", BOOT_OK), 30)
         r = b.chat([{"role": "user", "content": "x"}], 4)
         self.assertEqual((r["text"], r["finish"]), ("Hi", "length"))
+
+    def test_lock_held_for_the_server(self):
+        """A server takes the GPU lock and stop() gives it back; a 4xx boot gives it back too."""
+        self.serve("ok", BOOT_OK)
+        self.assertTrue(b.LOCK.is_dir())
+        b.stop()
+        self.assertFalse(b.LOCK.exists())
+        with self.assertRaises(SystemExit):
+            self.serve("404", BOOT_OK)
+        self.assertFalse(b.LOCK.exists())
+
+    def test_lock_given_back_before_boot(self):
+        """An exit before the server starts (port taken, load too high) gives the lock back."""
+        import socket
+        with socket.socket() as sk:
+            sk.bind(("127.0.0.1", self.port)); sk.listen()
+            with self.assertRaises(SystemExit) as e:
+                self.serve("ok", BOOT_OK)
+        self.assertIn("is taken", str(e.exception))
+        self.assertFalse(b.LOCK.exists())
+
+    def test_crash_at_boot_gives_lock_back(self):
+        with self.assertRaises(SystemExit) as e:
+            self.serve("crash", BOOT_OK)
+        self.assertIn("server exited 3", str(e.exception))
+        self.assertFalse(b.PIDFILE.exists())
+        self.assertFalse(b.LOCK.exists())
+
+    def test_window_holds_lock(self):
+        os.environ["BENCH_LOCK_HELD"] = "1"
+        self.serve("ok", BOOT_OK)
+        self.assertFalse(b.LOCK.exists())
 
     def test_4xx_stops_at_once(self):
         with self.assertRaises(SystemExit) as e:

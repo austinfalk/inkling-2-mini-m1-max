@@ -158,7 +158,7 @@ do it when you plan the window), or *(not yet)*.
 
 | Rule | State |
 |---|---|
-| Stop production and run one GPU job at a time. `window.sh` holds `~/.mlx-serve/window.lock`, one lock for every checkout | done |
+| Stop production and run one GPU job at a time. `window.sh` holds `~/.mlx-serve/window.lock`, one lock for every checkout. Outside a window, `bench.py serve` and `kldref` take it themselves, and `bench.py stop` frees a lock `serve` took | done |
 | Check every step's config, its keys and its paths before production stops | done: `bench.py check` |
 | A failed step stops the window, and production comes back | done |
 | `serve()` stops at once on an HTTP 4xx, and retries only a refused connection or a 5xx | done |
@@ -253,7 +253,9 @@ python3 bench/bench.py compare -4 -2 vs -3 -1
 A step is a config (a speed run), `CMD:CONFIG` for the steps above, or
 `kldref`. When a speed run would be the first scored step, `window.sh` puts
 `warm:` of its config first. If a window dies with production stopped, run
-`sh scripts/3-services.sh`.
+`sh scripts/3-services.sh`. A window killed hard skips that restore: its step
+server keeps running and the lock stays, so first run `python3 bench/bench.py
+stop` in its checkout and, when no window runs, `rm -r ~/.mlx-serve/window.lock`.
 
 `sh bench/watch.sh` prints each pinned source's newest revision against its
 pin, marking a new one `NEW`, then mlx-serve's commits since the pin that
