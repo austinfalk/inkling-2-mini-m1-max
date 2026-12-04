@@ -405,6 +405,27 @@ class Server(unittest.TestCase):
         self.assertFalse(b.PIDFILE.exists())
         self.assertFalse(b.LOCK.exists())
 
+    def test_kldref_takes_lock(self):
+        """kldref runs the release on the GPU, so it holds the lock while it runs and refuses another job's."""
+        seen = []
+        class Sub:
+            @staticmethod
+            def run(c, check):
+                seen.append(b.LOCK.is_dir())
+        saved = b.subprocess
+        b.subprocess = Sub
+        try:
+            b.kldref()
+            self.assertEqual(seen, [True, True])
+            self.assertFalse(b.LOCK.exists())
+            b.LOCK.mkdir()
+            with self.assertRaises(SystemExit):
+                b.kldref()
+            self.assertEqual(len(seen), 2)
+            self.assertTrue(b.LOCK.is_dir())
+        finally:
+            b.subprocess = saved
+
     def test_window_holds_lock(self):
         os.environ["BENCH_LOCK_HELD"] = "1"
         self.serve("ok", BOOT_OK)

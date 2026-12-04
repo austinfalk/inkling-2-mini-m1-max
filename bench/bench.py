@@ -1579,10 +1579,16 @@ def kld(cfg):
 
 def kldref():
     """The release in its own NVFP4/MXFP8 weights, run by mlx-lm in-process: the reference every pack is scored on."""
-    (OUT / "kld").mkdir(parents=True, exist_ok=True)
-    c = [str(MLXLM_PY), "-I", str(HERE / "mlxlm_collect.py"), str(RELEASE)]
-    subprocess.run(c + [str(OUT / "kld" / "release.short.json")], check=True)
-    subprocess.run(c + [str(OUT / "kld" / "release.long.json"), *KLD_LONG], check=True)
+    if lock_held_elsewhere():
+        sys.exit(f"another GPU job holds {LOCK}")
+    take_lock()
+    try:
+        (OUT / "kld").mkdir(parents=True, exist_ok=True)
+        c = [str(MLXLM_PY), "-I", str(HERE / "mlxlm_collect.py"), str(RELEASE)]
+        subprocess.run(c + [str(OUT / "kld" / "release.short.json")], check=True)
+        subprocess.run(c + [str(OUT / "kld" / "release.long.json"), *KLD_LONG], check=True)
+    finally:
+        give_back_lock()
 
 
 # ---------------------------------------------------------------- the command line
