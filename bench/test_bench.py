@@ -374,6 +374,29 @@ class Lock(unittest.TestCase):
         b.stop()
         self.assertFalse(b.LOCK.exists())
 
+    def test_kldref_term_stops_its_child(self):
+        """A TERM to kldref's bench.py alone stops mlx-lm before the lock is freed, not after."""
+        import signal
+        (self.d / "mlxlm_collect.py").write_text(
+            "import os, sys, time\nopen(sys.argv[-1] + '.pid', 'w').write(str(os.getpid()))\ntime.sleep(60)\n")
+        driver = (f"import sys; sys.path.insert(0, {str(HERE)!r}); import bench as b; from pathlib import Path\n"
+                  f"d = Path({str(self.d)!r}); b.LOCK, b.PIDFILE, b.OUT, b.HERE = d / 'window.lock', d / 'server.pid', d, d\n"
+                  f"b.MLXLM_PY = Path(sys.executable); b.kldref()\n")
+        p = subprocess.Popen([sys.executable, "-c", driver])
+        pidfile = self.d / "kld" / "release.short.json.pid"
+        for _ in range(100):
+            if pidfile.exists() and pidfile.read_text():
+                break
+            time.sleep(0.05)
+        child = int(pidfile.read_text())
+        self.assertTrue(b.LOCK.is_dir())
+        p.send_signal(signal.SIGTERM)
+        p.wait(10)
+        time.sleep(0.2)
+        self.assertFalse(b.LOCK.exists())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(child, 0)
+
     def test_kldref_takes_lock(self):
         """kldref runs the release on the GPU, so it holds the lock while it runs and refuses another job's."""
         seen = []

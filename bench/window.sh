@@ -80,12 +80,13 @@ mkdir "$LOCK" 2>/dev/null || {
 	if [ -f "$LOCK/bench.py" ]; then
 		echo "another GPU job holds $LOCK: bench.py in the checkout with $(head -1 "$LOCK/bench.py"). Wait for it, or run python3 bench/bench.py stop there"
 	else
-		echo "another GPU job holds $LOCK: another window, or a script that took the lock"
+		echo "another GPU job holds $LOCK: another window, or a script that took the lock. If none runs, rm -r $LOCK"
 	fi
 	exit 1
 }
 export BENCH_LOCK_HELD=1  # bench.py's servers run under this window's lock
 restore() {
+	trap '' INT TERM HUP  # finish: an interrupted restore would leave production down and the lock held
 	python3 bench.py stop
 	launchctl bootstrap "$D" "$P" 2>/dev/null || {
 		sleep 3

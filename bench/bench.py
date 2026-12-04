@@ -412,6 +412,7 @@ def take_lock():
     try:  # a bare lock reads as a window's, so never leave one without its marker
         (LOCK / "bench.py").write_text(f"{PIDFILE}\n{os.getpid()}\n")
     except BaseException:
+        (LOCK / "bench.py").unlink(missing_ok=True)
         LOCK.rmdir()
         raise
     log(f"took {LOCK}")
@@ -1623,12 +1624,17 @@ def kldref():
     if lock_held_elsewhere():
         sys.exit(held())
     take_lock()
+    # A TERM or HUP to this process alone must not leave mlx-lm running on the GPU after the lock is freed:
+    # as an exception, it makes subprocess.run kill its child first.
+    old = {sg: signal.signal(sg, lambda n, f: sys.exit(128 + n)) for sg in (signal.SIGTERM, signal.SIGHUP)}
     try:
         (OUT / "kld").mkdir(parents=True, exist_ok=True)
         c = [str(MLXLM_PY), "-I", str(HERE / "mlxlm_collect.py"), str(RELEASE)]
         subprocess.run(c + [str(OUT / "kld" / "release.short.json")], check=True)
         subprocess.run(c + [str(OUT / "kld" / "release.long.json"), *KLD_LONG], check=True)
     finally:
+        for sg, h in old.items():
+            signal.signal(sg, h)
         give_back_lock()
 
 
