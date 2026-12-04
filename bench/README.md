@@ -209,7 +209,11 @@ Note anything refused, dropped or sent again, and each turn's time to start.
 
 ### Outside a window
 
-A study outside `window.sh` runs without these checks. Three that misled:
+A study outside `window.sh` runs without these checks, but still takes the
+lock: any script that times the GPU holds `~/.mlx-serve/window.lock` for its
+whole run and refuses if it is held. A shell script calls `gpu_lock` from
+`scripts/lib.sh`; a Python study makes the folder and removes it at exit.
+Three lessons that misled:
 
 - **A microbenchmark measures the GPU's power state too.** Thirty kernel
   variants timed in one process spread 12.9% across ten copies of one

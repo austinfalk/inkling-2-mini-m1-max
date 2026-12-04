@@ -58,6 +58,4 @@ jobs:
       - if: github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]'
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
-        run: |
-          printf '%s\n' "$PR_BODY" | grep -q '^## Tradeoffs' \
-            || { echo 'FAIL: the PR body has no "## Tradeoffs" section (write "None" if nothing is traded)'; exit 1; }
+        run: printf '%s\n' "$PR_BODY" | sh scripts/check-tradeoffs.sh

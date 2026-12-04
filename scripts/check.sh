@@ -1,5 +1,6 @@
 #!/bin/sh
-# Run every check CI runs. Run it before each commit.
+# Run every check CI runs on the tree and the commits. Run it before each commit.
+# CI also scans the PR's title and body and requires its ## Tradeoffs section.
 #
 #     sh scripts/check.sh [BASE]
 #
@@ -9,8 +10,8 @@ set -u
 cd "$(git rev-parse --show-toplevel)" || exit 1
 rc=0
 run() { "$@" || { printf 'FAIL: %s\n' "$*"; rc=1; }; }
-# The scans read tracked files only, so an untracked new script passes here and fails in CI.
-new=$(git ls-files --others --exclude-standard -- 'scripts/*.sh' 'scripts/*.py' 'bench/*.sh' 'bench/*.py' 'config/*.sh')
+# The scans read tracked files only, so an untracked new file passes here and fails in CI.
+new=$(git ls-files --others --exclude-standard)
 if [ -n "$new" ]; then
 	printf 'FAIL: untracked, so not scanned: %s. git add them first.\n' "$(echo "$new" | tr '\n' ' ')"
 	rc=1

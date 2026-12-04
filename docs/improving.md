@@ -140,9 +140,9 @@ findings link, the quality checks, the accepted trades and the known issues.
    `production.md` still describes r1.
 2. Write the entry to a file outside the repository, such as
    `~/release-notes/rN.md`.
-3. Check it. `sh scripts/check-public.sh` scans tracked files only, so read the
-   notes for usernames, hostnames, tailnet names, addresses and home paths by
-   eye. A mode that scans one file is *(not yet)*.
+3. Check it: `sh scripts/check-public.sh --stdin < ~/release-notes/rN.md`
+   scans the notes for usernames, hostnames, tailnet names, addresses, home
+   paths and email addresses.
 4. Ask the user. Create the release only when they say to:
 
    ```sh

@@ -32,10 +32,10 @@ code -e 'Authorization' -- '*.sh' | grep -v 'curl_hdr "Authorization' \
 	| while IFS= read -r l; do fail "$l: send the header with curl_hdr"; done
 
 # shellcheck disable=SC2016 # the pattern names shell variables, unexpanded
-code -E -e '(echo|printf)[^|]*(\$KEY([^A-Za-z0-9_]|$)|\$\{KEY\}|\$\(key\)|\$\(head -1 "?\$\{?KEY_FILE)' -- '*.sh' \
+code -E -e '(^|[^A-Za-z0-9_])(echo|printf)[^|]*(\$KEY([^A-Za-z0-9_]|$)|\$\{KEY\}|\$\(key\)|\$\(head -1 "?\$\{?KEY_FILE)' -- '*.sh' \
 	| while IFS= read -r l; do fail "$l: prints the API key"; done
 # Only lib.sh's key() reads the key file; a redirect into it writes, not reads.
-code -E -e '(cat|head|tail|less|more)[^|>]*[[:space:]]"?\$\{?KEY_FILE' -- '*.sh' ':!scripts/lib.sh' \
+code -E -e '(^|[^A-Za-z0-9_])(cat|head|tail|less|more)[[:space:]]([^|>]*[[:space:]])?"?\$\{?KEY_FILE' -- '*.sh' ':!scripts/lib.sh' \
 	| while IFS= read -r l; do fail "$l: reads the API key: use key() or curl_hdr from lib.sh"; done
 
 code -E -e '(^|[;&|({!]|\$\(|(then|do|else|if|until|while)[[:space:]])[[:space:]]*(/bin/)?launchctl[[:space:]]+(bootout|bootstrap)' -- 'scripts/*.sh' ':!scripts/lib.sh' \
@@ -48,7 +48,7 @@ done
 
 if [ $# -gt 0 ]; then
 	changed=$(git diff --name-only "$1"...HEAD) || exit 1
-	harness=$(printf '%s\n' "$changed" | grep -E '^bench/((bench|corpus|test_bench)\.py|(window|build)\.sh)$')
+	harness=$(printf '%s\n' "$changed" | grep -E '^bench/((bench|corpus|test_bench|mlxlm_collect)\.py|(window|build)\.sh)$')
 	measured=$(printf '%s\n' "$changed" | grep -E '^(patches/|bench/configs/|config/com\.llmserver\.mlx-serve\.plist$)')
 	if [ -n "$harness" ] && [ -n "$measured" ]; then
 		fail "the harness ($(echo "$harness" | tr '\n' ' ')) changes with what it measures ($(echo "$measured" | tr '\n' ' ')): open them as two PRs"
