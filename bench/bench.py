@@ -356,6 +356,14 @@ def give_back_lock():
         log(f"gave back {LOCK}")
 
 
+def lock_held_elsewhere():
+    """The lock exists and neither window.sh (BENCH_LOCK_HELD) nor this checkout's serve() took it."""
+    if os.environ.get("BENCH_LOCK_HELD") == "1" or not LOCK.exists():
+        return False
+    mark = LOCK / "bench.py"
+    return not (mark.exists() and mark.read_text() == str(PIDFILE))
+
+
 def take_lock():
     if os.environ.get("BENCH_LOCK_HELD") == "1":
         return
@@ -429,6 +437,8 @@ def server_stats(text):
 
 def serve(cfg):
     global TOK
+    if lock_held_elsewhere():  # before stop(): another job's server is not this checkout's to kill
+        sys.exit(f"another GPU job holds {LOCK}")
     stop()
     take_lock()
     try:  # until the pidfile exists, stop() cannot know the lock is ours: give it back on any exit
@@ -453,7 +463,7 @@ def serve(cfg):
         stop(); sys.exit(f"{cfg['name']}: {why}; see {where}")
     while True:
         if p.poll() is not None:
-            sys.exit(f"server exited {p.returncode}; see {where}")
+            fail(f"server exited {p.returncode}")
         if time.monotonic() - t0 > 1800:
             fail("not ready after 1800 s")
         code = health()

@@ -271,6 +271,8 @@ import json, random, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 port, mode, boot = int(sys.argv[1]), sys.argv[2], sys.argv[3]
 print(open(boot).read(), flush=True)
+if mode == "crash":
+    sys.exit(3)
 EVENTS = {"ok": [{"choices": [{"delta": {"content": "Hi"}}]}, {"choices": [{"delta": {}, "finish_reason": "length"}]}],
           "error-event": [{"choices": [{"delta": {"content": "Hi"}}]}, {"error": {"message": "GenerationOutOfMemory"}}],
           "no-finish": [{"choices": [{"delta": {"content": "Hi"}}]}],
@@ -385,6 +387,23 @@ class Server(unittest.TestCase):
         b.LOCK.mkdir(); (b.LOCK / "bench.py").write_text("/elsewhere/server.pid")
         b.stop()
         self.assertTrue(b.LOCK.is_dir())
+
+    def test_held_lock_kills_nothing(self):
+        """Another job's lock refuses before stop(), so the server this checkout started keeps running."""
+        b.PIDFILE.write_text("999999999")
+        b.LOCK.mkdir(); (b.LOCK / "bench.py").write_text("/elsewhere/server.pid")
+        with self.assertRaises(SystemExit) as e:
+            self.serve("ok", BOOT_OK)
+        self.assertIn("holds", str(e.exception))
+        self.assertTrue(b.PIDFILE.exists())
+        b.PIDFILE.unlink()
+
+    def test_crash_at_boot_gives_lock_back(self):
+        with self.assertRaises(SystemExit) as e:
+            self.serve("crash", BOOT_OK)
+        self.assertIn("server exited 3", str(e.exception))
+        self.assertFalse(b.PIDFILE.exists())
+        self.assertFalse(b.LOCK.exists())
 
     def test_window_holds_lock(self):
         os.environ["BENCH_LOCK_HELD"] = "1"
