@@ -354,6 +354,7 @@ class Lock(unittest.TestCase):
         with self.assertRaises(SystemExit) as e:
             self.serve("ok", BOOT_OK)
         self.assertIn("holds", str(e.exception))
+        self.assertIn("/elsewhere/server.pid", str(e.exception))
         self.assertTrue(b.PIDFILE.exists())
         b.PIDFILE.unlink()
 

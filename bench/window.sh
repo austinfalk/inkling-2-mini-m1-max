@@ -17,7 +17,9 @@
 #       configs/control.json configs/kv4.json configs/control.json configs/kv4.json
 #
 # The log is bench/out/logs/window-NAME.log. If the window dies with the
-# server stopped, start it again with: sh scripts/3-services.sh
+# server stopped, start it again with: sh scripts/3-services.sh. A window
+# killed hard leaves ~/.mlx-serve/window.lock behind, and 3-services.sh
+# refuses until it is gone: check no window runs, then rm -r it.
 caller=$(pwd)
 cd "$(dirname "$0")" || exit 1
 H=$(pwd)
