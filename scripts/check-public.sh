@@ -19,6 +19,8 @@
 #
 # POSIX sh, and it sources nothing from lib.sh, so it also runs on Linux.
 set -u
+# Byte-wise: in a UTF-8 locale grep misses a match on a line with an invalid byte.
+export LC_ALL=C
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
 out=$(mktemp) || exit 1
@@ -29,7 +31,7 @@ trap 'rm -f "$out" "$text"' EXIT
 # files or, with --stdin, from the text read.
 if [ "${1:-}" = --stdin ]; then
 	cat >"$text"
-	search() { grep -I -n -o "$@" "$text" | sed 's/^/stdin:/'; }
+	search() { grep -a -n -o "$@" "$text" | sed 's/^/stdin:/'; }
 	what="the text read"
 else
 	search() { git grep -I -n -o "$@"; }

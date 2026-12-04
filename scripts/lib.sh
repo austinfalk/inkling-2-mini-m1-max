@@ -206,8 +206,12 @@ start_job() {  # domain label plist
 GPU_LOCK=$LLM_HOME/.mlx-serve/window.lock
 gpu_lock() {
 	mkdir -p "$LLM_HOME/.mlx-serve"
-	mkdir "$GPU_LOCK" 2>/dev/null \
-		|| die "another GPU job holds $GPU_LOCK, such as a bench window, which brings production back when it ends. If none runs, free it with: rm -r $GPU_LOCK"
+	mkdir "$GPU_LOCK" 2>/dev/null || {
+		holder="such as a bench window, which brings production back when it ends"
+		[ -f "$GPU_LOCK/bench.py" ] \
+			&& holder="bench.py serve in the checkout with $(cat "$GPU_LOCK/bench.py"): run python3 bench/bench.py stop there"
+		die "another GPU job holds $GPU_LOCK, $holder. If none runs, free it with: rm -r $GPU_LOCK"
+	}
 	trap 'rmdir "$GPU_LOCK" 2>/dev/null' EXIT
 	trap 'exit 1' INT TERM HUP
 	info "took $GPU_LOCK"
