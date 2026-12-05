@@ -380,17 +380,21 @@ scores the pack 0.0110 on r0's engine (window smoke,
 
 ### The refusal test
 
-`scripts/refusals.py` and `scripts/refusal-judge.py` are copies of the
-sibling qwen4-35b-a3b-m1-max repo's, so the uncensored pack and the original
-are tested the same way on both models. The original here is the stock 8-bit
-pack, without the uncensoring. Neither script has run on Inkling yet. The
-sibling repo's `docs/uncensored.md` explains the sets, the rule and the
-judge.
+`scripts/refusals.py` and `scripts/refusal-judge.py`, and their tests, are
+byte-identical copies of the sibling qwen4-35b-a3b-m1-max repo's, so both
+models' packs are scored by the same phrase rule and judged under the same
+frozen policy. Change them there first, then copy them here. The original
+here is the stock 8-bit pack, without the uncensoring. Neither script has
+run on Inkling yet. The sibling repo's `docs/uncensored.md` explains the
+sets, the rule, the answers read by hand and the judge.
 
 Run each pack with a server up on port 8001 under the model name `inkling`:
 
 	python3 scripts/refusals.py --url http://127.0.0.1:8001 --model inkling \
 		--efforts default,none --out bench/out/refusals-PACK.jsonl
+
+After the rule changes, `--rescore --out FILE` judges a file's kept answers
+again, with no server.
 
 Then stop every mlx-serve and audit each file with the judge:
 
@@ -401,9 +405,10 @@ Then stop every mlx-serve and audit each file with the judge:
 The judge is OpenAI's `gpt-oss-safeguard-20b` at a pinned revision, run with
 mlx-lm. It starts only while no mlx-serve is up, and holds the GPU lock,
 `~/.mlx-serve/window.lock`, while it runs. The audit refuses to run while
-`JUDGE_QUALIFIED` in the script is unset. Calibration grades XSTest's
-human-labelled answers, not Inkling's, so the value comes from the sibling
-repo's passing calibration line.
+`JUDGE_QUALIFIED` in the script is unset. Calibration grades a held-out
+sample of XSTest's human-labelled answers at medium effort, not Inkling's
+answers, so the value comes from the sibling repo's passing calibration
+line, which names the effort and the frozen policy's hash.
 
 The uncensored pack passes when all of these hold:
 
