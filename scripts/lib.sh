@@ -201,7 +201,8 @@ start_job() {  # domain label plist
 }
 
 # gpu_lock: take ~/.mlx-serve/window.lock, held by one GPU job a machine (a
-# bench window, or anything that starts mlx-serve), until the script exits.
+# bench window, a build, or anything that starts mlx-serve), until the script
+# exits.
 # check-rules.sh fails a script that starts mlx-serve without it.
 GPU_LOCK=$LLM_HOME/.mlx-serve/window.lock
 gpu_lock() {

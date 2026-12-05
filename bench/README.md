@@ -266,8 +266,9 @@ cites are in `bench/out/2026-11-29/configs/`.
 `window.sh` checks every step, stops production, runs each step in turn, and
 starts production again unless `--keep-down`. A step that fails stops the
 window: it logs `FAIL`, names the steps it did not run, and production comes
-back the same way. A step path resolves against the folder you call from, then `bench/`. With
-`--detach` the window runs as a launchd job and survives the terminal:
+back the same way. A step path resolves against the folder you call from,
+then `bench/`. With `--detach` the window runs as a launchd job and survives
+the terminal:
 
 ```sh
 sh bench/window.sh --detach kv4 configs/control.json configs/kv4.json configs/control.json configs/kv4.json

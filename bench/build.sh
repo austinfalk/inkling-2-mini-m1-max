@@ -37,9 +37,9 @@ while :; do
 done
 [ $# -ge 1 ] || die "$usage"
 case $commit in
-*[!0-9a-f]*) die "COMMIT is a full 40-digit SHA, not $commit" ;;
+*[!0123456789abcdef]*) die "COMMIT is a full lowercase 40-digit SHA, not $commit" ;;
 esac
-[ ${#commit} -eq 40 ] || die "COMMIT is a full 40-digit SHA, not $commit"
+[ ${#commit} -eq 40 ] || die "COMMIT is a full lowercase 40-digit SHA, not $commit"
 name=$1
 shift
 for d in "$@"; do [ -f "$d" ] || die "no such diff: $d"; done
@@ -59,7 +59,7 @@ fi
 # COMMIT must be the tag's: another would build other source under the tag's version.
 git -C "$D" rev-parse -q --verify "refs/tags/$tag" >/dev/null || git -C "$D" fetch -q --force --depth 1 origin tag "$tag" || die "could not fetch $tag"
 at=$(git -C "$D" rev-parse "refs/tags/$tag^{commit}") || die "no tag $tag in $D"
-[ "$at" = "$commit" ] || die "$tag is commit $at, not $commit"
+[ "$at" = "$commit" ] || die "$tag is commit $at in $D, not $commit. If upstream moved it: git -C $D tag -d $tag, and run again"
 { git -C "$D" checkout -q -f "$commit" && git -C "$D" clean -q -f -d; } || die "could not reset $D to $tag ($commit)"
 git -C "$D" submodule foreach -q 'git checkout -q -f . && git clean -q -f -d' || die "could not reset the submodules in $D"
 git -C "$D" submodule update -q --init --depth 1 --jobs 8 || die "could not fetch $tag's submodules"
