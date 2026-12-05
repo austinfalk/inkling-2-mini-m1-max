@@ -84,7 +84,7 @@ non-zero on a `FAIL`, which stops the window. The bounds, in `bench.py`:
 | `graded` | all 16 cases pass |
 | `followtools`, `longctx` and `needle` follow-ups | `cached` is at least the previous turn's prompt less 64 tokens, and the first token comes within 2 s plus 1 s for each 25K tokens of prompt |
 | `longctx` cold sessions | `cached` is at most 64: the nonce leaves nothing to restore |
-| `needle` | every code is found, and the follow-up, sent at the default effort because comparing the codes needs reasoning, names the right one |
+| `needle` | every code is found, and the follow-up names the right one. Both turns go at the default effort: comparing the codes needs reasoning, and a follow-up at another effort would miss the cache |
 | `odd` | at most 1 answer holds an out-of-script character |
 | `mem` | the gate before it wrote at most 256 MiB to swap |
 | `grow` | the session reaches TARGET, every code is found, the code survives the restart, and the turn past `--ctx-size` is refused within 60 s |
@@ -160,7 +160,7 @@ do it when you plan the window), or *(not yet)*.
 |---|---|
 | Stop production and run one GPU job at a time. `window.sh` holds `~/.mlx-serve/window.lock`, one lock for every checkout. Outside a window, `bench.py serve` and `kldref` take it themselves, and `bench.py stop` frees a lock `serve` took | done |
 | Check every step's config, its keys and its paths before production stops | done: `bench.py check` |
-| A failed step stops the window, and production comes back | done |
+| A failed step stops the window, and production comes back unless `--keep-down` | done |
 | `serve()` stops at once on an HTTP 4xx, and retries only a refused connection or a 5xx | done |
 | A request fails on a stream error event, a missing `finish_reason` or a finish of `error` | done |
 | Refuse to run on battery, or over a load average of 4 after 10 minutes' wait. Flag a run when a video encoder or Time Machine was busy | done |
@@ -264,9 +264,9 @@ cites are in `bench/out/2026-11-29/configs/`.
 ## A window
 
 `window.sh` checks every step, stops production, runs each step in turn, and
-starts production again. A step that fails stops the window: it logs
-`FAIL`, names the steps it did not run, and production comes back. A step
-path resolves against the folder you call from, then `bench/`. With
+starts production again unless `--keep-down`. A step that fails stops the
+window: it logs `FAIL`, names the steps it did not run, and production comes
+back the same way. A step path resolves against the folder you call from, then `bench/`. With
 `--detach` the window runs as a launchd job and survives the terminal:
 
 ```sh

@@ -14,10 +14,12 @@ Stop at the first step a candidate fails.
    and rejected](findings.md#tried-and-rejected) only when its "Reopen if"
    condition holds. Evidence: the queue in `NEXT.md`.
 2. **Build it beside production.** Build a code change with
-   `sh bench/build.sh NAME change.diff`, or a new tag with
-   [a pin bump](#a-pin-bump). Put a new pack under
-   `~/.mlx-serve/models/local/`. Write a config that names what changes.
-   Never build or download while a window runs. Evidence: the config in
+   `sh bench/build.sh NAME change.diff`, and a new tag with
+   `sh bench/build.sh --tag TAG COMMIT NAME [DIFF...]` (`--stock` for
+   upstream as released) before [a pin bump](#a-pin-bump). Put a new pack
+   under `~/.mlx-serve/models/local/`. Write a config that names what
+   changes. Never download while a window runs; `build.sh` holds the GPU
+   lock and refuses while one runs. Evidence: the config in
    `bench/out/configs/`.
 3. **Measure it in a window** by [the method](../bench/README.md#the-method).
    For a new pack, run `kld:` first. Declare the workload or mechanism

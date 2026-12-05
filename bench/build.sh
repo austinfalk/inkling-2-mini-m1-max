@@ -5,14 +5,15 @@
 #   sh bench/build.sh NAME [DIFF...]     # -> ~/.mlx-serve/builds/dev-NAME/mlx-serve
 #   sh bench/build.sh --mlx NAME DIFF... # a DIFF changes MLX (lib/mlx-src): rebuild MLX too
 #   sh bench/build.sh --tag TAG COMMIT NAME [DIFF...]  # another upstream tag, checked to be COMMIT
-#   sh bench/build.sh --stock NAME       # neither patch: upstream as released
+#   sh bench/build.sh --stock NAME [DIFF...]  # neither patch: upstream as released
 #
 # Point a config's "bin" at the result. A DIFF is a git diff against the
-# patched tree (paths a/src/...). The build runs in its own source tree,
-# ~/.mlx-serve/dev-src, a copy-on-write clone of 1-install.sh's tree, so it
-# leaves the live build and its source alone; another tag gets a tree of its
-# own, dev-src-TAG, with that tag's submodules, MLX and libllama. It builds
-# them the way upstream's release workflow does. It loads every core, so it
+# patched tree, or the stock one with --stock (paths a/src/...). The build
+# runs in its own source tree, ~/.mlx-serve/dev-src, a copy-on-write clone of
+# 1-install.sh's tree, so it leaves the live build and its source alone;
+# another tag gets a tree of its own, dev-src-TAG, with that tag's
+# submodules, MLX and libllama, built as upstream's release workflow builds
+# them (with the pinned tag's Zig, unchecked). It loads every core, so it
 # holds the GPU lock and refuses while a window or another build runs.
 # 1-install.sh must have built the live setup first.
 set -eu
@@ -30,10 +31,15 @@ while :; do
 		--mlx) mlx=yes; shift ;;
 		--stock) stock=yes; shift ;;
 		--tag) [ $# -ge 3 ] || die "$usage"; tag=$2 commit=$3; shift 3 ;;
+		-*) die "$usage" ;;
 		*) break ;;
 	esac
 done
 [ $# -ge 1 ] || die "$usage"
+case $commit in
+*[!0-9a-f]*) die "COMMIT is a full 40-digit SHA, not $commit" ;;
+esac
+[ ${#commit} -eq 40 ] || die "COMMIT is a full 40-digit SHA, not $commit"
 name=$1
 shift
 for d in "$@"; do [ -f "$d" ] || die "no such diff: $d"; done
@@ -50,8 +56,10 @@ if [ ! -d "$D/.git" ]; then
 	cp -Rc "$MLX_SERVE_SRC" "$D" || die "could not clone $MLX_SERVE_SRC"
 	rm -rf "$D/lib/.mlx-build"  # CMake's build folders name their own path: a copy cannot build MLX
 fi
-# A tag upstream moved fetches another commit, so the checkout below fails.
-git -C "$D" cat-file -e "$commit^{commit}" 2>/dev/null || git -C "$D" fetch -q --force --depth 1 origin tag "$tag" || die "could not fetch $tag"
+# COMMIT must be the tag's: another would build other source under the tag's version.
+git -C "$D" rev-parse -q --verify "refs/tags/$tag" >/dev/null || git -C "$D" fetch -q --force --depth 1 origin tag "$tag" || die "could not fetch $tag"
+at=$(git -C "$D" rev-parse "refs/tags/$tag^{commit}") || die "no tag $tag in $D"
+[ "$at" = "$commit" ] || die "$tag is commit $at, not $commit"
 { git -C "$D" checkout -q -f "$commit" && git -C "$D" clean -q -f -d; } || die "could not reset $D to $tag ($commit)"
 git -C "$D" submodule foreach -q 'git checkout -q -f . && git clean -q -f -d' || die "could not reset the submodules in $D"
 git -C "$D" submodule update -q --init --depth 1 --jobs 8 || die "could not fetch $tag's submodules"
@@ -60,7 +68,7 @@ if [ $stock = no ]; then
 	git -C "$D" apply "$SPEED_PATCH" || die "patches/inkling2-m1-speed.patch does not apply"
 fi
 for d in "$@"; do
-	git -C "$D" apply "$(cd "$(dirname "$d")" && pwd)/$(basename "$d")" || die "$d does not apply on top of the patches"
+	git -C "$D" apply "$(cd "$(dirname "$d")" && pwd)/$(basename "$d")" || die "$d does not apply to $D"
 done
 
 : >"$log"

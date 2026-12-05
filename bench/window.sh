@@ -1,7 +1,7 @@
 #!/bin/sh
 # A measuring window: stop the production server, run each step in turn on
 # :8001, then start production again. A step that fails stops the window,
-# and production comes back either way.
+# and production comes back either way, unless --keep-down.
 #
 #   sh bench/window.sh NAME STEP...            in this shell
 #   sh bench/window.sh --detach NAME STEP...   as a launchd job, so it
