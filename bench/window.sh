@@ -77,7 +77,9 @@ P=$HOME/Library/LaunchAgents/$L.plist
 LOCK=$HOME/.mlx-serve/window.lock
 mkdir -p "$HOME/.mlx-serve"
 mkdir "$LOCK" 2>/dev/null || {
-	if [ -f "$LOCK/bench.py" ]; then
+	if [ -f "$LOCK/refusal-judge.py" ]; then
+		echo "another GPU job holds $LOCK: scripts/refusal-judge.py pid $(sed -n 1p "$LOCK/refusal-judge.py") in $(sed -n 2p "$LOCK/refusal-judge.py"). Wait for it to end; if that pid no longer runs, rm -r $LOCK"
+	elif [ -f "$LOCK/bench.py" ]; then
 		echo "another GPU job holds $LOCK: bench.py in the checkout with $(head -1 "$LOCK/bench.py"). Wait for it, or run python3 bench/bench.py stop there"
 	else
 		echo "another GPU job holds $LOCK: another window, or a script that took the lock. If none runs, rm -r $LOCK"

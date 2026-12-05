@@ -382,7 +382,11 @@ def give_back_lock():
 
 
 def held():
-    """Why the lock is refused, naming the holder when bench.py took it."""
+    """Why the lock is refused, naming the holder when bench.py or scripts/refusal-judge.py took it."""
+    j = (LOCK / "refusal-judge.py").read_text().split("\n") if (LOCK / "refusal-judge.py").is_file() else []
+    if j and j[0].isdigit():
+        return (f"another GPU job holds {LOCK}: scripts/refusal-judge.py pid {j[0]} in {j[1] if len(j) > 1 else '?'}"
+                + ("; wait for it to end" if alive(int(j[0])) else f", which no longer runs. rm -r {LOCK}"))
     m = lock_marker()
     if m and m[1] is not None and alive(m[1]):
         return (f"another GPU job holds {LOCK}: bench.py pid {m[1]} (a serve or kldref) in the checkout with {m[0]}. "
