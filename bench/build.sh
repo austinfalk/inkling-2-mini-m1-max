@@ -12,8 +12,9 @@
 # ~/.mlx-serve/dev-src, a copy-on-write clone of 1-install.sh's tree, so it
 # leaves the live build and its source alone; another tag gets a tree of its
 # own, dev-src-TAG, with that tag's submodules, MLX and libllama. It builds
-# them the way upstream's release workflow does. It loads every core: never
-# run it during a window. 1-install.sh must have built the live setup first.
+# them the way upstream's release workflow does. It loads every core, so it
+# holds the GPU lock and refuses while a window or another build runs.
+# 1-install.sh must have built the live setup first.
 set -eu
 LLM_REPO=$(cd "$(dirname "$0")/.." && pwd)
 . "$LLM_REPO/scripts/lib.sh"
@@ -42,6 +43,7 @@ out=$MLX_SERVE_HOME/dev-$name
 log=$MLX_SERVE_HOME/dev-$name.log
 version=${tag#v}-dev-$name
 [ -x "$MLX_SERVE_BIN" ] || die "build the live setup first: sh scripts/1-install.sh"
+gpu_lock
 
 if [ ! -d "$D/.git" ]; then
 	info "cloning $MLX_SERVE_SRC to $D (copy-on-write: only its build outputs take space, about 5 GB)"

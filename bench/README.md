@@ -84,7 +84,7 @@ non-zero on a `FAIL`, which stops the window. The bounds, in `bench.py`:
 | `graded` | all 16 cases pass |
 | `followtools`, `longctx` and `needle` follow-ups | `cached` is at least the previous turn's prompt less 64 tokens, and the first token comes within 2 s plus 1 s for each 25K tokens of prompt |
 | `longctx` cold sessions | `cached` is at most 64: the nonce leaves nothing to restore |
-| `needle` | every code is found, and the follow-up names the right one |
+| `needle` | every code is found, and the follow-up, sent at the default effort because comparing the codes needs reasoning, names the right one |
 | `odd` | at most 1 answer holds an out-of-script character |
 | `mem` | the gate before it wrote at most 256 MiB to swap |
 | `grow` | the session reaches TARGET, every code is found, the code survives the restart, and the turn past `--ctx-size` is refused within 60 s |
@@ -292,7 +292,7 @@ APIs only, so it runs during a window.
 and each diff into `~/.mlx-serve/builds/dev-NAME/mlx-serve`, with `--mlx` for
 a diff to MLX. `--tag TAG COMMIT` builds another upstream tag, in a source
 tree of its own with that tag's MLX and libllama, and `--stock` leaves out
-both patches. Never run it during a window.
+both patches. It holds the GPU lock, so it refuses while a window runs.
 
 ## Once per machine
 

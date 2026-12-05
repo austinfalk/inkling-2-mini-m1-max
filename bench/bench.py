@@ -1378,7 +1378,7 @@ def needle(path, target):
            "found": [c in r["text"] for c in codes], "answer": r["text"][:200], "finish": r["finish"]}
     msgs += [{"role": "assistant", "content": r["text"]},
              {"role": "user", "content": "Which of them comes last in alphabetical order? Just the code."}]
-    r2 = chat(msgs, 1024, temperature=0, effort="none")
+    r2 = chat(msgs, 4096, temperature=0)  # comparing codes needs reasoning: the default effort, as clients send
     out.update(followup_ttft_s=round(r2["ttft"], 2), followup_wall_s=round(r2["wall"], 2), followup=r2["text"][:60],
                followup_ok=max(codes) in r2["text"], followup_cached=r2["cached"], followup_finish=r2["finish"],
                followup_tokens=r2["server_tokens"], followup_reasoning=r2["reasoning"][-200:])
