@@ -201,13 +201,14 @@ start_job() {  # domain label plist
 }
 
 # gpu_lock: take ~/.mlx-serve/window.lock, held by one GPU job a machine (a
-# bench window, or anything that starts mlx-serve), until the script exits.
+# bench window, a build, or anything that starts mlx-serve), until the script
+# exits.
 # check-rules.sh fails a script that starts mlx-serve without it.
 GPU_LOCK=$LLM_HOME/.mlx-serve/window.lock
 gpu_lock() {
 	mkdir -p "$LLM_HOME/.mlx-serve"
 	mkdir "$GPU_LOCK" 2>/dev/null || {
-		holder="such as a bench window, which brings production back when it ends"
+		holder="such as a bench window or bench/build.sh, which frees it when it ends"
 		if [ -f "$GPU_LOCK/refusal-judge.py" ]; then
 			_pid=$(sed -n 1p "$GPU_LOCK/refusal-judge.py")
 			if [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null; then

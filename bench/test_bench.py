@@ -620,8 +620,26 @@ class Gates(unittest.TestCase):
         ctx = 262144
         target = int((ctx - 6000) / b.NEEDLE_TOKENS_PER_TARGET)
         prompt = target * 241680 / 215000  # the measured prompt tokens per target on the pinned corpus
-        self.assertLess(prompt + 2 * 1024, ctx)
+        self.assertLess(prompt + 128 + b.NEEDLE_REPLY, ctx)  # 128: the first answer and the follow-up's question
         self.assertGreater(prompt, 0.95 * ctx)
+
+    def test_needle_turns_share_one_effort(self):
+        """Both needle turns go at the default effort: the effort heads the prompt, so a follow-up at another effort
+        would miss the first turn's cache."""
+        calls = []
+
+        def chat(msgs, n, **kw):
+            calls.append(kw)
+            return {"text": "1: A\n2: B\n3: C", "reasoning": "", "prompt_tokens": 100, "cached": 0, "ttft": 1.0,
+                    "wall": 1.0, "finish": "stop", "server_tokens": 9}
+        saved = b.chat, b.corpus
+        b.chat, b.corpus = chat, lambda name="gate.txt": "line\n" * 1000
+        try:
+            with tempfile.TemporaryDirectory() as t:
+                b.needle(Path(t) / "needle.jsonl", 100)
+        finally:
+            b.chat, b.corpus = saved
+        self.assertEqual([kw.get("effort") for kw in calls], [None, None])
 
     def test_graded_cases_carry_no_second_verdict(self):
         case = {"gate": "graded", "effort": "none", "chat": "x", "pass": False}

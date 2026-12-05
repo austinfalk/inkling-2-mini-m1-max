@@ -1,11 +1,14 @@
 #!/bin/sh
 # A measuring window: stop the production server, run each step in turn on
 # :8001, then start production again. A step that fails stops the window,
-# and production comes back either way.
+# and production comes back either way, unless --keep-down.
 #
 #   sh bench/window.sh NAME STEP...            in this shell
 #   sh bench/window.sh --detach NAME STEP...   as a launchd job, so it
 #                                              survives the terminal closing
+#   sh bench/window.sh --keep-down NAME STEP... and leave production stopped
+#                                              at the end, for a study that
+#                                              needs its memory
 #
 # A STEP is a config (a speed run), CMD:CONFIG with CMD one of warm, gates,
 # longgates, odd, refuse, seedcheck or kld, grow:CONFIG:TARGET[:restart], or kldref
@@ -27,12 +30,16 @@ H=$(pwd)
 mkdir -p out/logs
 
 detach=no
-if [ "${1:-}" = --detach ]; then
-	detach=yes
-	shift
-fi
+keep_down=no
+while :; do
+	case ${1:-} in
+		--detach) detach=yes; shift ;;
+		--keep-down) keep_down=yes; shift ;;
+		*) break ;;
+	esac
+done
 if [ $# -lt 2 ]; then
-	echo "usage: sh bench/window.sh [--detach] NAME STEP..."
+	echo "usage: sh bench/window.sh [--detach] [--keep-down] NAME STEP..."
 	exit 2
 fi
 name=$1
@@ -58,7 +65,9 @@ if [ $detach = yes ]; then
 	{
 		printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
 		printf '<plist version="1.0"><dict><key>Label</key><string>%s</string><key>ProgramArguments</key><array>' "$L"
-		printf '<string>/bin/sh</string><string>%s/window.sh</string><string>%s</string>' "$H" "$name"
+		printf '<string>/bin/sh</string><string>%s/window.sh</string>' "$H"
+		[ $keep_down = no ] || printf '<string>--keep-down</string>'
+		printf '<string>%s</string>' "$name"
 		for a in "$@"; do printf '<string>%s</string>' "$a"; done
 		# Interactive, like production's LaunchAgent: launchd throttles other jobs.
 		printf '</array><key>WorkingDirectory</key><string>%s</string><key>RunAtLoad</key><true/><key>ProcessType</key><string>Interactive</string>' "$H"
@@ -90,16 +99,20 @@ export BENCH_LOCK_HELD=1  # bench.py's servers run under this window's lock
 restore() {
 	trap '' INT TERM HUP  # finish: an interrupted restore would leave production down and the lock held
 	python3 bench.py stop
-	launchctl bootstrap "$D" "$P" 2>/dev/null || {
-		sleep 3
-		launchctl bootstrap "$D" "$P"
-	}
-	n=0
-	until curl -fsS -o /dev/null http://127.0.0.1:8000/health || [ $n -gt 120 ]; do
-		sleep 1
-		n=$((n + 1))
-	done
-	echo "$(date +%T) production restored, health after ${n}s"
+	if [ $keep_down = yes ]; then
+		echo "$(date +%T) production left down (--keep-down)"
+	else
+		launchctl bootstrap "$D" "$P" 2>/dev/null || {
+			sleep 3
+			launchctl bootstrap "$D" "$P"
+		}
+		n=0
+		until curl -fsS -o /dev/null http://127.0.0.1:8000/health || [ $n -gt 120 ]; do
+			sleep 1
+			n=$((n + 1))
+		done
+		echo "$(date +%T) production restored, health after ${n}s"
+	fi
 	rmdir "$LOCK"  # last, so no queued job starts beside this window's server or production's load
 }
 trap restore EXIT

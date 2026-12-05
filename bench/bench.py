@@ -107,6 +107,7 @@ ODD_N = 20           # sampled answers the odd gate reads inside `gates`
 ODD_MAX_ANSWERS = 1  # answers with an out-of-script character the odd gate allows
 SWAP_MAX_MIB = 256  # what a gate may write to swap: more means the server pressed memory
 NEEDLE_TOKENS_PER_TARGET = 1.13  # prompt tokens per needle() target token (241680 for 215000 on this corpus)
+NEEDLE_REPLY = 4096  # tokens a needle turn may write: room to reason, then answer
 GROW_CHARS = 150_000  # chars a growth turn adds, about 50K tokens
 VOID_FLAGS = {"ON_BATTERY", "VIDEO_ENCODING", "BACKUP_RUNNING"}
 # Characters from scripts an English coding answer should not contain: Greek, Cyrillic, Hebrew, Arabic, Indic,
@@ -394,7 +395,7 @@ def held():
     if m:
         return (f"another GPU job holds {LOCK}: a server bench.py serve started in the checkout with {m[0]}. Run "
                 f"`python3 bench/bench.py stop` there; if that checkout is gone and no server runs, rm -r {LOCK}")
-    return (f"another GPU job holds {LOCK}: a window frees it when it ends, 3-services.sh when it exits. If none "
+    return (f"another GPU job holds {LOCK}: a window, bench/build.sh or 3-services.sh frees it when it ends. If none "
             f"runs, rm -r {LOCK}")
 
 
@@ -1367,18 +1368,19 @@ def longctx(path, targets=(115000, 100000)):
 
 def needle(path, target):
     """Three random codes at 10%, 50% and 90% depth of a ~target-token prompt, answered exactly; then a cached
-    follow-up that needs them."""
+    follow-up that needs them. Both turns go at the default effort, as clients send them: comparing the codes needs
+    reasoning, and the effort heads the prompt, so a follow-up at another effort could not reuse the first turn."""
     codes = new_codes()
     body = plant(corpus()[:int(target * 3.1)], codes)
     q = "\n\nList secret codes number 1, 2 and 3 from the text above, in order, as `1: CODE` lines, nothing else."
     msgs = [{"role": "user", "content": fresh(body + q)}]
-    r = chat(msgs, 1024, temperature=0, effort="none")
+    r = chat(msgs, NEEDLE_REPLY, temperature=0)
     out = {"gate": "needle", "tokens": target, "prompt_tokens": r["prompt_tokens"], "cached": r["cached"],
            "ttft_s": round(r["ttft"], 1), "wall_s": round(r["wall"], 1),
            "found": [c in r["text"] for c in codes], "answer": r["text"][:200], "finish": r["finish"]}
     msgs += [{"role": "assistant", "content": r["text"]},
              {"role": "user", "content": "Which of them comes last in alphabetical order? Just the code."}]
-    r2 = chat(msgs, 1024, temperature=0, effort="none")
+    r2 = chat(msgs, NEEDLE_REPLY, temperature=0)
     out.update(followup_ttft_s=round(r2["ttft"], 2), followup_wall_s=round(r2["wall"], 2), followup=r2["text"][:60],
                followup_ok=max(codes) in r2["text"], followup_cached=r2["cached"], followup_finish=r2["finish"],
                followup_tokens=r2["server_tokens"], followup_reasoning=r2["reasoning"][-200:])
