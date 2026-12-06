@@ -7,14 +7,14 @@ page. The evidence is in [findings](findings.md).
 
 r6: mlx-serve 26.12.2, with namp's patch carried onto it by this repo and
 this repo's patch on top. The build folder is
-`~/.mlx-serve/builds/26.12.2-inkling2-m1-5e89e9c9`: the tag, then the first
-8 hex digits of the SHA-256 of both patches joined. On the same asks, with
-both sides reasoning, it decodes about 3% faster than r5, and it reads
-prompts as fast. Its edits are likely 4-6% slower, not yet measured
-([Accepted trades](findings.md#accepted-trades)). A request at effort `none` that declares no tools now
-answers without reasoning (upstream's #1400), so such turns start sooner and
-hold less memory. What each release changed is in
-[CHANGELOG.md](../CHANGELOG.md).
+`~/.mlx-serve/builds/26.12.2-inkling2-m1-f49b1e43`: the tag, then the first
+8 hex digits of the SHA-256 of both patches joined. At a matched effort it
+decodes, edits, reasons and reads prompts as r5 does, each inside its
+noise: what it brings is 26.12.2's upstream fixes, not speed
+([mlx-serve 26.12.2](findings.md#mlx-serve-26122-with-namps-patch-carried)).
+A request at effort `none` that declares no tools now answers without
+reasoning (upstream's #1400), so such turns start sooner and hold less
+memory. What each release changed is in [CHANGELOG.md](../CHANGELOG.md).
 
 ## Pins
 
@@ -25,8 +25,8 @@ compares each source with its pin.
 | Part | Pin | Checked by | Watch |
 |---|---|---|---|
 | mlx-serve | `v26.12.2`, `c05df81c` | the commit, after the fetch | [releases](https://github.com/ddalcu/mlx-serve/releases) and commits to `main` |
-| [namp's patch](findings.md#namps-patch), carried onto 26.12.2 | `de6fddb2`, SHA-256 `841b4c64` | `scripts/check-patch.sh` applies it to `src/` | [namp/mlx-serve-inkling2-m1](https://github.com/namp/mlx-serve-inkling2-m1) |
-| [This repo's patch](findings.md#this-repos-patch), five parts | SHA-256 `aa2fcf42` | `scripts/check-patch.sh` applies it on top | upstream fixes it carries |
+| [namp's patch](findings.md#namps-patch), carried onto 26.12.2 | `de6fddb2`, SHA-256 `e891ecdf` | `scripts/check-patch.sh` applies it to `src/` | [namp/mlx-serve-inkling2-m1](https://github.com/namp/mlx-serve-inkling2-m1) |
+| [This repo's patch](findings.md#this-repos-patch), eight parts | SHA-256 `36a58a69` | `scripts/check-patch.sh` applies it on top | upstream fixes it carries |
 | Zig | 0.17.0 | `ZIG_SHA256` | the version upstream's `fetch-zig.sh` names |
 | libllama | b12774 | `LLAMA_DYLIB_SHA256` | the tag upstream's `fetch-llama.sh` names |
 | The release | `thinkingmachines/Inkling-2-Mini` at `c9d02830` | `config/model-source.sha256` | the Hugging Face repo |
@@ -98,18 +98,20 @@ effort at level 0 while r5 renders `high`, so the reasoning row times
 different answers at each arm's own default. The rows go stale with each pin
 bump.
 
-**Against r5.** Window w26122a (2026-12-05), r6's code, three runs, against
-r5, two ([mlx-serve 26.12.2](findings.md#mlx-serve-26122-with-namps-patch-carried)):
-reasoning at the default effort 55.4-60.3 tok/s against 55.1-57.4 (paired
-1.046, 95% 0.993-1.099, inside noise), prompt reading and the plain step
-equal. The rows at effort `none` time answers on r6 and reasoning on r5
-(upstream's #1400), so they do not compare: r6's greedy row read 3.8% lower,
-its follow-ups started 2.1-2.3 times sooner and its peak memory was 1.3 GiB
-lower, all as #1400 alone moved r4. On the same six asks with both sides
-reasoning, r6 decoded 2.9-3.3% faster (unit 7, two starts an arm, 95%
-1.002-1.065 at `minimal`). Edits at a matched effort are not measured yet,
-and are likely about 4-6% slower (inferred): r6's rounds of 2-5 rows cost
-0.4-3.5 ms more than r5's and of 9-16 rows 2-4 ms more.
+**Against r5.** Window ri26122 (2026-12-05 23:28 to 2026-12-06 02:27),
+r6's code against r5, three runs each, the low-effort workloads at
+`minimal` ([mlx-serve 26.12.2](findings.md#mlx-serve-26122-with-namps-patch-carried)):
+no tok/s metric resolved a change. Greedy decode 53.8-55.5 tok/s against
+54.3-54.6 (-0.2%), edits 369-372 chars/s against 371-374 (-0.3%),
+reasoning at the default effort 57.8-59.6 against 55.9-59.1 (+2.8%),
+prompt reading and peak memory equal. `compare` says KEEP on a plain step
+1.1% shorter, which is noise: the same window flags r6 1.6% shorter than
+the first r6 build, whose plain-step code is the same. That build, merged
+in PR #82 and never installed, read every verify with upstream's lanes
+read: it decoded 2.6% faster than r5 and 13.1% faster after 36K, but
+edited about 5.6% slower (paired 0.944). Its follow-ups 2.1-2.3 times
+sooner and 1.3 GiB less memory at effort `none` were upstream's #1400,
+which answers there without reasoning; neither held at `minimal`.
 From r0 to r5, greedy decode went from 51.5-53.8 tok/s to 54.5-55.3 and
 edits from 255-291 chars/s to 352-364 ([CHANGELOG.md](../CHANGELOG.md)).
 The [keep rule](../bench/README.md#the-method) judges each metric against its
@@ -117,29 +119,34 @@ run-to-run noise.
 
 ## Gates and quality
 
-Window gates26122h, 2026-12-05 20:40-21:43, on r6's code (build
-`dev-v26122h`, `gates-v26122h.jsonl`), every gate passed, with 0 MiB written
+Window gates26122i, 2026-12-06 11:08-12:14, on r6's code (build
+`dev-v26122i`, `gates-v26122i.jsonl`), every gate passed, with 0 MiB written
 to swap at every check:
 
 - Graded follow-ups 16 of 16. OpenCode-shaped follow-ups with a tool schema
-  at 3K, 12K and 38K all cached, first token in 0.36-0.37, 0.39-0.40 and
-  0.96-1.10 s.
-- Two long conversations, 128.7K and 111.5K: cached, follow-ups in 0.45 and
+  at 3K, 12K and 38K all cached, first token in 0.36-0.37, 0.41-0.42 and
+  0.54-1.16 s.
+- Two long conversations, 128.7K and 111.4K: cached, follow-ups in 0.45 and
   0.39 s. The gate asks at effort `none`, which answers without reasoning
-  on r6, so these do not compare with r5's 1.01 and 0.90 s.
+  on 26.12.2, so these do not compare with r5's 1.01 and 0.90 s.
 - Three codes at 10%, 50% and 90% depth of a 128.8K, a 241.7K and a 253.8K
   prompt, at the default effort: 3 of 3 each, and each follow-up, which
   asks for the last code alphabetically, answered right. Follow-ups cached
-  in 1.14, 2.37 and 1.85 s; the cold reads took 364.5 s, 906.4 s and
+  in 1.14, 2.37 and 1.87 s; the cold reads took 363.4 s, 906.7 s and
   976.8 s to the first token (r5: 381.2, 928.1 and 1,008.4). Peak wired
-  memory 54.7 GiB, at the 241.7K needle.
-- Out-of-script count: 0 in 31,380 sampled tokens over 20 answers
+  memory 53.7 GiB, at the 241.7K needle.
+- Out-of-script count: 0 in 31,993 sampled tokens over 20 answers
   ([Known defects](findings.md#known-defects)).
-- Mean KLD from the release, rerun on r6's code in window w26122a: long
-  pass 0.0109, top-1 94.8%, perplexity 7.263 against the release's 7.259;
-  short pass 0.0092, top-1 96.0%. Both equal r5's to four digits
+- Mean KLD from the release, in the same window: long pass 0.0109, top-1
+  94.8%, perplexity 7.263 against the release's 7.259; short pass 0.0092,
+  top-1 96.0%. Both equal r5's to four digits. The texts are frozen at
+  fixed revisions (`bench/corpus.py`), not taken from the mlx-serve pin, and
+  score the same token ids as the release's reference
   ([The pack](findings.md#the-pack)).
 - Refusals: not run since r0. On r0's engine the pack declined none of 12.
+
+#82's build (`dev-v26122h`, window gates26122h, 2026-12-05) passed the same
+gates; its figures are in `gates-v26122h.jsonl`.
 
 ## Distance to the goal
 
@@ -156,7 +163,7 @@ is that limit, and the gap to it is where the open levers come from.
 | Read bandwidth | about 365 GB/s: MLX's `sum` over 2-4 GB read 357-369 | measured 2026-11-29, `bench/out/decode/results/bw-20261129-2208.json` |
 | Floor for a plain step | 11.0 ms | inferred |
 | Ceiling at one token a step | 91 tok/s | inferred |
-| Plain step on r6 | 18.6-18.8 ms at three starts | measured, the server's `[rounds]` line, window w26122a |
+| Plain step on r6 | 18.5-18.7 ms at three starts | measured, the server's `[rounds]` line, window ri26122 |
 | Plain step on r5 | 18.6-18.8 ms at three starts; a fourth, after a 31.5 s start, read 16.5 | measured, the server's `[rounds]` line, window effdef1's runs and gates |
 | Plain step on r4 | 18.8-18.9 ms at three starts | measured, the server's `[rounds]` line, windows vchunk1 and vchunk2 |
 | Plain step on r3 | 18.8 ms at each of three starts, 53.2 tok/s | measured, the server's `[rounds]` line, window base-r3 `logs/control.log` |
@@ -182,11 +189,10 @@ shader time (experts 8.73 ms, trunk 7.12, `oproj` 1.84), which counted the
 gaps between dispatches as busy.
 
 **The current gap.** The plain step runs at 59% of the bandwidth floor, and
-r5's greedy decode at 54.7 against 91 tok/s; r6 decodes about 3% faster on
-the same asks. The largest term over the floor is
-the small one-row kernels' own time, then the chain of dependent steps. A
-drafted round yields more than one
-token, so 91 tok/s is not the limit
+r5's greedy decode at 54.7 against 91 tok/s; r6 decodes as r5. The
+largest term over the floor is the small one-row kernels' own time, then
+the chain of dependent steps. A drafted round yields more than one token,
+so 91 tok/s is not the limit
 ([How close to the limit](findings.md#how-close-to-the-limit)).
 
 ## Open levers
@@ -203,18 +209,20 @@ matches r0's 18.6-18.8), a one-row trunk kernel and fewer command buffers
    help ([Tried and rejected](findings.md#tried-and-rejected)): it is bound
    by issuing its per-key dequantize and multiply. What is left changes the
    output: 4-bit KV codes or more keys a split.
-2. **namp's fused verify read outside 6-8 rows.** It makes rounds of 2-5
-   rows 0.9-4.0 ms cheaper than r6's and of 9-16 rows 1.6-3.5 ms cheaper,
-   and costs 0.7-2.2 ms more at 6-8
-   ([mlx-serve 26.12.2](findings.md#mlx-serve-26122-with-namps-patch-carried)).
-   A build that uses it outside 6-8 rows is queued against r6 and r5.
-   Estimate: edits back to r5's, reasoning as r6's.
-3. **The ninth verified row.** On r6 a copy round's cost jumps 13.1 ms from
-   8 rows to 9 (medians over 8 starts), on r5 10.4. About 4.9 ms of r5's
-   (26.11.4's MLX) is `affine_qmv_mma` switching to 16 row slots, which is
-   arithmetic, and cutting it changes the sums. The rest is in mlx-serve's
-   own kernels; lever 2 takes about 3 ms of r6's. Removing the whole step would make copy
-   rounds 7% faster at 0.90 acceptance and 17% at 0.95 (inferred from
+2. **Why the lanes read decoded faster.** The first r6 build decoded 2.6%
+   faster than r5 at `minimal` and 13.1% faster after 36K (window ri26122).
+   r6 uses its read at 6-8 rows and chooses 7-row rounds as often or more
+   (34% of its rounds against 25%, r5 1%), yet decodes as r5; it differs at
+   6 rows (1% against 13%, r5 0%) and 4 rows (6% against 2%, r5 2%)
+   (`rows_hist` in the server logs, three runs an arm). The cause is not
+   traced. Estimate: up to 2.6% faster decode, without that build's edits
+   loss.
+3. **The ninth verified row.** A copy round's cost jumps about 10.5 ms
+   from 8 rows to 9, on r6 (4 starts) and on r5. About 4.9 ms of
+   r5's (26.11.4's MLX) is `affine_qmv_mma` switching to 16 row slots,
+   which is arithmetic, and cutting it changes the sums. The rest is in
+   mlx-serve's own kernels. Removing the whole step would make copy rounds
+   7% faster at 0.90 acceptance and 17% at 0.95 (inferred from
    `rounds.chooseRows` on r5's costs). Estimate for the mlx-serve part:
    3-6% faster edits.
 4. **The drafter's round cost.** A pruned-vocabulary head for DFlash 2's
