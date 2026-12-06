@@ -28,7 +28,9 @@ Against stock mlx-serve 26.11.4 serving the release on the same Mac
 | Switching between two long conversations | 338-412 s | 0.9-1.0 s |
 
 Stock runs this model without speculative decoding; namp's patch turns it
-on, and this repo's patch and flags add the rest.
+on, and this repo's patch and flags add the rest. r6, on mlx-serve 26.12.2,
+reasons about 3% faster than r5 on the same asks; its edits are likely
+4-6% slower, not yet measured ([CHANGELOG.md](CHANGELOG.md)).
 
 When you finish:
 
@@ -43,7 +45,7 @@ When you finish:
 Three pinned parts, each chosen by measurement on an M1 Max.
 [Production](docs/production.md) lists each pin, flag and number.
 
-- **mlx-serve** 26.11.4, built from source as upstream builds its releases,
+- **mlx-serve** 26.12.2, built from source as upstream builds its releases,
   with namp's M1/M2 patch and this repo's on top ([`patches/`](patches)).
 - **The model**, Thinking Machines'
   [Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini)

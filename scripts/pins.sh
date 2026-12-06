@@ -10,13 +10,14 @@
 # and then patches/inkling2-m1-speed.patch applied to src/. The commit is checked after the fetch, so a moved tag fails
 # the install instead of building something else.
 MLX_SERVE_GIT=https://github.com/ddalcu/mlx-serve.git
-MLX_SERVE_TAG=v26.11.4
-MLX_SERVE_COMMIT=45df50e9adf7975bf31ee198c7440ec511c6162e
-# patches/inkling2-m1.patch is namp/mlx-serve-inkling2-m1's change to src/,
-# `git diff 45df50e9 de6fddb2 -- src`: namp's rebase onto this tag.
+MLX_SERVE_TAG=v26.12.2
+MLX_SERVE_COMMIT=c05df81c58d671a718e067b63ebba7e2d2f86f6d
+# patches/inkling2-m1.patch is part of namp/mlx-serve-inkling2-m1's change
+# to src/ at NAMP_PATCH_COMMIT below, his rebase onto 26.11.4, which this repo
+# carried onto this tag (docs/findings.md, "namp's patch").
 # patches/inkling2-m1-speed.patch is this repo's change on top of it
 # (docs/findings.md, "This repo's patch"). bench/watch.sh compares namp's
-# newest commit with this one.
+# newest commit with NAMP_PATCH_COMMIT.
 NAMP_PATCH_COMMIT=de6fddb2671458a8818fb4ae3b4862e08b4ad9d0
 
 # Zig, which upstream's scripts/fetch-zig.sh downloads without a checksum.
@@ -24,9 +25,9 @@ NAMP_PATCH_COMMIT=de6fddb2671458a8818fb4ae3b4862e08b4ad9d0
 ZIG_VERSION=0.17.0
 ZIG_SHA256=b607e9b9234790a008116ae5bdb71c6243b84b9fb42a53a9e70fde41c06c536a
 # llama.cpp's prebuilt libllama, which upstream's scripts/fetch-llama.sh
-# downloads (tag b12110) and thins without a checksum. This is the SHA-256 of
+# downloads (tag b12774) and thins without a checksum. This is the SHA-256 of
 # the library it stages, checked after it runs.
-LLAMA_DYLIB_SHA256=01e5a4a3746bb25f1a817c1fa609448a3171f6cfb5f56a9122407d4c2c920c88
+LLAMA_DYLIB_SHA256=d9b1148e6b3bd1443353ed735110fca1eb66e0b0bbbabb9fac679f47a7cd24cf
 
 # --- the model ----------------------------------------------------------------
 # Thinking Machines' Inkling 2 Mini, the release itself (NVFP4 and MXFP8

@@ -71,6 +71,11 @@ else
 	{ git -C "$S" checkout -q -f "$MLX_SERVE_TAG" && git -C "$S" clean -q -f -d; } || die "could not check out $MLX_SERVE_TAG in $S"
 	[ "$(git -C "$S" rev-parse HEAD)" = "$MLX_SERVE_COMMIT" ] \
 		|| die "$MLX_SERVE_TAG is commit $(git -C "$S" rev-parse HEAD), not the pinned $MLX_SERVE_COMMIT. Upstream moved the tag: read what changed before you bump the pin in scripts/pins.sh"
+	# The submodules too: last build's patches edit files in them (mlx-c's
+	# fast.cpp and ops.cpp), and a dirty submodule stops the update when the
+	# new tag moves it.
+	git -C "$S" submodule foreach -q 'git checkout -q -f . && git clean -q -f -d' \
+		|| die "could not reset mlx-serve's submodules in $S"
 	git -C "$S" submodule update -q --init --depth 1 --jobs 8 || die "could not fetch mlx-serve's submodules"
 
 	# Zig, checked, where upstream's fetch-zig.sh would stage it.

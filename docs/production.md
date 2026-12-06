@@ -5,14 +5,16 @@ page. The evidence is in [findings](findings.md).
 
 ## Release
 
-r5: the code of PR #70 (`205f8d2`, merged 2026-12-01), with this page
-rewritten for it. The build folder is
-`~/.mlx-serve/builds/26.11.4-inkling2-m1-0d116a86`: the tag, then the first
-8 hex digits of the SHA-256 of both patches joined. r5 is r4 with a ninth
-speed-patch part, upstream's `8dfc612`: a request that names no effort, as
-OpenCode sends by default, thinks at the template's `high` (0.9) instead of
-0, the level of `none`. Decode speed is unchanged. What each release changed
-is in [CHANGELOG.md](../CHANGELOG.md).
+r6: mlx-serve 26.12.2, with namp's patch carried onto it by this repo and
+this repo's patch on top. The build folder is
+`~/.mlx-serve/builds/26.12.2-inkling2-m1-5e89e9c9`: the tag, then the first
+8 hex digits of the SHA-256 of both patches joined. On the same asks, with
+both sides reasoning, it decodes about 3% faster than r5, and it reads
+prompts as fast. Its edits are likely 4-6% slower, not yet measured
+([Accepted trades](findings.md#accepted-trades)). A request at effort `none` that declares no tools now
+answers without reasoning (upstream's #1400), so such turns start sooner and
+hold less memory. What each release changed is in
+[CHANGELOG.md](../CHANGELOG.md).
 
 ## Pins
 
@@ -22,11 +24,11 @@ compares each source with its pin.
 
 | Part | Pin | Checked by | Watch |
 |---|---|---|---|
-| mlx-serve | `v26.11.4`, `45df50e9` | the commit, after the fetch | [releases](https://github.com/ddalcu/mlx-serve/releases) and commits to `main` |
-| [namp's patch](findings.md#namps-patch) | `de6fddb2`, SHA-256 `21f06b14` | `scripts/check-patch.sh` applies it to `src/` | [namp/mlx-serve-inkling2-m1](https://github.com/namp/mlx-serve-inkling2-m1) |
-| [This repo's patch](findings.md#this-repos-patch), nine parts | SHA-256 `bff8e7d4` | `scripts/check-patch.sh` applies it on top | upstream fixes it carries |
+| mlx-serve | `v26.12.2`, `c05df81c` | the commit, after the fetch | [releases](https://github.com/ddalcu/mlx-serve/releases) and commits to `main` |
+| [namp's patch](findings.md#namps-patch), carried onto 26.12.2 | `de6fddb2`, SHA-256 `841b4c64` | `scripts/check-patch.sh` applies it to `src/` | [namp/mlx-serve-inkling2-m1](https://github.com/namp/mlx-serve-inkling2-m1) |
+| [This repo's patch](findings.md#this-repos-patch), five parts | SHA-256 `aa2fcf42` | `scripts/check-patch.sh` applies it on top | upstream fixes it carries |
 | Zig | 0.17.0 | `ZIG_SHA256` | the version upstream's `fetch-zig.sh` names |
-| libllama | b12110 | `LLAMA_DYLIB_SHA256` | the tag upstream's `fetch-llama.sh` names |
+| libllama | b12774 | `LLAMA_DYLIB_SHA256` | the tag upstream's `fetch-llama.sh` names |
 | The release | `thinkingmachines/Inkling-2-Mini` at `c9d02830` | `config/model-source.sha256` | the Hugging Face repo |
 | The adapter | `AtomicChat/Inkling-2-Mini-Uncensored-GGUF` at `c311009c` | `config/adapter-source.sha256` | the LoRA file's checksum, since a README edit moves the revision |
 | The drafter | `incoai/Inkling-2-Mini-DFlash2` at `4f9088ea` | `config/draft-source.sha256` | the Hugging Face repo, and other Inco drafters for Inkling |
@@ -50,7 +52,7 @@ compares each source with its pin.
 - `MLX_MAX_MB_PER_BUFFER=1000000` and `MLX_MAX_OPS_PER_BUFFER=100`, fewer
   Metal command buffers a step ([Command buffers](findings.md#command-buffers)).
 - No generation rules, so a request that names no effort reasons at the
-  template's default, `high`, with the patch's ninth part
+  template's default, `high`, as mlx-serve renders it from 26.12.1
   ([Reasoning effort](findings.md#reasoning-effort)).
 
 ## Speed
@@ -58,8 +60,9 @@ compares each source with its pin.
 **Against stock mlx-serve.** Window stock1 (2026-12-01, 14:47-19:13), same
 Mac: stock is upstream mlx-serve `v26.11.4` built from the tag with no
 patches, upstream's default flags and MLX's own command-buffer caps, serving
-the release as Thinking Machines ships it (`c9d02830`). r5 is production as
-installed. Three scored runs of stock alternate with three of r5 after an
+the release as Thinking Machines ships it (`c9d02830`). The r5 arm was
+production as installed. This table is r5's; the release's docs PR measures
+r6 as installed. Three scored runs of stock alternate with three of r5 after an
 unscored warm-up; r5's ranges also hold its three production runs of window
 r5base (13:46-14:42). Ranges over each arm's runs; the change is between medians:
 
@@ -95,11 +98,18 @@ effort at level 0 while r5 renders `high`, so the reasoning row times
 different answers at each arm's own default. The rows go stale with each pin
 bump.
 
-**Against r4.** r5 changes no speed: every metric was inside its noise in
-window effdef1 (2026-12-01), r4 against r5's code, three runs a side. A
-request that names no effort now reasons at `high`: over 18 asks the median
-reasoning was 6,191 characters against r4's 2,967, and 15 against 8 stopped
-at the token limit ([This repo's patch](findings.md#this-repos-patch)).
+**Against r5.** Window w26122a (2026-12-05), r6's code, three runs, against
+r5, two ([mlx-serve 26.12.2](findings.md#mlx-serve-26122-with-namps-patch-carried)):
+reasoning at the default effort 55.4-60.3 tok/s against 55.1-57.4 (paired
+1.046, 95% 0.993-1.099, inside noise), prompt reading and the plain step
+equal. The rows at effort `none` time answers on r6 and reasoning on r5
+(upstream's #1400), so they do not compare: r6's greedy row read 3.8% lower,
+its follow-ups started 2.1-2.3 times sooner and its peak memory was 1.3 GiB
+lower, all as #1400 alone moved r4. On the same six asks with both sides
+reasoning, r6 decoded 2.9-3.3% faster (unit 7, two starts an arm, 95%
+1.002-1.065 at `minimal`). Edits at a matched effort are not measured yet,
+and are likely about 4-6% slower (inferred): r6's rounds of 2-5 rows cost
+0.4-3.5 ms more than r5's and of 9-16 rows 2-4 ms more.
 From r0 to r5, greedy decode went from 51.5-53.8 tok/s to 54.5-55.3 and
 edits from 255-291 chars/s to 352-364 ([CHANGELOG.md](../CHANGELOG.md)).
 The [keep rule](../bench/README.md#the-method) judges each metric against its
@@ -107,26 +117,28 @@ run-to-run noise.
 
 ## Gates and quality
 
-Window effdef1, 2026-12-01, on the r5 code (`gates-effdef.jsonl`), every
-gate passed, with 0 MiB written to swap at every check:
+Window gates26122h, 2026-12-05 20:40-21:43, on r6's code (build
+`dev-v26122h`, `gates-v26122h.jsonl`), every gate passed, with 0 MiB written
+to swap at every check:
 
 - Graded follow-ups 16 of 16. OpenCode-shaped follow-ups with a tool schema
-  at 3K, 12K and 38K all cached, first token in 0.36-0.37, 0.41 and 1.20-1.27
-  s.
-- Two long conversations, 128.7K and 111.4K: cached, follow-ups in 1.01 and
-  0.90 s.
+  at 3K, 12K and 38K all cached, first token in 0.36-0.37, 0.39-0.40 and
+  0.96-1.10 s.
+- Two long conversations, 128.7K and 111.5K: cached, follow-ups in 0.45 and
+  0.39 s. The gate asks at effort `none`, which answers without reasoning
+  on r6, so these do not compare with r5's 1.01 and 0.90 s.
 - Three codes at 10%, 50% and 90% depth of a 128.8K, a 241.7K and a 253.8K
-  prompt: 3 of 3 each, and each follow-up, which asks for the last code
-  alphabetically, answered right; r4's were right too (window vchunk1).
-  Follow-ups cached in 1.13, 2.42 and 1.90 s; the cold reads
-  took 381.2 s, 928.1 s and 1,008.4 s to the first token. Peak wired memory
-  55.0 GiB, at the 253.8K needle.
-- Out-of-script count: 0 in 30,236 sampled tokens over 20 answers
+  prompt, at the default effort: 3 of 3 each, and each follow-up, which
+  asks for the last code alphabetically, answered right. Follow-ups cached
+  in 1.14, 2.37 and 1.85 s; the cold reads took 364.5 s, 906.4 s and
+  976.8 s to the first token (r5: 381.2, 928.1 and 1,008.4). Peak wired
+  memory 54.7 GiB, at the 241.7K needle.
+- Out-of-script count: 0 in 31,380 sampled tokens over 20 answers
   ([Known defects](findings.md#known-defects)).
-- Mean KLD from the release, not rerun: the ninth part changes only the
-  prompt a request with no effort renders. r4's long pass: 0.0109, top-1
-  94.8%, perplexity 7.263 against the release's 7.259. Short pass: 0.0092,
-  top-1 96.0% ([The pack](findings.md#the-pack)).
+- Mean KLD from the release, rerun on r6's code in window w26122a: long
+  pass 0.0109, top-1 94.8%, perplexity 7.263 against the release's 7.259;
+  short pass 0.0092, top-1 96.0%. Both equal r5's to four digits
+  ([The pack](findings.md#the-pack)).
 - Refusals: not run since r0. On r0's engine the pack declined none of 12.
 
 ## Distance to the goal
@@ -144,6 +156,7 @@ is that limit, and the gap to it is where the open levers come from.
 | Read bandwidth | about 365 GB/s: MLX's `sum` over 2-4 GB read 357-369 | measured 2026-11-29, `bench/out/decode/results/bw-20261129-2208.json` |
 | Floor for a plain step | 11.0 ms | inferred |
 | Ceiling at one token a step | 91 tok/s | inferred |
+| Plain step on r6 | 18.6-18.8 ms at three starts | measured, the server's `[rounds]` line, window w26122a |
 | Plain step on r5 | 18.6-18.8 ms at three starts; a fourth, after a 31.5 s start, read 16.5 | measured, the server's `[rounds]` line, window effdef1's runs and gates |
 | Plain step on r4 | 18.8-18.9 ms at three starts | measured, the server's `[rounds]` line, windows vchunk1 and vchunk2 |
 | Plain step on r3 | 18.8 ms at each of three starts, 53.2 tok/s | measured, the server's `[rounds]` line, window base-r3 `logs/control.log` |
@@ -169,7 +182,8 @@ shader time (experts 8.73 ms, trunk 7.12, `oproj` 1.84), which counted the
 gaps between dispatches as busy.
 
 **The current gap.** The plain step runs at 59% of the bandwidth floor, and
-greedy decode at 54.7 against 91 tok/s. The largest term over the floor is
+r5's greedy decode at 54.7 against 91 tok/s; r6 decodes about 3% faster on
+the same asks. The largest term over the floor is
 the small one-row kernels' own time, then the chain of dependent steps. A
 drafted round yields more than one
 token, so 91 tok/s is not the limit
@@ -189,41 +203,49 @@ matches r0's 18.6-18.8), a one-row trunk kernel and fewer command buffers
    help ([Tried and rejected](findings.md#tried-and-rejected)): it is bound
    by issuing its per-key dequantize and multiply. What is left changes the
    output: 4-bit KV codes or more keys a split.
-2. **The ninth verified row.** A round's cost jumps about 8.3 ms at 9 rows.
-   About 4.9 ms of it is MLX's `affine_qmv_mma` switching to 16 row slots,
-   which is arithmetic, and cutting it changes the sums. The other 3.4 ms is
-   in mlx-serve's own kernels. The patch's chunked verify took 4.9-11.3 ms off
-   rounds of 11-16 rows but only 1.0 ms at 9 and 10. Removing the whole step
-   would make copy rounds 7% faster at 0.90 acceptance and 17% at 0.95
-   (inferred from `rounds.chooseRows`). Estimate for the mlx-serve part:
+2. **namp's fused verify read outside 6-8 rows.** It makes rounds of 2-5
+   rows 0.9-4.0 ms cheaper than r6's and of 9-16 rows 1.6-3.5 ms cheaper,
+   and costs 0.7-2.2 ms more at 6-8
+   ([mlx-serve 26.12.2](findings.md#mlx-serve-26122-with-namps-patch-carried)).
+   A build that uses it outside 6-8 rows is queued against r6 and r5.
+   Estimate: edits back to r5's, reasoning as r6's.
+3. **The ninth verified row.** On r6 a copy round's cost jumps 13.1 ms from
+   8 rows to 9 (medians over 8 starts), on r5 10.4. About 4.9 ms of r5's
+   (26.11.4's MLX) is `affine_qmv_mma` switching to 16 row slots, which is
+   arithmetic, and cutting it changes the sums. The rest is in mlx-serve's
+   own kernels; lever 2 takes about 3 ms of r6's. Removing the whole step would make copy
+   rounds 7% faster at 0.90 acceptance and 17% at 0.95 (inferred from
+   `rounds.chooseRows` on r5's costs). Estimate for the mlx-serve part:
    3-6% faster edits.
-3. **The drafter's round cost.** A pruned-vocabulary head for DFlash 2's
+4. **The drafter's round cost.** A pruned-vocabulary head for DFlash 2's
    block rows, and no greedy sync in `adoptDrafted` (`plugin.zig`).
    Estimate: 2-4% faster reasoning.
-4. **A confidence cut on sampled blocks.** `draftsToVerify` (`plugin.zig`)
+5. **A confidence cut on sampled blocks.** `draftsToVerify` (`plugin.zig`)
    verifies the full width when no calibration exists. Estimate: 2-4% faster
    sampled decode. It needs a proof that the output distribution stays exact.
-5. **Decode at depth.** Precompute per key in the arithmetic-bound KV read,
+6. **Decode at depth.** Precompute per key in the arithmetic-bound KV read,
    and time the round costs at more than one depth. Estimate: 5-12% deep, at
    high cost.
-6. **Upstream since the pin.** A rebase onto `47dbf8ca` was neutral on every
-   target in window cand1 (2026-11-30). The next mlx-serve release brings
-   [#1400](https://github.com/ddalcu/mlx-serve/pull/1400), which r5 does not
-   carry, and is the time to bump.
-7. **megakernel-zoo's engine**, ported to groups of at most 512 threads.
-8. **A 6-bit head.** It reads 0.13 GB less a step but changes the output.
+7. **Upstream since the pin.** `main` after 26.12.2 fixes the sampled
+   DFlash 2 tree kernels (#1503), which an M1 runs when a round batches
+   several conversations, and stops a tree walk at an end token (#1500).
+   Both change the output, so they come with the next release.
+8. **megakernel-zoo's engine**, ported to groups of at most 512 threads.
+9. **A 6-bit head.** It reads 0.13 GB less a step but changes the output.
 
 ## Known issues
 
-- Effort `none` still reasons: the level is a hint, and the template's
-  minimum does not turn reasoning off. Upstream's #1400 makes `none` skip
-  it and comes with the next mlx-serve release
+- Effort `none` answers with no reasoning when the request declares no
+  tools (upstream's #1400, from 26.12.1), so such an ask that needs
+  reasoning, such as comparing codes across a long prompt, should name
+  another effort or name no effort
   ([Reasoning effort](findings.md#reasoning-effort)).
 - A turn that names no effort reasons about twice as long as on r4, so its
   answer starts later.
 
-- One whole-file edit, a rename in `verify.sh`, is exact on 9 to 13 of 16
-  tries at effort `none` ([Known defects](findings.md#known-defects)).
+- One whole-file edit, a rename in `verify.sh`, was exact on 9 to 13 of 16
+  tries at effort `none` on r5, where `none` still reasoned; not measured on
+  r6 ([Known defects](findings.md#known-defects)).
 - A prefix-cache match more than 2,048 tokens behind a cached conversation's
   end misses, so an edit that far back reads the prompt again. A follow-up's
   entry sits beside the one it extends, and the oldest is evicted first
