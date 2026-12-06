@@ -49,6 +49,11 @@ LEDGER = OUT / "ledger.jsonl"
 PORT = 8001
 BASE = f"http://127.0.0.1:{PORT}"
 MODEL = "inkling"  # mlx-serve serves its one model under any name
+# The effort of the panel's low-effort workloads (greedy, t1, edit, conc, follow, depth). mlx-serve 26.11.4 renders
+# `none` as level 0 and the model still reasons; from 26.12.1 (#1400) `none` with no tools starts the answer with no
+# reasoning. Across that boundary `none` would time different text, so the panel asks at `minimal` (0.1), the lowest
+# effort that reasons on both. Rows before PANEL_EFFORT ran these workloads at `none` and carry no `panel_effort`.
+PANEL_EFFORT = "minimal"
 
 GREEDY = [
     "Write a Python implementation of an LRU cache with O(1) get and put, with docstrings and tests.",
@@ -792,7 +797,7 @@ def run(cfg, scored=True):
     if not e0["ac"]:
         sys.exit("on battery; refusing")
     res = {"name": name, "cfg": {k: cfg[k] for k in cfg if k not in ("env_all",)}, "t": time.strftime("%F %T"),
-           "env0": e0, "flags": [], "prov": provenance(cfg)}
+           "env0": e0, "flags": [], "prov": provenance(cfg), "panel_effort": PANEL_EFFORT}
     with Sampler(cfg.get("sampler", True)) as mem:
         res["startup_s"] = round(serve(cfg), 1)
         wl = cfg.get("workloads", WORKLOADS)
@@ -829,10 +834,10 @@ def run(cfg, scored=True):
                 [x["decode"] for x in out])
 
         p = [[{"role": "user", "content": q}] for q in GREEDY]
-        if "greedy" in wl:  # thinking off, greedy: the decode number
-            batch("greedy", [(m, 384, {"temperature": 0, "effort": "none"}, None) for m in p])
-        if "t1" in wl:  # thinking off, the model's own sampling
-            batch("t1", [(m, 384, {"effort": "none"}, None) for m in p])
+        if "greedy" in wl:  # the panel's low effort, greedy: the decode number
+            batch("greedy", [(m, 384, {"temperature": 0, "effort": PANEL_EFFORT}, None) for m in p])
+        if "t1" in wl:  # the panel's low effort, the model's own sampling
+            batch("t1", [(m, 384, {"effort": PANEL_EFFORT}, None) for m in p])
         if "edit" in wl:  # whole-file edits: where copied spans draft
             edits = []
             for path, old, new in EDITS:
@@ -840,7 +845,7 @@ def run(cfg, scored=True):
                 want = src.replace(old, new)
                 msg = (f"Here is {path}:\n\n```sh\n{src}```\n\nRename every `{old}` to `{new}`, change nothing else, "
                        "and reply with the complete updated file in one sh code block and no other text.")
-                edits.append(([{"role": "user", "content": msg}], 12288, {"effort": "none", "temperature": 0},
+                edits.append(([{"role": "user", "content": msg}], 12288, {"effort": PANEL_EFFORT, "temperature": 0},
                               lambda r, w=want: edit_ok(r["text"], w)))
             batch("edit", edits)
         if "think" in wl:
@@ -852,7 +857,7 @@ def run(cfg, scored=True):
                 outs = [None] * n
 
                 def worker(i):
-                    outs[i] = chat([{"role": "user", "content": GREEDY[i % 6]}], 384, temperature=0, effort="none")
+                    outs[i] = chat([{"role": "user", "content": GREEDY[i % 6]}], 384, temperature=0, effort=PANEL_EFFORT)
                 t0 = time.monotonic()
                 ths = [threading.Thread(target=worker, args=(i,)) for i in range(n)]
                 [x.start() for x in ths]; [x.join() for x in ths]
@@ -871,9 +876,9 @@ def run(cfg, scored=True):
         if "follow" in wl:
             for k, chars in PREFILL_CHARS.items():
                 msgs = [{"role": "user", "content": prefill_prompt(chars)}]
-                r = chat(msgs, 64, effort="none")
+                r = chat(msgs, 64, effort=PANEL_EFFORT)
                 msgs += [{"role": "assistant", "content": r["text"]}, {"role": "user", "content": "And which one installs it?"}]
-                r = chat(msgs, 1, effort="none")
+                r = chat(msgs, 1, effort=PANEL_EFFORT)
                 res[f"follow_{k}_s"] = round(r["ttft"], 2); res[f"follow_{k}_cached"] = r["cached"]
             log(name, "follow", res["follow_p3k_s"], res["follow_p10k_s"], res["follow_p30k_s"])
         if "depth" in wl:  # decode behind a long context
@@ -881,7 +886,7 @@ def run(cfg, scored=True):
             for n, target in enumerate(cfg.get("depths", [32000, 64000])):
                 body = corpus()[n * 11:][:int(target * 3.1)]
                 msgs = [{"role": "user", "content": fresh(body + "\n\nWrite a detailed 400-word summary of the text above.")}]
-                r = chat(msgs, 300, temperature=0, effort="none")
+                r = chat(msgs, 300, temperature=0, effort=PANEL_EFFORT)
                 res["depth"].append({"tokens": r["prompt_tokens"], "ttft": round(r["ttft"], 1), "cached": r["cached"],
                                      "decode": round(r["decode"] or 0, 1), "loop": looping(r["text"])})
                 log(name, "depth", res["depth"][-1])
@@ -933,9 +938,15 @@ METRICS = [("greedy_med", True), ("t1_med", True), ("t1_tot", True), ("edit_char
            ("depth_0", True), ("depth_1", True), ("startup_s", False),
            ("plain_step_ms", False), ("drafted_per_round", True), ("copy_per_round", True), ("plain_share", False)]
 TARGETS = [m for m, _ in METRICS if m not in INFO_ONLY]  # what a config may name in `targets`
+# The metrics PANEL_EFFORT moves: the low-effort workloads' scores, and the mechanism shares, which the server log
+# sums over the whole run. Arms that asked at different efforts compare on the rest only.
+AT_PANEL_EFFORT = {"greedy_med", "t1_med", "t1_tot", "edit_chars_med", "c2_aggregate", "c4_aggregate", "follow_p3k_s",
+                   "follow_p10k_s", "follow_p30k_s", "depth_0", "depth_1", "drafted_per_round", "copy_per_round",
+                   "plain_share"}
 # Each metric's run-to-run noise: its standard deviation over its mean across the 14 admitted panels of the r1
 # code, ledger A rows 74, 75, 77 and 79 and ledger B rows 12, 15, 17, 19, 21, 23, 24, 26, 27 and 29 (`bench.py
 # noise` on those rows). The mechanism rows come from the same runs' server logs: those rows predate `server`.
+# Those panels asked the AT_PANEL_EFFORT workloads at `none`; their noise at PANEL_EFFORT is not measured yet.
 NOISE = {"greedy_med": 0.011, "t1_med": 0.009, "t1_tot": 0.020, "edit_chars_med": 0.025, "think_med": 0.050,
          "think_tot": 0.026, "thinkdef_med": 0.029, "thinkdef_tot": 0.026, "c2_aggregate": 0.040,
          "c4_aggregate": 0.037, "p3k_med": 0.045, "p10k_med": 0.037, "p30k_med": 0.021, "follow_p3k_s": 0.018,
@@ -1055,7 +1066,7 @@ def void(row):
     return ", ".join(bad + ([f"started at load {load}"] if load > MAX_LOAD1 else [])) or None
 
 
-def keep_rule(ctrl, cand, targets=(), effect=EFFECT):
+def keep_rule(ctrl, cand, targets=(), effect=EFFECT, skip=()):
     """The keep rule (bench/README.md, "The method") on two arms of ledger rows: one line a metric, and the
     verdict. MDE is the smallest change the runs resolve, Z * noise * sqrt(1/n1 + 1/n2). The interval is the
     bootstrap 95% interval of the ratio, widened to at least the ratio +- MDE.
@@ -1066,7 +1077,8 @@ def keep_rule(ctrl, cand, targets=(), effect=EFFECT):
     more than one other metric shows one. A lone weak loss on another metric asks for a rerun instead.
 
     Verdicts: KEEP (a gain, no loss), TRADE (both: ships only as an accepted trade written before the PR),
-    REJECT (a loss, no gain), CONFIRM (a lone weak loss: rerun that workload with the runs named) or NEUTRAL."""
+    REJECT (a loss, no gain), CONFIRM (a lone weak loss: rerun that workload with the runs named) or NEUTRAL.
+    A metric in skip gets a line and no verdict."""
     rng = random.Random(0)
     lines, gains, shown = [], [], []  # shown: (metric, loss, strong) for each tok/s metric that shows a loss
     a, b = [scores(r) for r in ctrl], [scores(r) for r in cand]
@@ -1079,6 +1091,9 @@ def keep_rule(ctrl, cand, targets=(), effect=EFFECT):
         size = (f"MDE {d:.1%} at {len(nr)} v {len(cr)}" if d is not None else "no noise row") + \
                (f"; {effect:.0%} needs {need} an arm" if need else "")
         tag = " (target)" if m in targets else ""
+        if m in skip:
+            lines.append(f"{m:18} -      not comparable: the arms asked it at different efforts{tag}")
+            continue
         if m in MECHANISM and not same_workloads:
             lines.append(f"{m:18} -      not comparable: the arms ran different workloads")
             continue
@@ -1118,6 +1133,9 @@ def keep_rule(ctrl, cand, targets=(), effect=EFFECT):
     losses = [s[0] for s in shown if s is not lone]
     if not targets:
         lines.append("no targets declared: no gain can count")
+    unjudged = [m for m in targets if m in skip]
+    if unjudged:
+        lines.append(f"targets not judged, the arms asked them at different efforts: {', '.join(unjudged)}")
     if losses:
         return lines, "TRADE" if gains else "REJECT"
     if lone:  # enough runs to resolve how far the loss passes LOSS_BAR, at least CONFIRM_MIN, and more than now
@@ -1178,6 +1196,17 @@ def seed_note(dirs):
     return f"seed: {r['name']} at {r['t']}: {r['verdict']}; sampled runs pair by prompt only"
 
 
+def mixed_efforts(rows):
+    """Whether rows asked the low-effort workloads at more than one effort; if so, prints the rows at each."""
+    by = {}
+    for r in rows:
+        by.setdefault(r.get("panel_effort", "none"), []).append(f"{r['name']} {r['t']}")
+    if len(by) > 1:
+        for e, names in sorted(by.items()):
+            print(f"panel at {e}: {', '.join(names)}")
+    return len(by) > 1
+
+
 USAGE_COMPARE = "usage: bench.py compare [--effect 3%] [--ledger FILE] CTRL... vs CAND...  (line numbers, -1 the last, or names)"
 
 
@@ -1189,10 +1218,15 @@ def compare(args):
     if args.count("vs") != 1:
         sys.exit(USAGE_COMPARE)
     (ctrl, cand), ledgers = select(args)
+    skip = set()
+    if mixed_efforts(ctrl + cand):
+        skip = AT_PANEL_EFFORT
+        print("the arms asked the low-effort workloads at different efforts, which time different text from "
+              "mlx-serve 26.12.1 (#1400): their metrics are left out")
     targets = sorted({t for r in cand for t in (r.get("cfg") or {}).get("targets", [])})
     if targets:
         print("targets:", ", ".join(targets))
-    lines, verdict = keep_rule(ctrl, cand, targets, effect)
+    lines, verdict = keep_rule(ctrl, cand, targets, effect, skip)
     print("\n".join(lines))
     note = seed_note({Path(l).parent for l in ledgers})
     if note:
@@ -1225,6 +1259,8 @@ def plan(args):
 def noise(args):
     """Each metric's noise across the rows selected, as NOISE holds it."""
     (rows,), _ = select(args)
+    if mixed_efforts(rows):
+        sys.exit("the rows asked the low-effort workloads at different efforts: select rows of one effort")
     bins = sorted({Path(r["cfg"]["argv"][0]).parent.name for r in rows if (r.get("cfg") or {}).get("argv")})
     print(f"{len(rows)} rows; binaries: {', '.join(bins) or 'not recorded'}")
     for m, (cv, n) in noise_of(rows).items():
