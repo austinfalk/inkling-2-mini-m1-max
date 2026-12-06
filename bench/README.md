@@ -17,8 +17,8 @@ length. Older rows have only the median.
 
 | Workload | Stands for | Prompts in one run | Score |
 |---|---|---|---|
-| `greedy` | Decode, thinking off, temperature 0 | 6, 384 tokens | tok/s |
-| `t1` | Decode at the pack's own sampling, thinking off | 6, 384 tokens | tok/s |
+| `greedy` | Decode at `minimal`, temperature 0 | 6, 384 tokens | tok/s |
+| `t1` | Decode at `minimal` and the pack's own sampling | 6, 384 tokens | tok/s |
 | `edit` | Whole-file edits of this repo's scripts, greedy | 3, up to 12,288 tokens | chars/s |
 | `think` | Coding asks at effort `medium` | 3, 1,024 tokens | tok/s |
 | `thinkdef` | Coding asks at the server's default effort, as an agent client sends a turn | 6, 2,048 tokens | tok/s |
@@ -28,7 +28,36 @@ length. Older rows have only the median.
 | `depth` | 300 greedy tokens behind 35.7K and 71.4K tokens, written 36K and 71K | 1 each | tok/s |
 
 Each workload's range is in [Speed](../docs/production.md#speed), and its
-noise in [the method](#the-method). The run also records:
+noise in [the method](#the-method).
+
+**The low-effort workloads ask at `minimal`.** `greedy`, `t1`, `edit`,
+`conc`, `follow` and `depth` ask at `PANEL_EFFORT` in `bench.py`, `minimal`
+(0.1), the lowest effort that reasons on both sides. They asked at `none`
+(0.0) before. mlx-serve 26.11.4 renders `none` as level 0 and the model
+still reasons; from 26.12.1, upstream's
+[#1400](https://github.com/ddalcu/mlx-serve/pull/1400) starts the answer with
+no reasoning when the request declares no tools. So `none` timed reasoning
+on 26.11.4 and answers on 26.12.x. In window w26122a (ledger A rows 195-200)
+r5's greedy answers held 643-1,309 characters of reasoning and a 26.12.2
+build's none.
+
+The series breaks there. Each new row records `panel_effort`. When the arms
+mix efforts (rows before the change carry no `panel_effort` and count as
+`none`), `compare` lists the rows at each effort and leaves out the metrics
+those workloads set: their scores, and the tokens a drafted and a copied
+round accept and the plain share, which the server log sums over the whole
+run. A target left out is named above the verdict. Prompt reading, `think`,
+`thinkdef` and the plain step still compare. `noise` refuses rows of mixed
+efforts. A name selects every row of that name, so pick rows by number to
+keep one effort. `NOISE` below was measured at `none`: measure it again on
+the first `minimal` rows of one setup.
+
+The readiness check, the warm-up and the gates keep their own efforts
+(`none` for the warm-up and the long-context gates): they check that the
+server answers, caches and finds codes, and time no decode the keep rule
+judges.
+
+The run also records:
 
 - the start-to-ready time;
 - `mem_peak`: the peaks of a 1 Hz sampler over the whole run (wired plus
@@ -121,7 +150,8 @@ none): the tok/s or mechanism metrics the change is for.
 The noise, from the 14 admitted panels of the r1 code (ledger A rows 74,
 75, 77 and 79, ledger B rows 12, 15, 17, 19, 21, 23, 24, 26, 27 and 29;
 the mechanism metrics from those runs' server logs), and the runs an arm
-that resolve 3% (`bench.py plan 3%`):
+that resolve 3% (`bench.py plan 3%`). Those panels asked the low-effort
+workloads at `none`; their noise at `minimal` is not measured yet:
 
 | Metric | Noise | Runs an arm for 3% |
 |---|---|---|

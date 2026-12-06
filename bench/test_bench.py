@@ -847,6 +847,28 @@ class KeepRule(unittest.TestCase):
                 json.dumps({"gate": "seedcheck", "name": "control", "t": "2026-11-30 10:00:00", "verdict": "honoured"}) + "\n")
             self.assertIn("can use the paired interval", run_compare(ledger, "1", "3", "vs", "h090").stdout)
 
+    def test_compare_leaves_out_metrics_of_mixed_panel_efforts(self):
+        """Rows from before PANEL_EFFORT ran the low-effort workloads at `none`, which times other text on a build
+        with upstream's #1400: across efforts compare drops those workloads' metrics and judges the rest."""
+        ctrl = [{**x, "thinkdef_med": v} for x, v in zip(self.CTRL, (55.0, 55.5, 56.0))]
+        new = [{**x, "panel_effort": b.PANEL_EFFORT, "thinkdef_med": v} for x, v in zip(self.H090, (55.2, 55.8))]
+        with tempfile.TemporaryDirectory() as t:
+            ledger = Path(t) / "ledger.jsonl"
+            ledger.write_text("".join(json.dumps(r) + "\n" for r in ctrl + new))
+            r = run_compare(ledger, "1", "2", "3", "vs", "h090")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("panel at minimal: h090", r.stdout)
+            self.assertIn("panel at none: ctl-dec3", r.stdout)
+            self.assertRegex(r.stdout, r"greedy_med +- +not comparable: the arms asked it at different efforts")
+            self.assertRegex(r.stdout, r"thinkdef_med +- +candidate 55.2-55.8")
+            lines, _ = b.keep_rule(ctrl, new, ["greedy_med", "thinkdef_med"], skip=b.AT_PANEL_EFFORT)
+            self.assertIn("targets not judged, the arms asked them at different efforts: greedy_med", lines)
+            self.assertNotIn("not comparable", run_compare(ledger, "4", "vs", "5").stdout)
+            n = subprocess.run([sys.executable, str(HERE / "bench.py"), "noise", "--ledger", str(ledger), "1", "4"],
+                               capture_output=True, text=True)
+            self.assertNotEqual(n.returncode, 0)
+            self.assertIn("different efforts", n.stderr)
+
     def test_plan(self):
         r = subprocess.run([sys.executable, str(HERE / "bench.py"), "plan", "3%", "thinkdef", "edit_chars_med"],
                            capture_output=True, text=True)
