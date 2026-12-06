@@ -109,10 +109,9 @@ especially anything about Inkling, M1 and M2, or the LaunchAgent's flags.
    checksum. Check its release, then set `LLAMA_DYLIB_SHA256` to it.
 3. Run `sh scripts/check-patch.sh`. If a patch no longer applies, rebase it on
    the new tag, namp's patch first. Drop each part that upstream now ships.
-   The ninth part is upstream's `8dfc612`, on `main` after v26.11.4. A tag
-   past it drops that part and brings upstream's
-   [#1400](https://github.com/ddalcu/mlx-serve/pull/1400), which this repo
-   accepts ([This repo's patch](findings.md#this-repos-patch)).
+   namp's last rebase is onto 26.11.4, so this repo carries his patch onto
+   each newer tag itself ([namp's patch](findings.md#namps-patch)). When
+   namp publishes a newer rebase, compare it with the carried one.
 4. Build it beside production with `sh scripts/1-install.sh`. Do not run
    `3-services.sh` yet, because the candidate goes through a window first.
 5. Bisect any slowdown with `decode-fwd-ubench` before you reject a bump.
@@ -129,7 +128,7 @@ A release is a merge to `main` that changes what production runs:
 installed state. A docs-only merge is not a release. The user decides when to
 cut one. The agent writes the notes and proposes the release after the user
 reports that `sudo sh scripts/verify.sh` passed, and creates it only when the
-user says to. Tags are `rN`, so they do not look like upstream's `v26.11.4`.
+user says to. Tags are `rN`, so they do not look like upstream's `v26.12.2`.
 
 The notes are the release's `CHANGELOG.md` entry, shaped like r1's: the build,
 the patches and their SHA-256, the model, the flags, the speed ranges with a

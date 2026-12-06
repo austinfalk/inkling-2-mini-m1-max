@@ -2,7 +2,7 @@
 
 The evidence and verdict behind each choice in [production](production.md),
 measured on a MacBook Pro 16" (M1 Max, 32-core GPU, 64 GB, macOS 27.x) from
-2026-11-23 to 2026-12-01, with the Mac to itself on AC power.
+2026-11-23 to 2026-12-05, with the Mac to itself on AC power.
 
 ## How it is measured
 
@@ -16,8 +16,8 @@ the workload's spread over production's panel of the time.
 vchunk1 and vchunk2, 2026-11-30, ledger A rows 94, 103 and 105), medians:
 greedy 54.8 tok/s, sampled 52.2, reasoning at the default effort 58.0 (at
 effort 0, below), edits 360 chars/s, four at once 85.4 tok/s, and a plain
-step of 18.8-18.9 ms ([CHANGELOG.md](../CHANGELOG.md), r4). r5,
-now in production, changes only how long a turn that names no effort
+step of 18.8-18.9 ms ([CHANGELOG.md](../CHANGELOG.md), r4). r5
+changed only how long a turn that names no effort
 reasons (window effdef1, 2026-12-01, [the ninth part](#this-repos-patch)):
 speed unchanged within noise, that reasoning about twice as long (median
 6,191 against 2,967 characters over 18 asks), and needles to 255K with every follow-up right.
@@ -48,9 +48,12 @@ had needles to 242K and no out-of-script count or memory sampler.
 
 [namp/mlx-serve-inkling2-m1](https://github.com/namp/mlx-serve-inkling2-m1)
 at `de6fddb2` is upstream 26.11.4 (`45df50e9`) with M1 and M2 work on top.
-`patches/inkling2-m1.patch` is `git diff 45df50e9 de6fddb2 -- src`: 31
-files, 2,810 lines added and 653 removed. What it does *(sourced: namp's
-README)*:
+Through r5, `patches/inkling2-m1.patch` was `git diff 45df50e9 de6fddb2 --
+src`: 31 files, 2,810 lines added and 653 removed. namp has not rebased
+since, so from r6 this repo carries his patch onto the pinned tag itself: 25
+files, 1,658 lines added and 367 removed on 26.12.2
+([mlx-serve 26.12.2](#mlx-serve-26122-with-namps-patch-carried)). What it
+does *(sourced: namp's README)*:
 
 - FP16 instead of bf16, which M1 and M2 lack, and FP16 gates.
 - Attention fused with a 4- or 8-bit KV cache, read in one kernel.
@@ -62,7 +65,8 @@ README)*:
   distribution stays exact.
 
 The build follows upstream's release recipe at the tag: Zig 0.17.0, MLX and
-mlx-c from the tag's submodules, libllama b12110, `zig build
+mlx-c from the tag's submodules, the libllama the tag names (b12774 at
+26.12.2, b12110 at 26.11.4), `zig build
 -Doptimize=ReleaseFast -Dstrip`, signed ad hoc. Against the stock build, the
 patch's first version decoded 9% faster and reached a follow-up's first
 token 40% sooner, at 0.0035 KLD from the stock build's output. DFlash 2
@@ -107,9 +111,134 @@ decode lost 3.4% to the first control and 1.0% to the second, which breaks
 the 3% rule ([Accepted trades](#accepted-trades)). KLD from the release was
 0.0109 ([The pack](#the-pack)), and every gate passed. **Kept** (r1).
 
+### mlx-serve 26.12.2 with namp's patch carried
+
+Stock mlx-serve still does not draft on an M1. 26.12.1 loads the drafter
+only on Apple9 and later (`draftsOn` in `src/plugins/inkling2/plugin.zig`),
+so it serves this model one token a step. Against r5 (window s2612a,
+2026-12-04, ledger A rows 169-174, 3 runs a side) it reasoned 27.2% slower
+at the default effort, where both sides reason. Its rows at effort `none`
+(greedy 13.9% slower, edits 74.6% slower, follow-ups 35-46% sooner) time
+different text on each side (#1400, below). So this repo carried namp's
+patch onto 26.12.1, then onto 26.12.2, with its own patch on top, and raced
+each step against r5.
+
+- **Kept:** drafting on M1 and M2 (`draftsOn` from generation 13), the FP16
+  trunk, namp's one-row read of a quantized KV cache in place (`qkv_ink2`),
+  his barrier-free expert projections and NVFP4 expert arms, the router and
+  gate rows, relattn's narrow tiles, his pragmas, and his NVFP4 prefill GEMM.
+  His environment switches are gone: each part is always on.
+- **Dropped:** LoopCD (a model setting upstream since #1348, and it changes
+  the output), his think-tag splitter (upstream splits the channels), the
+  draft cap of 7 (upstream caps at 7), the visit fuse (it served only 4-bit
+  attention output), and his fused verify read (below).
+- **Two losses on the way**, on 26.12.1, each from a part the first carry
+  dropped:
+  - The plain step cost 3 ms more, 21.5-21.7 ms against r5's 18.4-18.8
+    (window w2612r1, 2026-12-05, rows 175-180). 26.12.1 dequantizes a
+    one-row view under 2,048 keys before reading it, and 40 of the model's
+    48 layer visits are sliding-window, at most 1,024 keys. namp's in-place
+    read is back for every quantized one-row view.
+  - Prompt reading was 13-16% slower (window w2612e1, 2026-12-05, rows
+    181-186). The carry had dropped namp's NVFP4 prefill GEMM, believing
+    the pack's experts 8-bit. They are the release's own: NVFP4 in layers
+    0-19 and MXFP8 in 20-23; only the rest of the pack is 8-bit. With the
+    GEMM back, prompt reading equals r5's (window w26122a, below).
+- **namp's fused verify read**, the one r5 runs, with this repo's parts 1
+  and 8: an arm with it (build `dev-v26122g`) edited 6.7% faster than r6's
+  code in window w26122a (95% +2.1% to +11.3%), from rounds of 2-5 and 9-16
+  rows that cost 0.9-4.0 and 1.6-3.5 ms less (medians of the server's
+  `[rounds]` ladder over its 9 starts and r6's 8). It reasoned 2.6-3.1%
+  slower than r6 on the same asks and as fast as r5 (unit 7, below), and
+  its rounds of 6-8 rows cost 0.7-2.2 ms more. Not carried in r6. A build
+  that uses it outside 6-8 rows is the next candidate.
+
+**The race.** Window w26122a (2026-12-05, ledger A rows 193-201; rows 193
+and 194 void, a Time Machine backup): r6's code (build `dev-v26122h`), three
+runs, against r5, two. Every gain or loss is `bench.py compare`:
+
+| Workload | r6 | r5 | Change |
+|---|---|---|---|
+| Plain step (target) | 18.6-18.8 ms | 18.7-18.8 | equal |
+| Reasoning at the default effort (target) | 55.4-60.3 tok/s | 55.1-57.4 | +7.0% between medians; paired 1.046, 95% 0.993-1.099 |
+| Reasoning at `medium` | 56.3-60.7 tok/s | 57.5-59.1 | +2.6% |
+| Prompt reading at 3K, 12K, 38K | 549-554, 524-537, 465-481 tok/s | 551-552, 537-538, 481 | equal |
+| Decode, greedy, effort `none` (target) | 51.5-53.5 tok/s | 54.2-55.0 | -3.8%, a loss; different text, below |
+| Decode, sampled, effort `none` | 50.8-51.8 tok/s | 52.2-53.0 | -2.1% |
+| Edits, effort `none` (target) | 369-373 chars/s | 364-365 | +1.8% between medians; paired 0.990, 95% 0.945-1.036 |
+| Two requests at once, effort `none` | 77.4-78.6 tok/s | 70.0-70.2 | +10.6% |
+| Four requests at once, effort `none` | 83.6-84.8 tok/s | 87.3-87.4 | -3.8%, inside its 6.8% noise |
+| First token of a follow-up at 3K, 12K, 38K, effort `none` | 0.11-0.12, 0.14, 0.22 s | 0.27-0.28, 0.32, 0.46-0.47 | 2.1-2.3 times sooner |
+| Decode after 36K and 71K, effort `none` | 44.0-47.9, 39.4-44.2 tok/s | 43.4-45.1, 35.7-37.5 | equal, +19.4% |
+| Peak wired and compressed memory | 45.0-45.5 GiB | 46.6-46.8 | 1.3 GiB less |
+
+The keep rule says REJECT, on the greedy row alone. **That row times
+different text on each side.** From 26.12.1, upstream's
+[#1400](https://github.com/ddalcu/mlx-serve/pull/1400) starts the answer at
+effort `none` with no reasoning; 26.11.4 renders `none` as level 0, and the
+model still reasons ([Reasoning effort](#reasoning-effort)). In the window,
+r5's greedy answers held 643-1,309 characters of reasoning and all six ran
+to the 384-token cap; r6's held none, and two or three of six stopped at
+223-365 tokens. Every workload at `none` (greedy, sampled, edits, two and
+four at once, follow-ups, decode at depth) times reasoning on r5 and answers
+on r6, and so does peak memory over the run.
+#1400 alone, on r4, moved those rows the same way: greedy -3.8%, sampled
+-2.7%, edits +6.3%, two at once +12.9%, four -4.0%, follow-ups 2.1-2.3 times
+sooner, peak memory 45.3-45.6 GiB against 47.5-47.9, plain step equal
+(window thinkoff1, 2026-12-01, rows 149-154). One of r5's two rows, 198,
+also carries the flag `LOOP:edit`.
+
+On the same kind of text r6 is faster. Unit 7 (2026-12-05 20:23-20:37) booted
+r5, r6 and the namp-read arm twice each, alternating, and sent the six greedy
+asks at temperature 0, 384 tokens, at three efforts. The geometric mean of
+decode over r5's, paired by ask, with a t-interval over the six asks (a
+small sample: two starts an arm):
+
+| Effort | r6 against r5 | 95% | Each ask | namp-read arm against r5 |
+|---|---|---|---|---|
+| `none` (the panel's greedy row: r5 reasons, r6 does not) | 1.059 | 0.917-1.222 | 0.953-1.316 | 1.039 |
+| `minimal` (both reason) | 1.033 | 1.002-1.065 | 1.010-1.092 | 1.001 |
+| None named, `high` (both reason) | 1.029 | 1.004-1.055 | 1.008-1.078 | 1.002 |
+
+Every arm took 18.3-18.7 ms a plain step there; r6 took fewer rounds for
+the same tokens (817 against 861 at `minimal`, 2.45 against 2.35 accepted a
+round). Files: `bench/out/v26.12.2/` (`gp.py`, `gp.jsonl`, the compare
+outputs). A separate harness change asks those workloads at `minimal`, so
+later windows time the same kind of text on 26.11.4 and 26.12.x.
+
+- **Output:** KLD from the release 0.0092 short and 0.0109 long, top-1
+  96.0% and 94.8%, as r5 to four digits. Stock 26.12.1 read 0.0112 long.
+  Greedy text is not byte-identical to r5's, nor to itself: two starts of
+  r5 gave different text on five or six of six asks at each effort in unit
+  7. *(Inferred: the drafted rounds' batch shapes and, on 26.12.2, MLX 0.33's
+  kernels change the order of some sums, so near-ties can go the other
+  way.)*
+- **Gates:** window gates26122h (2026-12-05 20:40-21:43), every gate
+  passed: graded follow-ups 16 of 16, follow-ups with tools cached at 3K,
+  12K and 38K, two long conversations cached, three codes found at each of
+  128.8K, 241.7K and 253.8K with each follow-up right, no out-of-script
+  characters in 31,380 sampled tokens, and 0 MiB swapped at every check
+  ([Gates and quality](production.md#gates-and-quality)).
+- **Edits on matched text: not measured.** r6's rounds of 2-5 rows take
+  0.4-3.5 ms more than r5's and of 9-16 rows 2-4 ms more (medians over r6's
+  8 starts and r5's 23), and 0.3-2.1 ms less at 6-8. So its edits are
+  likely about 4-6% slower than r5's at the same effort *(inferred: #1400
+  alone added 6.3% to the edits row, r6 read 1.8% over r5 there between
+  medians, and the namp-read arm edited 6.7% faster than r6)*. Window
+  ri26122 measures it ([Accepted trades](#accepted-trades)).
+
+**Kept** (r6), provisionally: the keep rule's REJECT rests on a row that
+times different text, and on matched text r6 reasons about 3% faster.
+Adopting it ahead of window ri26122 is the user's call. That window times
+edits at a matched effort and races the build that uses namp's read outside
+6-8 rows.
+
 ### This repo's patch
 
-`patches/inkling2-m1-speed.patch` holds nine parts.
+`patches/inkling2-m1-speed.patch` held nine parts through r5. On 26.12.2 it
+holds five: parts 2, 3, 4, 5 and 7 below. Parts 1 and 8 changed namp's fused
+verify read, which r6 does not carry. Parts 6 and 9 are upstream's from
+26.12.1 (`oprojRows` from #1363, and `8dfc612`).
 
 **Copied spans verify 16 rows at any context.** Upstream proposes up to 15
 copied tokens, but the fused verify read attended only the first 8 rows. The
@@ -176,8 +305,9 @@ A B A with one run an arm (windows full6 to full8, 2026-11-28, ledger A rows
 The cap on drafts bought nothing, so the patch sets none. **Kept** (r1).
 
 **The output projection serves four rows a SIMD group on M1 and M2.** This is
-the `oproj` part of upstream's open
-[#1363](https://github.com/ddalcu/mlx-serve/pull/1363). Its `ups` and `downs`
+the `oproj` part of upstream's
+[#1363](https://github.com/ddalcu/mlx-serve/pull/1363), open then and
+released in 26.12.1. Its `ups` and `downs`
 parts do not apply to this pack's NVFP4 experts. On a GPU before Apple9, a
 one-row `msv_inkling2_oproj` launch packs four output rows into each SIMD
 group when four divides the row count. Its proof test pins the device
@@ -318,10 +448,11 @@ Decode speed holds; a turn that names no effort reasons about twice as long
 before it answers. **Kept** (r5): it serves the model as its template
 defines.
 
-Upstream's [#1400](https://github.com/ddalcu/mlx-serve/pull/1400), also
-unreleased, makes `none` skip reasoning: with thinking off and no tools it
-starts the answer channel. It is not carried. It comes with the next
-mlx-serve release, and is accepted with it.
+Upstream's [#1400](https://github.com/ddalcu/mlx-serve/pull/1400) makes
+`none` skip reasoning: with thinking off and no tools it starts the answer
+channel. It was unreleased then, so r5 did not carry it. It came with
+26.12.1, and r6 serves it
+([mlx-serve 26.12.2](#mlx-serve-26122-with-namps-patch-carried)).
 
 ### Accepted trades
 
@@ -336,6 +467,12 @@ mlx-serve release, and is accepted with it.
 - **Start to ready, 12.3-14.3 s** against r0's 2.2-4.3 s (n=13 and n=16),
   from `--warmup-full`. It buys drafting that survives a request arriving
   during the round timing.
+- **Edits likely about 4-6% slower on r6** than r5 at the same effort,
+  inferred, not measured: r6 drops namp's fused verify read, so rounds of
+  2-5 rows cost 0.4-3.5 ms more and of 9-16 rows 2-4 ms more. That is past
+  the 3% rule. It buys reasoning about 3% faster on the same asks
+  ([mlx-serve 26.12.2](#mlx-serve-26122-with-namps-patch-carried)). Window
+  ri26122 measures it against r5 at a matched effort.
 
 ## The pack
 
@@ -480,7 +617,9 @@ that names none gets 0.9 *(sourced: the pack's `chat_template.jinja`)*.
 mlx-serve sends any word the template lacks as `high` *(source:
 `src/host/chat/effort.zig`)*. On 26.11.4, though, a request that names none
 renders 0, the level of `none`, until the patch's ninth part
-([This repo's patch](#this-repos-patch)). OpenCode names no effort unless
+([This repo's patch](#this-repos-patch)). 26.12.2 renders `high` itself, and
+starts the answer at `none` with no reasoning when the request declares no
+tools (#1400), so from r6 such a turn at `none` does not think. OpenCode names no effort unless
 you pick a variant, so its turns think at `high` from r5, and thought at 0
 on r4 and earlier. This repo sets no rule in
 `~/.mlx-serve/generation-settings.json`, to run the model as its authors do,
@@ -595,12 +734,12 @@ an after-restart check pass with measured memory headroom.
 | The router's top 8 picked in the expert kernel | 4-10% slower | 2026-11-25, raw data not kept | MLX's top-k kernel changes |
 | A one-row KV read without 8x8 tiles | 20-25% slower decode | 2026-11-25, raw data not kept | Never |
 | A one-row trunk kernel (26 variants of MLX's `affine_qmv_fast`: wider loads, 2-16 rows a SIMD group, q, k and v in one launch) | Re-measured with three or four variants a process, rotated each round, and an A/A pair in every set (worst A/A 0.61%, 358 clean rounds). The best byte-identical variant, two output rows a SIMD group, saves 0.12 ms of a 5.05 ms chain of the trunk's 121 launches, and 0.07 ms against MLX's own kernel launched the same way. The chain's memory work runs at 361 GB/s, 99% of the read rate. Fusing q, k and v saves nothing measurable. The first run timed 26 variants in one process, a loop that measures the GPU's power state; it ranked them the same | `bench/out/decode/qmv/NOTES-qf.md`, runs 2026-11-30 12:32-12:42 | The trunk's bytes or launch count change |
-| A byte-identical kernel for verify rows (one weight read for R rows, in `qmv_fast`'s sum order) | 0.71 ms off a 2-row forward's projections, slower from 3 rows. The server never verifies 2 rows, because `rounds.chooseRows` picks 1, 4, 5, 8 or 16. MLX serves 3-8 rows at the read roofline. Every row count runs MLX's kernels: mlx-serve's `simd_qmm` needs bfloat16 activations and this model runs fp16 | `bench/out/decode/rows/`, runs 2026-11-30 11:51-12:01 | The row policy picks 2 rows |
+| A byte-identical kernel for verify rows (one weight read for R rows, in `qmv_fast`'s sum order) | 0.71 ms off a 2-row forward's projections, slower from 3 rows. The server then verified no 2-row rounds: `rounds.chooseRows` picked 1, 4, 5, 8 or 16. In unit 7 (2026-12-05) every build verified some (r5 133 of 2,576 rounds, r6 22 of 2,280, the namp-read arm 113 of 2,471), so the trigger is met; not measured again. MLX serves 3-8 rows at the read roofline. Every row count runs MLX's kernels: mlx-serve's `simd_qmm` needs bfloat16 activations and this model runs fp16 | `bench/out/decode/rows/`, runs 2026-11-30 11:51-12:01 | The row policy picks 2 rows |
 | Faster expert kernels (row and SIMD-group counts, wider loads, prefetch within and across visits) | Byte-identical variants measured with an A/A control: the best saves 0.03 ms a step. The kernels run within 2-9% of their bytes plus the launch floor and are not limited by arithmetic: dropping the decode and the products saves nothing | `bench/out/decode/experts/results/`, runs 2026-11-30 11:44-12:05 | The pack's expert format changes |
 | The KV cache's quantize folded into `prep` | 96 fewer dispatches and 49 fewer dependent steps a forward, byte-identical (element-wise, identical greedy logprobs). Served plain step 18.3-19.2 ms against r3's 18.4-18.9, six boots an arm: neutral, against a predicted 0.16 ms | `bench/out/decode/fuse/`, runs 2026-11-30 13:54-14:22 | The dependent-step price rises, or the code is touched for another reason |
 | Byte-identical rewrites of the small kernels: the attention read's merge with 2 barriers in place of 9, the attention read holding its query tiles in registers, the router's normed row staged once a threadgroup | Exact on 456-1,104 served launches each (every output element) and in greedy logprobs. Served plain step, six paired boots: +0.10 ms, +0.60 ms (slower in 6 of 6 pairs) and 0.00 ms | `bench/out/decode/small/results/candidates.txt`, runs 2026-11-30 15:15-16:00 | The kernels' tile shapes change |
 | `prep` reading joined projections in place | Inside the controls | 2026-11-25, raw data not kept | A trace shows `prep` on the critical path |
-| Splash 1.7.3-m1.1 | Reasoned at 51.1 tok/s against 57.5-58.1, decoded 48.7 greedy and 44.9 sampled against 52.2-52.3 and 50.5-50.9. Faster on prompts, follow-ups, four at once and depth. Its decode gains need 4-bit or NVFP4 experts, and this pack's are 8-bit. Splash 1.7.3-m1 on 2026-11-25 decoded 45.0 short (raw data not kept). Splash's reasoning ran at `high` (`--default-reasoning-effort high` in the window's wrapper, `bench/out/PLAN.md` 2026-11-29) and mlx-serve's at 0; `high` cost mlx-serve 1.7% in effdef1, inside noise, so the gap stands (inferred) | splash11b, ledger B rows 21-23 | A release gains on 8-bit experts |
+| Splash 1.7.3-m1.1 | Reasoned at 51.1 tok/s against 57.5-58.1, decoded 48.7 greedy and 44.9 sampled against 52.2-52.3 and 50.5-50.9. Faster on prompts, follow-ups, four at once and depth. Its decode gains were said to need 4-bit or NVFP4 experts; this pack's experts are the release's NVFP4 in 20 of 24 layers and MXFP8 in 4 (an earlier version of this row called them 8-bit), so why it did not gain here was not traced. Splash 1.7.3-m1 on 2026-11-25 decoded 45.0 short (raw data not kept). Splash's reasoning ran at `high` (`--default-reasoning-effort high` in the window's wrapper, `bench/out/PLAN.md` 2026-11-29) and mlx-serve's at 0; `high` cost mlx-serve 1.7% in effdef1, inside noise, so the gap stands (inferred) | splash11b, ledger B rows 21-23 | A release gains on NVFP4 or MXFP8 experts on an M1 |
 | megakernel-zoo's engine | Not run: kernels of 576 threads a group, over the 512 this GPU allows | 2026-11-25 | A port to groups of at most 512 threads |
 | LoopCD (`--loopcd`) | Not run: it changes the output distribution | | Never |
 
@@ -613,6 +752,7 @@ an after-restart check pass with measured memory headroom.
 
 ## References
 
+- mlx-serve 26.12.2: https://github.com/ddalcu/mlx-serve/releases/tag/v26.12.2
 - mlx-serve 26.11.4: https://github.com/ddalcu/mlx-serve/releases/tag/v26.11.4
 - Upstream [#1217](https://github.com/ddalcu/mlx-serve/issues/1217), an
   admission-evicted restore, and

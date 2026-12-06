@@ -146,7 +146,7 @@ Why each setting is there:
   `context_length`, and `input` is that window less the output limit. The
   output limit counts thinking, so a reply cut off while thinking comes back
   empty (mlx-serve's
-  [reasoning notes](https://github.com/ddalcu/mlx-serve/blob/v26.11.4/docs/reasoning-protocols.md)).
+  [reasoning notes](https://github.com/ddalcu/mlx-serve/blob/v26.12.2/docs/reasoning-protocols.md)).
 - `agents`: OpenCode's docs do not say which model the hidden `title`,
   `summary` and `compaction` agents use, so the config pins each one.
 - `capabilities.reasoning` gives a variant for each effort word in Inkling's
