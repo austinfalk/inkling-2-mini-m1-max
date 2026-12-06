@@ -49,8 +49,8 @@ round accept and the plain share, which the server log sums over the whole
 run. A target left out is named above the verdict. Prompt reading, `think`,
 `thinkdef` and the plain step still compare. `noise` refuses rows of mixed
 efforts. A name selects every row of that name, so pick rows by number to
-keep one effort. `NOISE` below was measured at `none`: measure it again on
-the first `minimal` rows of one setup.
+keep one effort. `NOISE`'s rows for those metrics are measured at
+`minimal` (below).
 
 The readiness check, the warm-up and the gates keep their own efforts
 (`none` for the warm-up and the long-context gates): they check that the
@@ -147,32 +147,42 @@ none): the tok/s or mechanism metrics the change is for.
   the runs an arm it names, sized to resolve the loss's excess over 3%) or
   `NEUTRAL` (neither).
 
-The noise, from the 14 admitted panels of the r1 code (ledger A rows 74,
-75, 77 and 79, ledger B rows 12, 15, 17, 19, 21, 23, 24, 26, 27 and 29;
-the mechanism metrics from those runs' server logs), and the runs an arm
-that resolve 3% (`bench.py plan 3%`). Those panels asked the low-effort
-workloads at `none`; their noise at `minimal` is not measured yet:
+The noise, and the runs an arm that resolve 3% (`bench.py plan 3%`). The
+metrics `minimal` moves (the low-effort workloads' scores and the drafted,
+copied and plain shares) take the larger of two setups' noise at
+`minimal`, six panels each over two windows: r5 (ledger A rows 204, 205,
+209, 213, 214 and 218) and the 26.12.2 build v26122i (rows 202, 206, 210,
+212, 216 and 217). r5 alone reads less on greedy, `t1_tot`, c2, c4 and the
+10K follow-up (0.4% against 1.8% on greedy). The rest come from the 14
+admitted panels of the r1 code (ledger A rows 74, 75, 77 and 79, ledger B
+rows 12, 15, 17, 19, 21, 23, 24, 26, 27 and 29), the plain step from those
+runs' server logs:
 
 | Metric | Noise | Runs an arm for 3% |
 |---|---|---|
-| `greedy_med`, `t1_med` | 1.1%, 0.9% | 2 |
-| `t1_tot` | 2.0% | 4 |
-| `edit_chars_med` | 2.5% | 6 |
+| `greedy_med`, `t1_med` | 1.8%, 0.9% | 3, 2 |
+| `t1_tot` | 2.6% | 7 |
+| `edit_chars_med` | 0.9% | 2 |
 | `thinkdef_med`, `thinkdef_tot` | 2.9%, 2.6% | 8, 7 |
 | `think_med`, `think_tot` | 5.0%, 2.6% | 23, 7 |
-| `c2_aggregate`, `c4_aggregate` | 4.0%, 3.7% | 15, 13 |
+| `c2_aggregate`, `c4_aggregate` | 2.0%, 0.9% | 4, 2 |
 | `p3k_med`, `p10k_med`, `p30k_med` | 4.5%, 3.7%, 2.1% | 18, 13, 4 |
-| `depth_0`, `depth_1` | 2.5%, 1.5% | 6, 2 |
+| `depth_0`, `depth_1` | 3.9%, 4.4% | 14, 18 |
 | `plain_step_ms` | 0.5% | 2 |
-| `copy_per_round` | 1.1% | 2 |
-| `drafted_per_round` | 3.4% | 11 |
-| `plain_share` | 4.7% | 20 |
+| `copy_per_round` | 1.2% | 2 |
+| `drafted_per_round` | 2.5% | 6 |
+| `plain_share` | 4.8% | 21 |
 
 At those runs a real 3% change passes about half the time; twice the runs
 make it about 80%. Split at random into two arms of the same setup, with
-one declared target, these panels gave a false `KEEP` in 1% of
+one declared target, the r1 panels gave a false `KEEP` in 1% of
 comparisons at 2 v 2 and 3 v 3, a false `REJECT` in 1% and 5-12%, and
-`CONFIRM` in 12-15% and 18-23%. A mechanism target such as
+`CONFIRM` in 12-15% and 18-23%. The two `minimal` setups, split every
+3 v 3 way with each low-effort tok/s metric as the target (160
+comparisons a setup, on the rows the noise came from), gave a false
+`KEEP` in 1-2%, a false `REJECT` in 1% and `CONFIRM` in 9%. With r5's
+noise alone, the 26.12.2 build's splits gave a false `REJECT` in 9% and
+`CONFIRM` in 40%. A mechanism target such as
 `plain_step_ms` resolves a kernel change at 2 runs an arm where tok/s
 cannot.
 
@@ -230,8 +240,9 @@ line is the verdict.
 `bench.py plan EFFECT [WORKLOAD...]` prints the runs an arm that resolve
 EFFECT for each workload or metric, and the window's length in full panels.
 `bench.py noise ROW...` prints each metric's noise across rows of one
-setup: the source of `NOISE`'s tok/s rows in `bench.py`, which
-`test_bench.py` checks against the ledgers when `BENCH_EVIDENCE` is set.
+setup: the source of `NOISE`'s rows in `bench.py` (the larger of two
+setups' for the metrics `minimal` moves), which `test_bench.py` checks
+against the ledgers when `BENCH_EVIDENCE` is set.
 
 Until the client workloads exist, test a change to client behaviour by hand.
 Work on a real task in one OpenCode or pi session past 64K tokens of context.

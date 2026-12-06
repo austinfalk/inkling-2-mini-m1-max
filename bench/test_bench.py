@@ -694,14 +694,14 @@ class KeepRule(unittest.TestCase):
         return next(l for l in b.keep_rule(ctrl, cand)[0] if l.startswith(metric + " "))
 
     def test_gain_on_both(self):
-        """h100 beat every control on both: each interval lies above 1, at 2.0% and 1.6% MDE. Only a declared
-        target's gain counts."""
+        """h100 beat every control on both. t1's interval lies above 1 at its 1.6% MDE; greedy's 2.6% stays inside
+        its 3.3% MDE at 2 v 3. Only a declared target's gain counts."""
         both = ["greedy_med", "t1_med"]
-        self.assertEqual(self.verdicts(self.CTRL, self.H100, both), ({"greedy_med": "GAIN", "t1_med": "GAIN"}, "KEEP"))
+        self.assertEqual(self.verdicts(self.CTRL, self.H100, both), ({"greedy_med": "-", "t1_med": "GAIN"}, "KEEP"))
         lines, verdict = b.keep_rule(self.CTRL, self.H100)
         self.assertEqual(verdict, "NEUTRAL")
         self.assertIn("no targets declared: no gain can count", lines)
-        self.assertTrue(lines[0].endswith("(not a target)"))
+        self.assertTrue(self.line(self.CTRL, self.H100, "t1_med").endswith("(not a target)"))
 
     def test_loss_over_the_bar(self):
         """h090's sampled decode lost 3.9% of the median, over max(3%, its 1.6% MDE), and its interval reached
@@ -714,7 +714,7 @@ class KeepRule(unittest.TestCase):
 
     def test_trade(self):
         """A 5.1% loss passes 1.5 bars, so it counts on a metric that is not a target."""
-        cand = [row("x", greedy_med=54.4, t1_med=49.0), row("x", greedy_med=54.6, t1_med=49.5)]
+        cand = [row("x", greedy_med=55.6, t1_med=49.0), row("x", greedy_med=55.8, t1_med=49.5)]
         self.assertEqual(self.verdicts(self.CTRL, cand, ["greedy_med"])[1], "TRADE")
 
     def test_two_weak_losses_count(self):
@@ -754,7 +754,7 @@ class KeepRule(unittest.TestCase):
     def test_one_run_an_arm_decides_nothing(self):
         lines, verdict = b.keep_rule(self.CTRL, self.H100[:1], ["greedy_med"])
         self.assertTrue(all("too few runs" in l for l in lines))
-        self.assertIn("MDE 2.5% at 1 v 3; 3% needs 2 an arm", lines[0])
+        self.assertIn("MDE 4.2% at 1 v 3; 3% needs 3 an arm", lines[0])
         self.assertEqual(verdict, "NEUTRAL")
 
     def test_thinkdef_gain_at_two_runs_is_neutral(self):
@@ -841,7 +841,7 @@ class KeepRule(unittest.TestCase):
             self.assertIn("targets: t1_med", r.stdout)
             self.assertTrue(r.stdout.rstrip().endswith("VERDICT REJECT"), r.stdout)
             r = run_compare(ledger, "--effect", "1%", "1", "3", "vs", "h090")
-            self.assertIn("1% needs 10 an arm", r.stdout)
+            self.assertIn("1% needs 26 an arm", r.stdout)
             (Path(t) / "seedcheck-control.jsonl").write_text(
                 json.dumps({"gate": "seedcheck", "seed": 1234, "sha256": "x"}) + "\n" +
                 json.dumps({"gate": "seedcheck", "name": "control", "t": "2026-11-30 10:00:00", "verdict": "honoured"}) + "\n")
@@ -874,9 +874,9 @@ class KeepRule(unittest.TestCase):
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         need = {l.split()[0]: int(l.split()[2]) for l in r.stdout.splitlines()[1:-1]}
-        self.assertEqual(need, {"thinkdef_med": 8, "thinkdef_tot": 7, "edit_chars_med": 6})
+        self.assertEqual(need, {"thinkdef_med": 8, "thinkdef_tot": 7, "edit_chars_med": 2})
         self.assertIn("8 runs an arm", r.stdout)
-        self.assertEqual(b.runs_for("greedy_med", 0.03), b.MIN_RUNS)
+        self.assertEqual(b.runs_for("t1_med", 0.03), b.MIN_RUNS)
 
     def test_noise_of(self):
         rows_ = [row("c", greedy_med=v) for v in (52.0, 53.0, 54.0)]
@@ -901,14 +901,23 @@ class KeepRule(unittest.TestCase):
                          (Path(os.environ.get("BENCH_EVIDENCE", "/")).parent / "ledger.jsonl").exists(),
                          "set BENCH_EVIDENCE to ledger B's folder, beside ledger A")
     def test_noise_from_the_ledgers(self):
-        """NOISE's tok/s rows are noise_of() over the 14 admitted r1 panels it cites."""
+        """NOISE is noise_of() over the rows it cites: AT_PANEL_EFFORT metrics the larger of r5's and v26122i's six
+        panels at PANEL_EFFORT, the other tok/s rows the 14 admitted r1 panels."""
         ev = Path(os.environ["BENCH_EVIDENCE"])
         pick = lambda path, ns: [json.loads(l) for i, l in enumerate(path.read_text().splitlines(), 1) if i in ns]
         rows_ = pick(ev.parent / "ledger.jsonl", {74, 75, 77, 79}) + \
             pick(ev / "ledger.jsonl", {12, 15, 17, 19, 21, 23, 24, 26, 27, 29})
-        self.assertFalse(any(b.void(r) for r in rows_))
-        got = {m: cv for m, (cv, n) in b.noise_of(rows_).items()}
-        self.assertEqual(got, {m: v for m, v in b.NOISE.items() if m not in b.MECHANISM})
+        r5 = pick(ev.parent / "ledger.jsonl", {204, 205, 209, 213, 214, 218})
+        v26122i = pick(ev.parent / "ledger.jsonl", {202, 206, 210, 212, 216, 217})
+        for rows in (rows_, r5, v26122i):
+            self.assertFalse(any(b.void(r) for r in rows))
+        for name, rows in (("r5", r5), ("v26122i", v26122i)):
+            self.assertEqual({r["name"] for r in rows}, {name})
+            self.assertEqual({r.get("panel_effort") for r in rows}, {b.PANEL_EFFORT})
+        got = {m: cv for m, (cv, n) in b.noise_of(rows_).items() if m not in b.AT_PANEL_EFFORT}
+        low = [b.noise_of(r5), b.noise_of(v26122i)]
+        got.update({m: max(s[m][0] for s in low) for m in b.AT_PANEL_EFFORT})
+        self.assertEqual(got, {m: v for m, v in b.NOISE.items() if m not in ("plain_step_ms",)})
 
 
 if __name__ == "__main__":
