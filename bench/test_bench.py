@@ -193,6 +193,8 @@ class Steps(unittest.TestCase):
         self.assertFalse(ok("odd:good.json:x"))
         self.assertFalse(ok("gates:good.json:extra"))
         self.assertFalse(ok("gates:typo.json"))
+        self.assertTrue(ok("instrument:good.json") and ok("instrument:good.json:128"))
+        self.assertFalse(ok("instrument:good.json:256"))  # at the echo prefill's cap: it would measure nothing
 
     def test_check_command(self):
         """`bench.py check` prints the resolved steps, or fails with every problem and prints none."""
@@ -963,8 +965,8 @@ class KeepRule(unittest.TestCase):
             self.assertIn("t1_med", r.stdout)  # the lines still print, for reading
             r = run_compare(ledger, "1", "2", "3", "vs", "h090").stdout
             self.assertRegex(r, r"VERDICT CONFIRM")
-            self.assertIn("instrument 26.11.4 (2026-12-07 10:00:00): A/A KLD 0.0000 short, 0.0000 long; band (prefill "
-                          "chunk 128 alone changed) KLD 0.0040 short, 0.0040 long; greedy 6/6 prompts repeat over 2 "
+            self.assertIn("instrument 26.11.4 (2026-12-07 10:00:00): A/A KLD 0.00e+00 short, 0.00e+00 long; band (prefill "
+                          "chunk 128 alone changed) KLD 4.00e-03 short, 4.00e-03 long; greedy 6/6 prompts repeat over 2 "
                           "runs (reported, not gated)", r)
 
     def kld_dir(self, t):
@@ -995,6 +997,7 @@ class KeepRule(unittest.TestCase):
             for c in CAPS["a"].values():
                 (out / c).write_text(json.dumps(capture([0.5])))
             for bad in ({}, INSTRUMENT("26.12.1"), {**INSTRUMENT("26.12.2"), "ppl": {}},  # another engine, no ppl
+                        {**INSTRUMENT("26.12.2"), "greedy_repeat": {"prompts": 6}},  # what instrument_line reads
                         INSTRUMENT("26.12.2", band=BOTH(0.0)),  # a band of 0 measured nothing
                         INSTRUMENT("26.12.2", captures={"a": {"short": "gone", "long": "gone"}})):
                 (out / "instrument" / "26.12.2.json").write_text(json.dumps(bad))
@@ -1021,22 +1024,20 @@ class KeepRule(unittest.TestCase):
                 return buf.getvalue()
             r = cand([0.5, 0.51])
             self.assertIn("instrument 26.12.2 (2026-12-07 10:00:00): A/A KLD", r)
-            self.assertRegex(r, r"short: movement KLD 0\.0001, band 0\.0040; perplexity 2\.014 to 2\.014 \(\+0\.00%\), "
-                                r"band 0\.50%")
+            self.assertRegex(r, r"short: movement KLD 1\.00e-04, band 4\.00e-03; perplexity 2\.0138 to 2\.0138 \(\+0\.0000%\), "
+                                r"band 0\.5000%")
             self.assertTrue(r.rstrip().endswith("\nPASS-band"), r)
             self.assertTrue(cand([0.5, 0.7]).rstrip().endswith(
-                "TRADE: movement 0.0436 over band 0.0040 (short); the user decides"))
+                "TRADE: movement 4.36e-02 over band 4.00e-03 (short); the user decides"))
             self.assertTrue(cand([0.5, 0.5], lp=-0.8).rstrip().endswith(
-                "TRADE: perplexity +10.52% over band 0.50% (short); the user decides"))
+                "TRADE: perplexity +10.5171% over band 0.5000% (short); the user decides"))
             self.assertTrue(cand([0.5, 0.5], lp=-0.6).rstrip().endswith("PASS-band"))  # better perplexity
             self.assertNotIn("loss", cand([0.5, 0.7]).lower())
             self.assertIn("no instrument check for 26.11.4", self.kldcompare("x", "26.11.4"))  # an upgrade's old build
             for part in b.PARTS:  # another tokenizer, or another corpus
                 (out / "kld" / f"x.{part}.json").write_text(json.dumps(capture([0.5, 0.5]) | {"docs": [
                     {**capture([0.5, 0.5])["docs"][0], "tokens": ["s", "u", "t"]}]}))
-            with self.assertRaises(SystemExit) as e:
-                self.kldcompare("x")
-            self.assertIn("do not score the same text in the same tokens", str(e.exception))
+            self.assertIn("do not score the same text in the same tokens", self.kldcompare("x"))
 
     def instrument_fakes(self, ps):
         booted, asked = [], iter(range(100))

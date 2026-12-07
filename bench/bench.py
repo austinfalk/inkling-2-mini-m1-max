@@ -241,6 +241,8 @@ def check_step(step, dirs):
         errs.append(f"{step}: grow takes grow:CONFIG:TARGET[:restart], TARGET in tokens such as 720000 or 720k")
     elif cmd in ("odd", "instrument") and not (extra == [] or (len(extra) == 1 and extra[0].isdigit() and int(extra[0]) > 0)):
         errs.append(f"{step}: {cmd} takes {cmd}:CONFIG[:{'N' if cmd == 'odd' else 'CHUNK'}]")
+    elif cmd == "instrument" and extra and int(extra[0]) >= ECHO_CHUNK:
+        errs.append(f"{step}: CHUNK must be under {ECHO_CHUNK}, the width a KLD capture's prefill is capped at")
     elif cmd not in ("grow", "odd", "instrument") and extra:
         errs.append(f"{step}: {cmd} takes no arguments after the config")
     return ":".join([cmd, str(found), *extra]), errs
@@ -1803,6 +1805,8 @@ def instrument_note(engine, folder):
         ok = (r["engine"] == engine and all(isinstance(r[k][f][part], float) for k, f in
                                             (("kld", "aa"), ("kld", "band"), ("ppl", "a"), ("ppl", "chunk"))
                                             for part in PARTS)
+              and isinstance(r["t"], str) and isinstance(r["kld"]["chunk"], int)
+              and all(isinstance(r["greedy_repeat"][k], int) for k in ("identical", "runs"))
               and all(r["kld"]["band"][part] > 0 and (Path(folder) / r["kld"]["captures"]["a"][part]).is_file()
                       for part in PARTS) and r["greedy_repeat"]["prompts"] > 0)
     except (ValueError, KeyError, TypeError):
@@ -1814,8 +1818,8 @@ def instrument_line(out, eng):
     """The instrument check for ENG, as one line: its repeatability and its numerics band."""
     r = json.loads((Path(out) / "instrument" / f"{eng}.json").read_text())
     g, k = r["greedy_repeat"], r["kld"]
-    return (f"instrument {eng} ({r['t']}): A/A KLD {k['aa']['short']:.4f} short, {k['aa']['long']:.4f} long; band "
-            f"(prefill chunk {k['chunk']} alone changed) KLD {k['band']['short']:.4f} short, {k['band']['long']:.4f} "
+    return (f"instrument {eng} ({r['t']}): A/A KLD {k['aa']['short']:.2e} short, {k['aa']['long']:.2e} long; band "
+            f"(prefill chunk {k['chunk']} alone changed) KLD {k['band']['short']:.2e} short, {k['band']['long']:.2e} "
             f"long; greedy {g['identical']}/{g['prompts']} prompts repeat over {g['runs']} runs (reported, not gated)")
 
 
@@ -1828,12 +1832,12 @@ def band_verdict(inst, cand):
         mv, band = kld_mean(a, cand[part])[0], inst["kld"]["band"][part]
         p0, p1 = ppl(a, cand[part])
         pch, pband = p1 / p0 - 1, abs(inst["ppl"]["chunk"][part] - inst["ppl"]["a"][part]) / inst["ppl"]["a"][part]
-        lines.append(f"{part}: movement KLD {mv:.4f}, band {band:.4f}; perplexity {p0:.3f} to {p1:.3f} "
-                     f"({pch:+.2%}), band {pband:.2%}")
+        lines.append(f"{part}: movement KLD {mv:.2e}, band {band:.2e}; perplexity {p0:.4f} to {p1:.4f} "
+                     f"({pch:+.4%}), band {pband:.4%}")
         if mv > band:
-            over.append(f"TRADE: movement {mv:.4f} over band {band:.4f} ({part}); the user decides")
+            over.append(f"TRADE: movement {mv:.2e} over band {band:.2e} ({part}); the user decides")
         elif pch > pband:  # an improvement always passes this half
-            over.append(f"TRADE: perplexity {pch:+.2%} over band {pband:.2%} ({part}); the user decides")
+            over.append(f"TRADE: perplexity {pch:+.4%} over band {pband:.4%} ({part}); the user decides")
     return lines + (over[:1] if over else ["PASS-band"])
 
 
@@ -1856,8 +1860,12 @@ def kld_compare(name, base=None):
     why = instrument_note(base, OUT)
     if why:
         return why
+    try:
+        lines = band_verdict(json.loads((OUT / "instrument" / f"{base}.json").read_text()), packs)
+    except SystemExit as e:  # captures of other text: a window's kld: step goes on
+        return str(e)
     print(instrument_line(OUT, base))
-    print("\n".join(band_verdict(json.loads((OUT / "instrument" / f"{base}.json").read_text()), packs)))
+    print("\n".join(lines))
     return None
 
 
