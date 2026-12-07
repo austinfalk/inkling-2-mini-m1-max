@@ -97,6 +97,23 @@ class Logs(unittest.TestCase):
         self.assertEqual(b.parse_disk_bytes(disks), 17776174972928 + 2916232654848)
         self.assertIsNone(b.parse_disk_bytes(""))
 
+    def test_disturbed(self):
+        quiet = {"ac": True, "video_cpu": 0.0, "backup_cpu": 0.0}
+        self.assertEqual(b.disturbed(quiet, quiet, 12.0, []), set())
+        self.assertEqual(b.disturbed(quiet, quiet, None, []), set())
+        self.assertEqual(b.disturbed(quiet, {**quiet, "ac": False}, 51.0, ["gpuEvent-x.ips"]),
+                         {"ON_BATTERY", "IO_BUSY", "GPU_FAULT"})
+
+    def test_run_scans_gpu_reports_from_its_wall_clock_start(self):
+        """run() asks for reports since its start in epoch seconds, set once: a monotonic clock, as the concurrency
+        timer uses, would match every report the machine ever wrote."""
+        import ast, inspect, textwrap
+        tree = ast.parse(textwrap.dedent(inspect.getsource(b.run)))
+        call = next(n for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "gpu_events_since")
+        sets = [n.value for n in ast.walk(tree) if isinstance(n, ast.Assign)
+                and any(isinstance(t, ast.Name) and t.id == call.args[0].id for t in n.targets)]
+        self.assertEqual([ast.unparse(v) for v in sets], ["time.time()"])
+
     def test_gpu_events_since(self):
         with tempfile.TemporaryDirectory() as t:
             saved, b.GPU_EVENTS = b.GPU_EVENTS, Path(t)

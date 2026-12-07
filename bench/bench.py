@@ -594,7 +594,21 @@ def parse_disk_bytes(s):
 
 
 def disk_bytes():
-    return parse_disk_bytes(sh("ioreg", "-r", "-c", "IOBlockStorageDriver", "-w0"))
+    """Bytes the disks moved since boot, less what was swapped out: swap the server causes is its own cost, which
+    compare must see, not a disturbance to void."""
+    total = parse_disk_bytes(sh("ioreg", "-r", "-c", "IOBlockStorageDriver", "-w0"))
+    try:
+        return total - parse_swapouts(sh("vm_stat")) * 2**20 if total is not None else None
+    except TypeError:  # vm_stat printed nothing
+        return total
+
+
+def disturbed(e0, e1, io_mb_s, gpu_events):
+    """The void flags a run's surroundings earn: power, video encoding, a backup, disk traffic, a GPU fault."""
+    return ({"ON_BATTERY"} if not e1["ac"] else set()) | \
+        ({"VIDEO_ENCODING"} if max(e0["video_cpu"], e1["video_cpu"]) > 5 else set()) | \
+        ({"BACKUP_RUNNING"} if max(e0["backup_cpu"], e1["backup_cpu"]) > 20 else set()) | \
+        ({"IO_BUSY"} if (io_mb_s or 0) > IO_BUSY_MB_S else set()) | ({"GPU_FAULT"} if gpu_events else set())
 
 
 def gpu_events_since(t0):
@@ -837,7 +851,7 @@ def run(cfg, scored=True):
     e0 = env_state()
     if not e0["ac"]:
         sys.exit("on battery; refusing")
-    t0 = time.time()
+    started = time.time()  # wall clock, for report times: the concurrency timer below reuses t0
     res = {"name": name, "cfg": {k: cfg[k] for k in cfg if k not in ("env_all",)}, "t": time.strftime("%F %T"),
            "env0": e0, "flags": [], "prov": provenance(cfg), "window": os.environ.get("BENCH_WINDOW"), "panel_effort": PANEL_EFFORT}
     with Sampler(cfg.get("sampler", True)) as mem:
@@ -941,18 +955,8 @@ def run(cfg, scored=True):
         stop()
     res["mem_peak"] = mem.result()
     res["env1"] = env_state()
-    if not res["env1"]["ac"]:
-        res["flags"].append("ON_BATTERY")
-    if max(e0["video_cpu"], res["env1"]["video_cpu"]) > 5:
-        res["flags"].append("VIDEO_ENCODING")
-    if max(e0["backup_cpu"], res["env1"]["backup_cpu"]) > 20:
-        res["flags"].append("BACKUP_RUNNING")
-    if (res["io_mb_s"] or 0) > IO_BUSY_MB_S:
-        res["flags"].append("IO_BUSY")
-    res["gpu_events"] = gpu_events_since(t0)
-    if res["gpu_events"]:
-        res["flags"].append("GPU_FAULT")
-    res["flags"] = sorted(set(res["flags"]))
+    res["gpu_events"] = gpu_events_since(started)
+    res["flags"] = sorted(set(res["flags"]) | disturbed(e0, res["env1"], res["io_mb_s"], res["gpu_events"]))
     if scored:
         with open(LEDGER, "a") as f:
             f.write(json.dumps(res) + "\n")
