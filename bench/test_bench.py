@@ -92,6 +92,24 @@ class Logs(unittest.TestCase):
         self.assertEqual(b.parse_footprint("mlx-serve [1]: 64-bit    Footprint: 17 GB (16384 bytes per page)"), 17.0)
         self.assertEqual(b.parse_ioreg('"Alloc system memory"=28035940352,"In use system memory"=24794710016'), 23.09)
         self.assertIsNone(b.parse_ioreg(""))
+        disks = ('"Statistics" = {"Operations (Write)"=0,"Bytes (Read)"=0,"Bytes (Write)"=0}\n'
+                 '"Statistics" = {"Bytes (Read)"=17776174972928,"Errors (Write)"=0,"Bytes (Write)"=2916232654848}\n')
+        self.assertEqual(b.parse_disk_bytes(disks), 17776174972928 + 2916232654848)
+        self.assertIsNone(b.parse_disk_bytes(""))
+
+    def test_gpu_events_since(self):
+        with tempfile.TemporaryDirectory() as t:
+            saved, b.GPU_EVENTS = b.GPU_EVENTS, Path(t)
+            try:
+                for name, age in (("gpuEvent-a-old.ips", 600), ("gpuEvent-b-new.ips", 0), ("other-new.ips", 0)):
+                    p = Path(t) / name
+                    p.write_text("{}")
+                    os.utime(p, (time.time() - age,) * 2)
+                self.assertEqual(b.gpu_events_since(time.time() - 60), ["gpuEvent-b-new.ips"])
+                b.GPU_EVENTS = Path(t) / "absent"
+                self.assertEqual(b.gpu_events_since(0), [])
+            finally:
+                b.GPU_EVENTS = saved
 
     @unittest.skipUnless(os.environ.get("BENCH_EVIDENCE"), "set BENCH_EVIDENCE to a window's folder")
     def test_saved_logs(self):
@@ -866,6 +884,7 @@ class KeepRule(unittest.TestCase):
         self.assertIsNone(b.void(row("c")))
         self.assertIn("BACKUP_RUNNING", b.void(row("c", flags=["BACKUP_RUNNING", "LOOP:edit"])))
         self.assertIn("load 11.8", b.void(row("final-think", load=11.8)))
+        self.assertEqual(b.void(row("c", flags=["IO_BUSY", "GPU_FAULT"])), "GPU_FAULT, IO_BUSY")
 
     def test_compare_command(self):
         with tempfile.TemporaryDirectory() as t:

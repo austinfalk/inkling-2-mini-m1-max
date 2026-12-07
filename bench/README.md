@@ -79,9 +79,13 @@ The run also records:
   `config.json`, the harness commit and whether tracked files differ from it;
 - `env0` and `env1`: power, the full `pmset -g therm`, the load average, and
   video encoder and Time Machine use;
+- `io_mb_s`: what the disks read and wrote, in MB/s, from the warm-up's
+  answer to the last request, and `gpu_events`: the `gpuEvent-*.ips`
+  reports macOS wrote to `/Library/Logs/DiagnosticReports` during the run;
 - flags: `LOOP:`, `EMPTY:`, `BAD:` and `ODD:` (an out-of-script character)
-  for a workload's output, `VIDEO_ENCODING`, `BACKUP_RUNNING` and
-  `ON_BATTERY`.
+  for a workload's output, `VIDEO_ENCODING`, `BACKUP_RUNNING`,
+  `ON_BATTERY`, `IO_BUSY` (`io_mb_s` over 50) and `GPU_FAULT` (a GPU event
+  report). The last five void the row: `compare` and `noise` leave it out.
 
 A step refuses to start on battery, or while the load average stays over 4
 for 10 minutes. A server whose log shows no `[inkling2-dflash2] loaded` line,
@@ -285,7 +289,7 @@ do it when you plan the window), or *(not yet)*.
 | Score each workload as the median of its prompts, and as total tokens over total time | done |
 | Warm up with one unscored full panel. The first scored run reads prompts slower in 9 of 10 windows | done: `window.sh` puts `warm:` of the first speed run's config first, unless a step already warms |
 | Alternate the current setup and the candidate (A B A B), with the runs an arm from `bench.py plan EFFECT WORKLOAD...` | by hand |
-| Apply the keep rule above, leaving out a run flagged `BACKUP_RUNNING`, `VIDEO_ENCODING` or `ON_BATTERY`, or started over the load bound | done: `bench.py compare` |
+| Apply the keep rule above, leaving out a run flagged `BACKUP_RUNNING`, `VIDEO_ENCODING`, `ON_BATTERY`, `IO_BUSY` or `GPU_FAULT`, or started over the load bound | done: `bench.py compare` |
 | A verdict on every gate row, and a `PASS` or `FAIL` line for each gate | done |
 | The edit check takes exactly one code block equal to the expected file | done |
 | A direct count of random tokens: `odd:` and the `ODD:` flag | done |
