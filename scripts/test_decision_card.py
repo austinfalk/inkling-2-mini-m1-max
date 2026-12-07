@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""Tests for scripts/check-tradeoffs.sh and scripts/decision-card.sh, on PR bodies given on stdin."""
+
+import subprocess
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+
+
+def sh(script, body, *args):
+    return subprocess.run(["sh", str(HERE / script), *args], input=body, capture_output=True, text=True)
+
+
+BODY = """## Why
+The window was noisy; the floor is not measured yet.
+
+## Tradeoffs
+- Costs 2% on c4 (inferred from one panel).
+
+## Verification
+- `sh scripts/check.sh origin/main` passes.
+- Pending: the gates on this tree, queued for the next window.
+"""
+REPEATED = BODY.replace("panel).", "panel).\n- Pending: the gates on this tree, queued for the next window.")
+
+
+class Tradeoffs(unittest.TestCase):
+    def test_empty_or_missing_tradeoffs_fail(self):
+        self.assertIn("no \"## Tradeoffs\"", sh("check-tradeoffs.sh", "## Why\nx\n").stdout)
+        r = sh("check-tradeoffs.sh", "## Tradeoffs\n<!-- template -->\n\n## Verification\n- ok\n")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("is empty", r.stdout)
+
+    def test_pending_item_not_in_tradeoffs_fails(self):
+        r = sh("check-tradeoffs.sh", BODY)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("pending verification item: the gates on this tree, queued for the next window.", r.stdout)
+
+    def test_pending_item_repeated_passes(self):
+        r = sh("check-tradeoffs.sh", REPEATED)
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("pending items included", r.stdout)
+
+    def test_repeat_may_wrap_and_bold_differently(self):
+        body = ("## Tradeoffs\n- **Pending** the gates on this tree,\n  queued for the next window.\n\n"
+                "## Verification\n- **Pending:** the gates on this\n  tree, queued for the next window.\n- passes\n")
+        self.assertEqual(sh("check-tradeoffs.sh", body).returncode, 0)
+
+    def test_pending_elsewhere_is_not_an_item(self):
+        """Only a Verification item that opens with Pending must be repeated."""
+        body = "## Tradeoffs\nNone\n\n## Verification\n- The KLD run is pending review elsewhere.\n## Why\n- Pending: x\n"
+        self.assertEqual(sh("check-tradeoffs.sh", body).returncode, 0)
+
+    def test_crlf(self):
+        self.assertEqual(sh("check-tradeoffs.sh", REPEATED.replace("\n", "\r\n")).returncode, 0)
+
+
+class DecisionCard(unittest.TestCase):
+    def test_card(self):
+        r = sh("decision-card.sh", BODY, "-")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout, "## Tradeoffs\n- Costs 2% on c4 (inferred from one panel).\n\n\n## Caveats\n"
+                         "The window was noisy; the floor is not measured yet.\n"
+                         "- Costs 2% on c4 (inferred from one panel).\n"
+                         "- Pending: the gates on this tree, queued for the next window.\n")
+
+    def test_card_without_either(self):
+        self.assertEqual(sh("decision-card.sh", "## Why\nx\n", "-").stdout,
+                         "(no \"## Tradeoffs\" section)\n\n## Caveats\n(none)\n")
+
+
+if __name__ == "__main__":
+    unittest.main()
