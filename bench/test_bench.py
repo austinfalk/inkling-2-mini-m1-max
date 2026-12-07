@@ -9,7 +9,7 @@ edit check, the nonce and the growth corpus. No server, no GPU, standard library
 With BENCH_EVIDENCE set to a folder holding a window's saved logs/ and gates-*.jsonl, it also checks the parsers
 against those files.
 """
-import json, os, re, statistics, subprocess, sys, tempfile, time, unittest, warnings
+import json, math, os, re, statistics, subprocess, sys, tempfile, time, unittest, warnings
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -679,11 +679,17 @@ def mech_row(name, plain, **kw):
     return {**row(name, **kw), "server": {"plain_step_ms": plain, "spec": {"drafted_per_round": 2.57}}}
 
 
+INSTRUMENT = lambda e: {"engine": e, "kld": {"spread": {"short": 1e-6, "long": 2e-6}}, "greedy_repeat": {"prompts": 6}}
+
+
 def run_compare(ledger, *args, instrumented=("26.11.4", "26.12.1")):
-    """compare on a test ledger, with an instrument check beside it for each engine in instrumented."""
-    for e in instrumented:
-        (Path(ledger).parent / "instrument").mkdir(exist_ok=True)
-        (Path(ledger).parent / "instrument" / f"{e}.json").write_text("{}")
+    """compare on a ledger, with an instrument check beside it for each engine in instrumented, when the ledger is
+    a test's own, in a temporary folder: never in a real results folder."""
+    folder = Path(ledger).resolve().parent
+    if folder.is_relative_to(Path(tempfile.gettempdir()).resolve()):
+        for e in instrumented:
+            (folder / "instrument").mkdir(exist_ok=True)
+            (folder / "instrument" / f"{e}.json").write_text(json.dumps(INSTRUMENT(e)))
     return subprocess.run([sys.executable, str(HERE / "bench.py"), "compare", "--ledger", str(ledger), *args],
                           capture_output=True, text=True)
 
@@ -961,11 +967,36 @@ class KeepRule(unittest.TestCase):
                 (b.OUT / "kld" / "x.engine").write_text("26.12.2\n")
                 self.assertIn("NO VERDICT: no instrument check for engine 26.12.2", kldcompare())
                 (b.OUT / "instrument").mkdir()
-                (b.OUT / "instrument" / "26.12.2.json").write_text(
-                    json.dumps({"kld": {"floor": {"short": 0.0021, "long": 0.0034}}}))
-                self.assertIn("instrument floor for 26.12.2: short 0.0021, long 0.0034", kldcompare())
+                (b.OUT / "instrument" / "26.12.2.json").write_text("{}")
+                self.assertIn("NO VERDICT: instrument check for engine 26.12.2 is incomplete", kldcompare())
+                (b.OUT / "instrument" / "26.12.2.json").write_text(json.dumps(INSTRUMENT("26.12.1")))
+                self.assertIn("is incomplete", kldcompare())  # a file that names another engine
+                (b.OUT / "instrument" / "26.12.2.json").write_text(json.dumps(INSTRUMENT("26.12.2")))
+                self.assertIn("instrument spread for 26.12.2: short 1.00e-06, long 2.00e-06", kldcompare())
             finally:
                 b.OUT, b.SRC = saved
+
+    def test_kld_mean_at_full_precision(self):
+        """Two captures that differ at one position in 1e-6 read as such, not as upstream's printed 0.0000."""
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            saved, b.SRC = b.SRC, d / "src"
+            (b.SRC / "tests").mkdir(parents=True)
+            # upstream's kl(), as in tests/inkling2_kld.py: KL(ref || cand) over two top-K dicts
+            (b.SRC / "tests" / "inkling2_kld.py").write_text(
+                "import math\ndef kl(ref, cand):\n    if not ref or not cand:\n        return None\n"
+                "    p = {k: math.exp(v) for k, v in ref.items()}\n    q = {k: math.exp(cand[k]) for k in ref}\n"
+                "    return sum(p[k] * math.log(p[k] / q[k]) for k in p)\n")
+            top = lambda p: {"x": math.log(p), "y": math.log(1 - p)}
+            doc = lambda ps: {"docs": [{"tokens": ["s"] + ["t"] * len(ps), "top": [{}] + [top(p) for p in ps]}]}
+            (d / "a.json").write_text(json.dumps(doc([0.5, 0.5, 0.5])))
+            (d / "b.json").write_text(json.dumps(doc([0.5, 0.5, 0.501])))
+            try:
+                mean, n = b.kld_mean(d / "a.json", d / "b.json")
+            finally:
+                b.SRC = saved
+            self.assertEqual(n, 1)
+            self.assertTrue(0 < mean < 1e-5, mean)
 
     def test_engine_of(self):
         with tempfile.TemporaryDirectory() as t:

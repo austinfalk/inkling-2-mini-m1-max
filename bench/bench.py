@@ -1754,18 +1754,32 @@ def kld_collect(out, extra):
 
 
 def kld_mean(ref, pack):
-    """Upstream's compare of two captures: its printout, and its mean KLD."""
-    out = subprocess.run([sys.executable, "-I", str(SRC / "tests" / "inkling2_kld.py"), "compare", str(ref), str(pack)],
-                         capture_output=True, text=True, check=True).stdout
-    return out, float(re.search(r"^mean KLD ([\d.]+)", out, re.M)[1])
+    """The mean of upstream's per-position KL(ref || pack) over every position it scores, at full precision (its
+    printout rounds to 4 decimals, and two builds of this study can differ at 1e-6), and how many positions are
+    not 0."""
+    kl = runpy.run_path(str(SRC / "tests" / "inkling2_kld.py"))["kl"]
+    a, b = json.loads(Path(ref).read_text()), json.loads(Path(pack).read_text())
+    ks = [k for da, db in zip(a["docs"], b["docs"]) for i in range(1, len(da["tokens"]))
+          for k in [kl(da["top"][i], db["top"][i])] if k is not None]
+    return statistics.fmean(ks), sum(k > 0 for k in ks)
+
+
+INSTRUMENT_KEYS = ("engine", "kld", "greedy_repeat")
 
 
 def instrument_note(engine, folder):
-    """Why no verdict can be given on an engine: no A/A instrument check in folder/instrument, or None."""
-    if not (Path(folder) / "instrument" / f"{engine}.json").exists():
-        return (f"no instrument check for engine {engine or 'unknown'}: run instrument:CONFIG on a build of it in a "
-                f"window (bench/README.md, \"The instrument check\")")
-    return None
+    """Why no verdict can be given on an engine: no complete A/A instrument check of it in folder/instrument."""
+    p = Path(folder) / "instrument" / f"{engine}.json"
+    how = f"run instrument:CONFIG on a build of it in a window (bench/README.md, \"The instrument check\")"
+    if not engine or not p.exists():
+        return f"no instrument check for engine {engine or 'unknown'}: {how}"
+    try:
+        r = json.loads(p.read_text())
+        ok = r["engine"] == engine and all(isinstance(r["kld"]["spread"][part], float) for part in ("short", "long")) \
+            and r["greedy_repeat"]["prompts"] > 0
+    except (ValueError, KeyError, TypeError):
+        ok = False
+    return None if ok else f"instrument check for engine {engine} is incomplete ({p}): {how}"
 
 
 def kld_compare(name):
@@ -1781,55 +1795,62 @@ def kld_compare(name):
     if why:
         print(f"NO VERDICT: {why}")
         return
-    floor = json.loads((OUT / "instrument" / f"{engine}.json").read_text())["kld"]["floor"]
-    print(f"instrument floor for {engine}: " + ", ".join(f"{p} {floor[p]:.4f}" for p in ("short", "long")) +
-          " (the KLD between two boots of one build: a change within it is not resolved)")
+    spread = json.loads((OUT / "instrument" / f"{engine}.json").read_text())["kld"]["spread"]
+    print(f"instrument spread for {engine}: " + ", ".join(f"{p} {spread[p]:.2e}" for p in ("short", "long")) +
+          " (how far two boots of one build read apart in mean KLD against the release: a change within it is "
+          "not resolved)")
 
 
 def kld(cfg):
     (OUT / "kld").mkdir(parents=True, exist_ok=True)
-    (OUT / "kld" / f"{cfg['name']}.engine").write_text(f"{engine_of(cfg['argv'][0])}\n")
     serve(cfg)
     try:
         kld_collect(OUT / "kld" / f"{cfg['name']}.short.json", [])
         kld_collect(OUT / "kld" / f"{cfg['name']}.long.json", KLD_LONG)
     finally:
         stop()
+    engine = engine_of(cfg["argv"][0])
+    label = OUT / "kld" / f"{cfg['name']}.engine"
+    if engine:  # after the captures, so a failed step leaves no old capture under a new engine
+        label.write_text(engine + "\n")
+    else:
+        label.unlink(missing_ok=True)
     kld_compare(cfg["name"])
 
 
 def instrument(cfg):
-    """The A/A check of the instrument on one build: two KLD captures, each from its own boot, scored against the
-    release and against each other, and the greedy prompts asked twice in the second boot. Writes
-    instrument/ENGINE.json, without which compare and kldcompare give no verdict on that engine."""
+    """The A/A check of the instrument on one build, from two boots of it: a KLD capture in each, scored against the
+    release (their spread) and against each other (the floor), and the greedy prompts asked once in each, answers
+    compared across the boots. Writes instrument/ENGINE.json, without which compare and kldcompare give no verdict
+    on that engine."""
     engine = engine_of(cfg["argv"][0])
     if not engine:
         sys.exit(f"{cfg['argv'][0]}: no mlx-serve release found in the binary")
+    refs = {part: OUT / "kld" / f"release.{part}.json" for part in ("short", "long")}
+    for ref in refs.values():  # before the GPU work, not after it
+        if not ref.exists():
+            sys.exit(f"no reference: run `bench.py kldref` first ({ref})")
     d = OUT / "instrument"
     d.mkdir(parents=True, exist_ok=True)
-    caps, repeat = {}, []
+    caps, greedy = {}, {}
     for arm in ("a", "b"):
         serve(cfg)
         try:
             for part, extra in (("short", []), ("long", KLD_LONG)):
                 caps[arm, part] = d / f"{cfg['name']}.{arm}.{part}.json"
                 kld_collect(caps[arm, part], extra)
-            if arm == "b":
-                for q in GREEDY:
-                    texts = [chat([{"role": "user", "content": q}], 384, temperature=0, effort=PANEL_EFFORT)
-                             for _ in range(2)]
-                    repeat.append(texts[0]["text"] + texts[0]["reasoning"] == texts[1]["text"] + texts[1]["reasoning"])
+            greedy[arm] = [chat([{"role": "user", "content": q}], 384, temperature=0, effort=PANEL_EFFORT)
+                           for q in GREEDY]
         finally:
             stop()
-    res = {"engine": engine, "name": cfg["name"], "t": time.strftime("%F %T"), "prov": provenance(cfg), "kld": {},
-           "greedy_repeat": {"prompts": len(repeat), "identical": sum(repeat)}}
-    for part in ("short", "long"):
-        ref = OUT / "kld" / f"release.{part}.json"
-        if not ref.exists():
-            sys.exit(f"no reference: run `bench.py kldref` first ({ref})")
-        res["kld"].setdefault("a", {})[part] = kld_mean(ref, caps["a", part])[1]
-        res["kld"].setdefault("b", {})[part] = kld_mean(ref, caps["b", part])[1]
-        res["kld"].setdefault("floor", {})[part] = kld_mean(caps["a", part], caps["b", part])[1]
+    same = [x["text"] == y["text"] and x["reasoning"] == y["reasoning"] for x, y in zip(greedy["a"], greedy["b"])]
+    res = {"engine": engine, "name": cfg["name"], "pack": Path(flag(cfg, "--model")).name, "t": time.strftime("%F %T"),
+           "prov": provenance(cfg), "kld": {"a": {}, "b": {}, "spread": {}, "floor": {}, "floor_positions": {}},
+           "greedy_repeat": {"prompts": len(same), "identical": sum(same)}}
+    for part, ref in refs.items():
+        a, b = kld_mean(ref, caps["a", part])[0], kld_mean(ref, caps["b", part])[0]
+        res["kld"]["a"][part], res["kld"]["b"][part], res["kld"]["spread"][part] = a, b, abs(a - b)
+        res["kld"]["floor"][part], res["kld"]["floor_positions"][part] = kld_mean(caps["a", part], caps["b", part])
     (d / f"{engine}.json").write_text(json.dumps(res, indent=1) + "\n")
     log("INSTRUMENT", engine, json.dumps({k: res[k] for k in ("kld", "greedy_repeat")}))
 
