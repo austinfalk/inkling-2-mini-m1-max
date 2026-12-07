@@ -71,6 +71,11 @@ class Tradeoffs(unittest.TestCase):
         body = "## Tradeoffs\n### Costs\n- zig build test\n\n## Verification\n### Gates\n- Pending: zig build test\n"
         self.assertEqual(sh("check-tradeoffs.sh", body).returncode, 0)
         self.assertEqual(sh("check-tradeoffs.sh", body.replace("### Costs\n- zig build test", "### Costs\n- costs nothing")).returncode, 1)
+        # a Verification heading at any depth is checked; "### Verification notes" stays inside Tradeoffs
+        deep = "## Tradeoffs\n- costs nothing\n\n#### Verification\n- Pending: zig build test\n"
+        self.assertEqual(sh("check-tradeoffs.sh", deep).returncode, 1)
+        notes = "## Tradeoffs\n### Verification notes\n- zig build test\n\n## Verification\n- Pending: zig build test\n"
+        self.assertEqual(sh("check-tradeoffs.sh", notes).returncode, 0)
 
     def test_wrapped_lines_and_blank_lines(self):
         """A wrapped line that starts with pending is no item; a blank line before an item's sub-bullets keeps them."""
