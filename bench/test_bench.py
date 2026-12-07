@@ -9,7 +9,7 @@ edit check, the nonce and the growth corpus. No server, no GPU, standard library
 With BENCH_EVIDENCE set to a folder holding a window's saved logs/ and gates-*.jsonl, it also checks the parsers
 against those files.
 """
-import json, math, os, re, statistics, subprocess, sys, tempfile, time, unittest, warnings
+import itertools, json, math, os, re, statistics, subprocess, sys, tempfile, time, unittest, warnings
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -1155,6 +1155,38 @@ class KeepRule(unittest.TestCase):
             self.assertIsNone(b.engine_of(p))  # two releases named: no answer
             self.assertIsNone(b.engine_of(Path(t) / "absent"))
 
+    def test_compare_refuses_different_text(self):
+        """r5 reasons at `none` and a 26.12.1 build does not (#1400): their greedy timings are of different text, so
+        greedy, the concurrency metrics, which send its prompts, and the other metrics the panel effort moves get
+        DIFFERENT TEXT. With greedy's text the same, t1 is judged."""
+        reasons = lambda k: [{"reasoning_chars": k, "n": 384}] * 6
+        ctrl = [{**x, "greedy": reasons(900), "t1": reasons(800)} for x in self.CTRL]
+        new = [{**x, "greedy": reasons(0), "t1": reasons(820), "c2_aggregate": 90.0} for x in self.H090]
+        ctrl = [{**x, "c2_aggregate": 92.0} for x in ctrl]
+        with tempfile.TemporaryDirectory() as t:
+            ledger = Path(t) / "ledger.jsonl"
+            ledger.write_text("".join(json.dumps(r) + "\n" for r in ctrl + new))
+            r = run_compare(ledger, "1", "2", "3", "vs", "h090")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertRegex(r.stdout, r"greedy_med +- +DIFFERENT TEXT: greedy's median reasoning_chars 0 candidate "
+                                       r"vs 900 control, past its 35% bar")
+            self.assertRegex(r.stdout, r"c2_aggregate +- +DIFFERENT TEXT")
+            self.assertRegex(r.stdout, r"t1_med +- +DIFFERENT TEXT: greedy's")  # the panel effort reads differently
+            self.assertIn("VERDICT NONE: all 3 metrics left out, above", r.stdout)  # #91: nothing judged
+            same = [{**x, "greedy": reasons(900)} for x in new]
+            ledger.write_text("".join(json.dumps(x) + "\n" for x in ctrl + same))
+            r = run_compare(ledger, "1", "2", "3", "vs", "h090")
+            self.assertRegex(r.stdout, r"t1_med +LOSS +candidate")
+            self.assertNotIn("not judged", r.stdout)
+
+    def test_text_bar_edges(self):
+        rows_ = lambda k, n=384: [{"thinkdef": [{"reasoning_chars": k, "n": n}]}]
+        self.assertEqual(b.different_text(rows_(1000), rows_(2070)), {})  # 1.07: at the bar, not past it
+        self.assertIn("reasoning_chars 2080", b.different_text(rows_(1000), rows_(2080))["thinkdef"])
+        self.assertIn("median n 300", b.different_text(rows_(1000, 384), rows_(1000, 300))["thinkdef"])
+        self.assertEqual(b.different_text(rows_(0), rows_(0)), {})
+        self.assertEqual(b.different_text([{}], rows_(5)), {})  # a row that did not run the workload decides nothing
+
     def test_plan(self):
         r = subprocess.run([sys.executable, str(HERE / "bench.py"), "plan", "3%", "thinkdef", "edit_chars_med"],
                            capture_output=True, text=True)
@@ -1188,6 +1220,30 @@ class KeepRule(unittest.TestCase):
         # Their binaries are gone and they predate prov.engine, so compare cannot place them in any noise series.
         self.assertRegex(r.stdout, r"thinkdef_med +- +NOISE OUT OF SERIES: f5-ctl: engine unknown")
         self.assertIn("VERDICT NONE: a build has no instrument check", r.stdout)
+
+    @unittest.skipUnless(os.environ.get("BENCH_EVIDENCE") and
+                         (Path(os.environ.get("BENCH_EVIDENCE", "/")).parent / "ledger.jsonl").exists(),
+                         "set BENCH_EVIDENCE to ledger B's folder, beside ledger A")
+    def test_text_bar_from_the_ledger(self):
+        """TEXT_BAR is the largest split of two 2-run arms of one setup in ledger A's first 219 rows, rounded up."""
+        ev = Path(os.environ["BENCH_EVIDENCE"])
+        rows_ = [json.loads(l) for l in (ev.parent / "ledger.jsonl").read_text().splitlines()[:219]]
+        setups = {}
+        for r in rows_:
+            if not b.void(r):
+                key = (r["name"], r.get("panel_effort", "none"), (r.get("prov") or {}).get("bin_sha256") or r["cfg"]["argv"][0])
+                setups.setdefault(key, []).append(r)
+        got = {w: {f: 0.0 for f in bars} for w, bars in b.TEXT_BAR.items()}
+        for g in (g for g in setups.values() if len(g) >= 4):
+            for one in itertools.combinations(range(len(g)), 2):
+                for two in itertools.combinations([j for j in range(len(g)) if j not in one], 2):
+                    for w, bars in got.items():
+                        for f in bars:
+                            x, y = (b.text_median([g[j] for j in arm], w, f) for arm in (one, two))
+                            if x is not None and y is not None:
+                                bars[f] = max(bars[f], b.text_split(x, y))
+        self.assertEqual({w: {f: math.ceil(v * 100) / 100 for f, v in bars.items()} for w, bars in got.items()},
+                         b.TEXT_BAR)
 
     @unittest.skipUnless(os.environ.get("BENCH_EVIDENCE") and
                          (Path(os.environ.get("BENCH_EVIDENCE", "/")).parent / "ledger.jsonl").exists(),
