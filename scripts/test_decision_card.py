@@ -70,7 +70,7 @@ class Tradeoffs(unittest.TestCase):
     def test_subheadings_stay_in_their_section(self):
         body = "## Tradeoffs\n### Costs\n- zig build test\n\n## Verification\n### Gates\n- Pending: zig build test\n"
         self.assertEqual(sh("check-tradeoffs.sh", body).returncode, 0)
-        self.assertEqual(sh("check-tradeoffs.sh", body.replace("### Costs\n- zig", "### Costs\n- not zig")).returncode, 1)
+        self.assertEqual(sh("check-tradeoffs.sh", body.replace("### Costs\n- zig build test", "### Costs\n- costs nothing")).returncode, 1)
 
     def test_wrapped_lines_and_blank_lines(self):
         """A wrapped line that starts with pending is no item; a blank line before an item's sub-bullets keeps them."""
