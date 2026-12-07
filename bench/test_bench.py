@@ -679,7 +679,21 @@ def mech_row(name, plain, **kw):
     return {**row(name, **kw), "server": {"plain_step_ms": plain, "spec": {"drafted_per_round": 2.57}}}
 
 
-INSTRUMENT = lambda e: {"engine": e, "kld": {"spread": {"short": 1e-6, "long": 2e-6}}, "greedy_repeat": {"prompts": 6}}
+BOTH = lambda v: {"short": v, "long": v}
+INSTRUMENT = lambda e, **kw: {"engine": e, "t": "2026-12-07 10:00:00",
+                              "kld": {"aa": BOTH(0.0), "band": BOTH(0.004), "chunk": 512, **kw},
+                              "ppl": {"a": BOTH(math.exp(0.7)), "chunk": BOTH(math.exp(0.7) * 1.005)}, "greedy_repeat": {"prompts": 6}}
+# upstream's kl(), as in tests/inkling2_kld.py: KL(ref || cand) over two top-K dicts
+KL_PY = ("import math\ndef kl(ref, cand):\n    if not ref or not cand:\n        return None\n"
+         "    p = {k: math.exp(v) for k, v in ref.items()}\n    q = {k: math.exp(cand[k]) for k in ref}\n"
+         "    return sum(p[k] * math.log(p[k] / q[k]) for k in p)\n")
+
+
+def capture(ps, lp=-0.7):
+    """A KLD capture of one document: a two-token top-K at each position, and each token's own logprob."""
+    top = lambda p: {"x": math.log(p), "y": math.log(1 - p)}
+    return {"docs": [{"tokens": ["s"] + ["t"] * len(ps), "top": [{}] + [top(p) for p in ps],
+                      "logprob": [None] + [lp] * len(ps)}]}
 
 
 def run_compare(ledger, *args, instrumented=("26.11.4", "26.12.1")):
@@ -940,61 +954,113 @@ class KeepRule(unittest.TestCase):
             ledger = Path(t) / "ledger.jsonl"
             ledger.write_text("".join(json.dumps(r) + "\n" for r in self.CTRL + self.H090))
             r = run_compare(ledger, "1", "2", "3", "vs", "h090", instrumented=())
-            self.assertIn("no instrument check for engine 26.11.4", r.stdout)
+            self.assertIn("no instrument check for 26.11.4", r.stdout)
             self.assertTrue(r.stdout.rstrip().endswith("VERDICT NONE: no instrument check, so no verdict "
                                                        "(the lines above are for reading only)"), r.stdout)
             self.assertIn("t1_med", r.stdout)  # the lines still print, for reading
             self.assertRegex(run_compare(ledger, "1", "2", "3", "vs", "h090").stdout, r"VERDICT CONFIRM")
 
+    def kld_dir(self, t):
+        d = Path(t)
+        saved = b.OUT, b.SRC
+        b.OUT, b.SRC = d / "out", d / "src"
+        (b.SRC / "tests").mkdir(parents=True)
+        (b.SRC / "tests" / "inkling2_kld.py").write_text(KL_PY)
+        (b.OUT / "kld").mkdir(parents=True)
+        (b.OUT / "instrument").mkdir()
+        self.addCleanup(lambda: setattr(b, "OUT", saved[0]) or setattr(b, "SRC", saved[1]))
+        return b.OUT
+
+    def kldcompare(self, *args):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            b.kld_compare(*args)
+        return out.getvalue()
+
     def test_kldcompare_gives_no_verdict_without_an_instrument_check(self):
-        """kldcompare prints upstream's comparison either way; a verdict line needs the engine's instrument check."""
         with tempfile.TemporaryDirectory() as t:
-            d = Path(t)
-            saved = b.OUT, b.SRC
-            b.OUT, b.SRC = d / "out", d / "src"
-            (b.SRC / "tests").mkdir(parents=True)
-            (b.SRC / "tests" / "inkling2_kld.py").write_text("print('\\nmean KLD 0.0100 +/- 0.0001')\n")
-            (b.OUT / "kld").mkdir(parents=True)
-            for f in ("release.short.json", "release.long.json", "x.short.json", "x.long.json"):
-                (b.OUT / "kld" / f).write_text("{}")
-            try:
-                def kldcompare():
-                    out = io.StringIO()
-                    with contextlib.redirect_stdout(out):
-                        b.kld_compare("x")
-                    return out.getvalue()
-                self.assertIn("NO VERDICT: no instrument check for engine unknown", kldcompare())
-                (b.OUT / "kld" / "x.engine").write_text("26.12.2\n")
-                self.assertIn("NO VERDICT: no instrument check for engine 26.12.2", kldcompare())
-                (b.OUT / "instrument").mkdir()
-                (b.OUT / "instrument" / "26.12.2.json").write_text("{}")
-                self.assertIn("NO VERDICT: instrument check for engine 26.12.2 is incomplete", kldcompare())
-                (b.OUT / "instrument" / "26.12.2.json").write_text(json.dumps(INSTRUMENT("26.12.1")))
-                self.assertIn("is incomplete", kldcompare())  # a file that names another engine
-                (b.OUT / "instrument" / "26.12.2.json").write_text(json.dumps(INSTRUMENT("26.12.2")))
-                self.assertIn("instrument spread for 26.12.2: short 1.00e-06, long 2.00e-06", kldcompare())
-            finally:
-                b.OUT, b.SRC = saved
+            out = self.kld_dir(t)
+            for part in b.PARTS:
+                (out / "kld" / f"x.{part}.json").write_text(json.dumps(capture([0.5])))
+            with self.assertRaises(SystemExit) as e:
+                self.kldcompare("x")
+            self.assertIn("NO VERDICT: no instrument check for engine unknown", str(e.exception))
+            (out / "kld" / "x.engine").write_text("26.12.2\n")
+            with self.assertRaises(SystemExit) as e:
+                self.kldcompare("x")
+            self.assertIn("NO VERDICT: no instrument check for 26.12.2", str(e.exception))
+            for bad in ({}, INSTRUMENT("26.12.1"), {**INSTRUMENT("26.12.2"), "ppl": {}}):  # another engine, no ppl
+                (out / "instrument" / "26.12.2.json").write_text(json.dumps(bad))
+                with self.assertRaises(SystemExit) as e:
+                    self.kldcompare("x")
+                self.assertIn("NO VERDICT: instrument check for 26.12.2 is incomplete", str(e.exception))
+
+    def test_kldcompare_holds_movement_to_the_band(self):
+        """The movement from the build's capture a, in KLD and perplexity, passes within the band and is a TRADE past
+        it; a better perplexity always passes; the reference build is NAME's engine unless one is named."""
+        with tempfile.TemporaryDirectory() as t:
+            out = self.kld_dir(t)
+            a = {}
+            for part in b.PARTS:
+                a[part] = out / "instrument" / f"a.{part}.json"
+                a[part].write_text(json.dumps(capture([0.5, 0.5])))
+            caps = {"a": {p: str(a[p]) for p in b.PARTS}}
+            (out / "instrument" / "26.12.2.json").write_text(json.dumps(INSTRUMENT("26.12.2", captures=caps)))
+            (out / "kld" / "x.engine").write_text("26.12.2\n")
+
+            def cand(ps, lp=-0.7):
+                for part in b.PARTS:
+                    (out / "kld" / f"x.{part}.json").write_text(json.dumps(capture(ps, lp)))
+                return self.kldcompare("x")
+            r = cand([0.5, 0.51])
+            self.assertRegex(r, r"short: movement KLD 0\.0001, band 0\.0040; perplexity 2\.014 to 2\.014 \(\+0\.00%\), "
+                                r"band 0\.50%")
+            self.assertTrue(r.rstrip().endswith("\nPASS-band"), r)
+            self.assertTrue(cand([0.5, 0.7]).rstrip().endswith(
+                "TRADE: movement 0.0436 over band 0.0040 (short); the user decides"))
+            self.assertTrue(cand([0.5, 0.5], lp=-0.8).rstrip().endswith(
+                "TRADE: perplexity +10.52% over band 0.50% (short); the user decides"))
+            self.assertTrue(cand([0.5, 0.5], lp=-0.6).rstrip().endswith("PASS-band"))  # better perplexity
+            self.assertNotIn("loss", cand([0.5, 0.7]).lower())
+            with self.assertRaises(SystemExit) as e:
+                self.kldcompare("x", "26.11.4")  # an upgrade: scored against the old build's file
+            self.assertIn("no instrument check for 26.11.4", str(e.exception))
+
+    def test_instrument_records_the_band(self):
+        """Three boots, a, b and a --prefill-chunk one: aa is a against b, the band a against the chunk boot; greedy
+        repeat is counted and gates nothing."""
+        with tempfile.TemporaryDirectory() as t:
+            out = self.kld_dir(t)
+            booted, asked = [], iter(range(100))
+            ps = {"a": [0.5, 0.5], "b": [0.5, 0.5], "chunk": [0.5, 0.52]}
+            boot = iter(["a", "b", "chunk"])
+            fakes = {"serve": lambda c: booted.append((next(boot), c["argv"])), "stop": lambda: None,
+                     "engine_of": lambda p: "26.12.2", "provenance": lambda c: {"bin_sha256": "f" * 64, "harness": "abc"},
+                     "kld_collect": lambda o, extra: Path(o).write_text(json.dumps(capture(ps[booted[-1][0]]))),
+                     "chat": lambda *a, **k: {"text": "t", "reasoning": str(next(asked)) if booted[-1][0] == "b" and
+                                              len(booted) == 2 and k else "r"}}
+            saved = {k: getattr(b, k) for k in fakes}
+            self.addCleanup(lambda: [setattr(b, k, v) for k, v in saved.items()])
+            for k, v in fakes.items():
+                setattr(b, k, v)
+            b.instrument({"name": "ctl", "argv": ["/bin/mlx-serve", "--prefill-chunk", "8192"]}, 512)
+            self.assertEqual([x[1] for x in booted], [["/bin/mlx-serve", "--prefill-chunk", "8192"]] * 2 +
+                             [["/bin/mlx-serve", "--prefill-chunk", "512"]])
+            r = json.loads((out / "instrument" / "26.12.2.json").read_text())
+            self.assertIsNone(b.instrument_note("26.12.2", out))
+            self.assertEqual(r["kld"]["aa"], {"short": 0.0, "long": 0.0})
+            self.assertTrue(0 < r["kld"]["band"]["short"] < 1e-3)
+            self.assertEqual((r["kld"]["chunk"], r["kld"]["builds_recorded"]), (512, True))
+            self.assertEqual(r["greedy_repeat"]["differ"], list(range(len(b.GREEDY))))
+            self.assertEqual(r["greedy_repeat"]["identical"], 0)
 
     def test_kld_mean_at_full_precision(self):
         """Two captures that differ at one position in 1e-6 read as such, not as upstream's printed 0.0000."""
         with tempfile.TemporaryDirectory() as t:
-            d = Path(t)
-            saved, b.SRC = b.SRC, d / "src"
-            (b.SRC / "tests").mkdir(parents=True)
-            # upstream's kl(), as in tests/inkling2_kld.py: KL(ref || cand) over two top-K dicts
-            (b.SRC / "tests" / "inkling2_kld.py").write_text(
-                "import math\ndef kl(ref, cand):\n    if not ref or not cand:\n        return None\n"
-                "    p = {k: math.exp(v) for k, v in ref.items()}\n    q = {k: math.exp(cand[k]) for k in ref}\n"
-                "    return sum(p[k] * math.log(p[k] / q[k]) for k in p)\n")
-            top = lambda p: {"x": math.log(p), "y": math.log(1 - p)}
-            doc = lambda ps: {"docs": [{"tokens": ["s"] + ["t"] * len(ps), "top": [{}] + [top(p) for p in ps]}]}
-            (d / "a.json").write_text(json.dumps(doc([0.5, 0.5, 0.5])))
-            (d / "b.json").write_text(json.dumps(doc([0.5, 0.5, 0.501])))
-            try:
-                mean, n = b.kld_mean(d / "a.json", d / "b.json")
-            finally:
-                b.SRC = saved
+            d = self.kld_dir(t)
+            (d / "a.json").write_text(json.dumps(capture([0.5, 0.5, 0.5])))
+            (d / "b.json").write_text(json.dumps(capture([0.5, 0.5, 0.501])))
+            mean, n = b.kld_mean(d / "a.json", d / "b.json")
             self.assertEqual(n, 1)
             self.assertTrue(0 < mean < 1e-5, mean)
 

@@ -103,7 +103,7 @@ The other steps:
 | `refuse:CONFIG` | How many of 12 borderline requests the pack declines | `out/refuse-NAME.jsonl` | ~5 min |
 | `seedcheck:CONFIG` | One `thinkdef` ask at the default effort and sampling, twice with a fixed `seed` and twice without. `honoured` when the seeded answers match and the others differ, `ignored`, `inconclusive` (all four match) or `rejected` (HTTP 4xx) | `out/seedcheck-NAME.jsonl` | ~2 min |
 | `kldref` | The release's reference logprobs, with mlx-lm | `out/kld/release.*.json` | ~10 min |
-| `instrument:CONFIG` | The A/A check of one build (below): a KLD capture and the six greedy prompts in each of two boots, scored against the release and each other | `out/instrument/ENGINE.json` | ~35 min |
+| `instrument:CONFIG[:CHUNK]` | One build's instrument file (below): KLD captures from two boots and one at `--prefill-chunk` CHUNK, giving the repeatability and the band; the six greedy prompts in the first two | `out/instrument/ENGINE.json` | ~50 min |
 
 Every gate row carries `pass` against its bound, and `why` when it fails. A
 gate step ends with one `PASS` or `FAIL` line for each gate and exits
@@ -127,27 +127,32 @@ token. In older rows they are the time to the end of the answer.
 ### The instrument check
 
 Before a number on an engine (an mlx-serve release, such as 26.12.2) can
-decide anything, the instrument must be checked on one build of it, against
-itself. `instrument:CONFIG` first checks the release's reference captures
-exist, then boots the build twice. In each boot it takes a KLD capture and
-asks the six greedy prompts once. It records:
+decide anything, its build needs an instrument file. `instrument:CONFIG[:CHUNK]`
+boots the build three times, and takes a KLD capture (short and long) in each:
 
-- each capture's mean KLD against the release, at full precision, and
-  their spread: how far two boots of one build read apart;
-- the KLD of one capture against the other (the floor), and at how many
-  positions it is not 0;
-- how many greedy answers repeat exactly from one boot to the other.
+- a and b, the config as given. The KLD of a against b (`aa`) is the
+  repeatability. It is 0 when the build is deterministic.
+- the config with only `--prefill-chunk` changed, to CHUNK (default 512,
+  which splits every KLD document but the shortest). Its KLD and perplexity
+  against a are the band: what a change of the order of the prefill math
+  alone moves. The rule calls such a change numerics-only.
+- the six greedy prompts, asked in a and b. Which answers differ is
+  reported and gates nothing.
 
 It writes `instrument/ENGINE.json` in the results folder, and `ENGINE`
 comes from the binary's version string. Without a complete file for each
 arm's engine, `compare` prints its lines for reading and ends `VERDICT
-NONE`. `kldcompare` prints upstream's comparison and `NO VERDICT` in place
-of the spread. The values gate nothing yet: what counts as a good
-instrument awaits the rule that replaces byte-identical output. Run it
-once for each engine, in a window, on the control config; a later run on
-that engine replaces the file. `kld:` records each capture's engine beside
-it (`kld/NAME.engine`) after the capture succeeds. A capture from before
-this has none, so collect it again.
+NONE`. `kldcompare NAME [ENGINE]` prints upstream's comparison against the
+release, for reading. Then, against ENGINE's file (by default NAME's own
+engine), it prints each part's movement from that build's capture a, in
+KLD and perplexity, beside the band. It ends `PASS-band` when every
+movement is within the band, and otherwise with `TRADE: ...; the user
+decides`. A better perplexity always passes its half. For an engine upgrade,
+name the old engine. The gates are separate. Without the file it gives `NO
+VERDICT`. Run `instrument:` once for each engine, in a window, on the
+control config; a later run replaces the file. `kld:` records each capture's
+engine beside it (`kld/NAME.engine`) after the capture succeeds. A capture
+from before this has none, so collect it again.
 
 **The keep rule.** A metric's noise is its standard deviation over its
 mean across runs of one setup. With n1 and n2 runs an arm, the smallest
