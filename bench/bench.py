@@ -2,7 +2,7 @@
 """Measure an mlx-serve setup on this Mac: speed, accuracy against the release, and the gates. Client-timed,
 standard library only. Run it inside bench/window.sh, which stops the production server first and restores it.
 
-  python3 bench/bench.py run CONFIG       speed workloads; one line in out/ledger.jsonl
+  python3 bench/bench.py run CONFIG       speed workloads; one line in the results folder's ledger.jsonl
   python3 bench/bench.py warm CONFIG      the same panel, unscored: no ledger row
   python3 bench/bench.py gates CONFIG     follow-ups, OpenCode-shaped follow-ups, long sessions, needles at 129K/242K,
                                           odd characters in sampled answers; a PASS or FAIL line for each gate
@@ -22,6 +22,7 @@ standard library only. Run it inside bench/window.sh, which stops the production
   python3 bench/bench.py check [--from DIR] STEP...   validate a window's steps; print them resolved, with a
                                           warm-up first when a speed run would be the first scored step
   python3 bench/bench.py step STEP | serve CONFIG | stop | show | kldcompare NAME [ENGINE]
+  python3 bench/bench.py where            the results folder: $BENCH_OUT, else ~/.mlx-serve/bench/inkling
 
 A CONFIG is a JSON file. It starts from the installed LaunchAgent's command and environment, so
 configs/control.json is production, and names only what the candidate changes (KEYS lists them). The server runs
@@ -37,7 +38,11 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
-OUT = HERE / "out"
+# Every result, from every checkout, in one folder outside the repo, so a worktree's removal takes no ledger with it.
+# bench/migrate-out.sh moves a checkout's own bench/out there once and leaves a link in its place.
+SHARED_OUT = Path("~/.mlx-serve/bench/inkling").expanduser()
+OUT = Path(os.environ.get("BENCH_OUT") or SHARED_OUT).expanduser()
+LEGACY_OUT = HERE / "out"
 KEYFILE = Path("~/.config/llm-server/api-key").expanduser()
 PLIST = Path("~/Library/LaunchAgents/com.llmserver.mlx-serve.plist").expanduser()
 SRC = Path("~/.mlx-serve/builds/src").expanduser()
@@ -150,7 +155,7 @@ def key():
 def corpus(name="gate.txt"):
     p = OUT / "corpus" / name
     if not p.exists():
-        sys.exit(f"no corpus {p.relative_to(REPO)}: run python3 bench/corpus.py")
+        sys.exit(f"no corpus {p}: run python3 bench/corpus.py")
     return p.read_text()
 
 
@@ -337,11 +342,19 @@ def group_alive(pgid):
 FOOTPRINT_AT_STOP = {}  # the server's footprint read as stop() begins, for the Sampler that outlives it
 
 
+def own_pidfile():
+    """The pidfile of this checkout's server: OUT's, or, in a checkout not yet migrated, the one its bench/out holds
+    from a serve started before results moved to OUT."""
+    legacy = LEGACY_OUT / "server.pid"
+    return legacy if not PIDFILE.exists() and not LEGACY_OUT.is_symlink() and legacy.exists() else PIDFILE
+
+
 def stop():
-    if not PIDFILE.exists():
+    pidfile = own_pidfile()
+    if not pidfile.exists():
         give_back_lock()
         return
-    pid = int(PIDFILE.read_text())
+    pid = int(pidfile.read_text())
     FOOTPRINT_AT_STOP["gib"] = parse_footprint(sh("footprint", "-p", str(pid)))
     try:
         os.killpg(pid, signal.SIGTERM)
@@ -358,18 +371,20 @@ def stop():
         except (ProcessLookupError, PermissionError):
             pass
         time.sleep(3)
-    PIDFILE.unlink()
+    pidfile.unlink()
     give_back_lock()
 
 
 def lock_marker():
-    """(pidfile, holder pid) from the lock's marker, or None for a lock bench.py did not take. The holder is the
-    bench.py process that took it; a marker from before the holder was recorded has none."""
+    """(pidfile, holder pid, checkout) from the lock's marker, or None for a lock bench.py did not take. The holder is
+    the bench.py process that took it, and the checkout the one it ran in; older markers lack either, as None. Every
+    checkout now shares OUT's pidfile, so only the checkout says where the job ran."""
     mark = LOCK / "bench.py"
     if not mark.exists():
         return None
     lines = mark.read_text().split("\n")
-    return lines[0], int(lines[1]) if len(lines) > 1 and lines[1].isdigit() else None
+    return (lines[0], int(lines[1]) if len(lines) > 1 and lines[1].isdigit() else None,
+            lines[2] if len(lines) > 2 and lines[2] else None)
 
 
 def alive(pid):
@@ -386,7 +401,8 @@ def lock_is_ours():
     """This checkout's lock, held by this process or by none: a live holder (a kldref, or a serve still booting in
     another process) is never ours, even in this checkout."""
     m = lock_marker()
-    return bool(m) and m[0] == str(PIDFILE) and (m[1] is None or m[1] == os.getpid() or not alive(m[1]))
+    return (bool(m) and m[0] in (str(PIDFILE), str(LEGACY_OUT / "server.pid"))
+            and (m[1] is None or m[1] == os.getpid() or not alive(m[1])))
 
 
 def give_back_lock():
@@ -404,10 +420,10 @@ def held():
                 + ("; wait for it to end" if alive(int(j[0])) else f", which no longer runs. rm -r {LOCK}"))
     m = lock_marker()
     if m and m[1] is not None and alive(m[1]):
-        return (f"another GPU job holds {LOCK}: bench.py pid {m[1]} (a serve or kldref) in the checkout with {m[0]}. "
+        return (f"another GPU job holds {LOCK}: bench.py pid {m[1]} (a serve or kldref) in {m[2] or m[0]}. "
                 f"Wait for it to end; if pid {m[1]} is not bench.py, rm -r {LOCK}")
     if m:
-        return (f"another GPU job holds {LOCK}: a server bench.py serve started in the checkout with {m[0]}. Run "
+        return (f"another GPU job holds {LOCK}: a server bench.py serve started in {m[2] or m[0]}. Run "
                 f"`python3 bench/bench.py stop` there; if that checkout is gone and no server runs, rm -r {LOCK}")
     return (f"another GPU job holds {LOCK}: a window, bench/build.sh or 3-services.sh frees it when it ends. If none "
             f"runs, rm -r {LOCK}")
@@ -429,7 +445,7 @@ def take_lock():
     except FileExistsError:
         sys.exit(held())
     try:  # a bare lock reads as a window's, so never leave one without its marker
-        (LOCK / "bench.py").write_text(f"{PIDFILE}\n{os.getpid()}\n")
+        (LOCK / "bench.py").write_text(f"{PIDFILE}\n{os.getpid()}\n{REPO}\n")
     except BaseException:
         (LOCK / "bench.py").unlink(missing_ok=True)
         LOCK.rmdir()
@@ -518,7 +534,7 @@ def serve(cfg):
         give_back_lock()
         raise
     TOK = Tok(flag(cfg, "--model"))
-    where = logpath.relative_to(REPO)
+    where = logpath
 
     def fail(why):
         stop(); sys.exit(f"{cfg['name']}: {why}; see {where}")
@@ -1745,7 +1761,7 @@ def gate_step(cfg, path, fns):
     summary = gate_summary(rows)
     for _, _, line in summary:
         print(line, flush=True)
-    log("GATES_DONE", cfg["name"], "->", path.relative_to(REPO))
+    log("GATES_DONE", cfg["name"], "->", path)
     if not summary or not all(ok for _, ok, _ in summary):
         sys.exit(f"{cfg['name']}: a gate failed" if summary else f"{cfg['name']}: no gate gave a verdict")
 
@@ -2039,7 +2055,7 @@ def kldref():
     old = {sg: signal.signal(sg, lambda n, f: sys.exit(128 + n)) for sg in (signal.SIGTERM, signal.SIGHUP)}
     try:
         (OUT / "kld").mkdir(parents=True, exist_ok=True)
-        c = [str(MLXLM_PY), "-I", str(HERE / "mlxlm_collect.py"), str(RELEASE)]
+        c = [str(MLXLM_PY), "-I", str(HERE / "mlxlm_collect.py"), "--root", str(OUT / "corpus" / "kld"), str(RELEASE)]
         subprocess.run(c + [str(OUT / "kld" / "release.short.json")], check=True)
         subprocess.run(c + [str(OUT / "kld" / "release.long.json"), *KLD_LONG], check=True)
     finally:
@@ -2099,9 +2115,30 @@ def check(args):
     print("\n".join(steps))
 
 
+def unmigrated(cmd, args):
+    """Why this checkout cannot use OUT yet, or None: its own bench/out still holds results that OUT lacks, so a
+    command that reads OUT's ledger, or writes a result, would split the series."""
+    if LEGACY_OUT.is_symlink() or not LEGACY_OUT.is_dir():
+        return None  # with no bench/out of its own, nothing is split
+    if OUT.resolve() != SHARED_OUT.resolve():
+        return None  # a BENCH_OUT of its own, such as a test's: the shared ledger is not touched
+    if cmd in ("plan", "where", "stop"):  # stop: a window's restore must always stop its server
+        return None
+    if cmd in ("compare", "noise") and args[:1] == ["--ledger"]:
+        return None
+    return (f"{LEGACY_OUT} still holds this checkout's results, and results now live in {OUT}: once no window "
+            f"runs, move them with sh bench/migrate-out.sh (bench/README.md, \"Where results live\")")
+
+
 if __name__ == "__main__":
-    OUT.mkdir(exist_ok=True)
     cmd, args = sys.argv[1], sys.argv[2:]
+    if cmd == "where":
+        print(OUT)
+        sys.exit()
+    why = unmigrated(cmd, args)
+    if why:
+        sys.exit(why)
+    OUT.mkdir(parents=True, exist_ok=True)
     if cmd == "stop":
         stop()
     elif cmd == "show":
