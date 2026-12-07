@@ -54,8 +54,10 @@ reasoning.
   255K with every follow-up right; 0 out-of-script tokens in 30,312 there.
   In the race, one reasoning answer of g's three runs (row 219) held 3
   out-of-script characters, as one of r5's held 6. KLD 0.0092 short and
-  0.0109 long from the release (2026-12-05), as r5. Inkling uncensored
-  pack: refusal rate not measured (dropped by the user, 2026-12-07).
+  0.0109 long from the release (2026-12-05), as r5. A one-hour soak of
+  OpenCode- and pi-shaped load: 239 requests, none failed, no GPU fault
+  report, 0 MiB swapped. Inkling uncensored pack: refusal rate not
+  measured (dropped by the user, 2026-12-07).
   `verify.sh`: not yet run on the installed build.
 - **Accepted trades:** against r5, none resolved (pre-fix tools); peak
   memory read 0.37 GiB higher between medians, with no noise row. #82's

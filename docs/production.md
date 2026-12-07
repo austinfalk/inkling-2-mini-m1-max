@@ -158,6 +158,20 @@ to swap at every check:
   fixed revisions (`bench/corpus.py`), not taken from the mlx-serve pin, and
   score the same token ids as the release's reference
   ([The pack](findings.md#the-pack)).
+- Soak, 2026-12-06 21:00-22:01 (`bench/out/v26.12.2/soak/`, untracked): one
+  hour of two clients at once, shaped as OpenCode 2.4.4 and pi 1.8.0 send a
+  turn. Their system prompts, tool schemas, effort and message format were
+  captured from the real clients. The harness answered tool calls read-only;
+  most shell commands were not run. Each client kept two sessions going and
+  switched between them, and ran one 120-129K-token session. 239 requests,
+  none failed (no HTTP error, stream error or hang), and the server stayed
+  up. No new GPU fault report (`gpuEvent`, checked every 15 s and after)
+  appeared. All 213 requests that continued a session reused its prompt from
+  the cache; after a switch, a 120K session's follow-up started in 0.6 s.
+  234 tool calls, none malformed; 0 out-of-script characters in 84,931
+  generated tokens; peak wired memory 49.2 GiB; 0 MiB swapped. While one
+  client read a 120K prompt cold (6.5-7 minutes), the other's turns waited
+  up to 361 s for their first token.
 - Refusals: Inkling uncensored pack: refusal rate not measured (dropped by
   the user, 2026-12-07). On r0's engine the pack declined none of 12
   borderline asks.

@@ -390,6 +390,10 @@ asks, at `minimal` and at the default effort.
   characters in 30,312 sampled tokens, and 0 MiB swapped at every check
   ([Gates and quality](production.md#gates-and-quality)). i passed the same
   gates in gates26122i.
+- **Soak:** one hour of OpenCode- and pi-shaped load on g (2026-12-06
+  21:00-22:01): 239 requests, none failed; no new GPU fault report; every
+  in-session request reused its prompt from the cache; 0 MiB swapped
+  ([Gates and quality](production.md#gates-and-quality)).
 
 **Kept** (r6): g, over i and over a TRADE against h (w26122a, above). g
 and i ran as one another and as r5 (pre-fix tools), with r5's KLD to four
