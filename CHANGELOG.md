@@ -5,23 +5,25 @@ first. Each entry is the release's notes on GitHub.
 
 ## r6, draft
 
-Code from this entry's PR, tagged on its docs merge. mlx-serve 26.12.2 with
-namp's patch carried onto it by this repo, since namp's last rebase is onto
-26.11.4, and this repo's patch on top in five parts. Upstream's #1400 comes
-with the tag: at effort `none`, a request that declares no tools answers with
-no reasoning.
+Code from PRs #82 and this entry's PR, tagged on its docs merge. mlx-serve
+26.12.2 with namp's patch carried onto it by this repo, since namp's last
+rebase is onto 26.11.4, and this repo's patch on top in seven parts. At a
+matched effort r6 runs as fast as r5: it brings 26.12.2's upstream fixes
+(among them #1350, #1400, #1450, #1434 and MLX 0.33), not speed. With
+#1400, a request at effort `none` that declares no tools answers with no
+reasoning.
 
-- **Build:** `26.12.2-inkling2-m1-5e89e9c9`, from mlx-serve `v26.12.2`
+- **Build:** `26.12.2-inkling2-m1-f41f9a73`, from mlx-serve `v26.12.2`
   (`c05df81c58d671a718e067b63ebba7e2d2f86f6d`), libllama b12774. It masks
   48 of the 60 special tokens from sampling, r5 47 (the start log's
   `[suppress]` line).
 - **Patches:** `inkling2-m1.patch`, the part of namp's `de6fddb2` r6 keeps,
-  carried onto 26.12.2,
-  SHA-256 `841b4c64bb68d157b2ea41c02bb97ca2279a142aa13eb127251574d53398fa02`.
-  `inkling2-m1-speed.patch`, five parts (2, 3, 4, 5, 7), SHA-256
-  `aa2fcf426e2e382d4d70f2101685b21ad2ddeebad0414453660e469ede8a08d7`. Parts
-  6 and 9 are upstream's now; parts 1 and 8 went with namp's fused verify
-  read, which r6 does not carry.
+  carried onto 26.12.2, SHA-256
+  `e891ecdfeb390ffd4fa8028990c577f2a7eab75b404dafeb029ef027e5edb24b`.
+  `inkling2-m1-speed.patch`, seven parts (1, 2, 3, 4, 5, 7 and 8), SHA-256
+  `ef22582bcd3bceb39d9b7cfebcd0d63433419a49c8568831f6e49cc11ab41a3b`. Parts
+  6 and 9 are upstream's now. Every verify reads with namp's fused kernel,
+  as on r5.
 - **Model:** r5's pack and drafter. The pin bump converts the pack again.
   Upstream's converter changed only `config.json` since 26.11.4 (`9dbf1f1`:
   `vision_config` keeps two keys the plugin ignores), so the weights should
@@ -31,27 +33,28 @@ no reasoning.
   it updates them, since 26.11.4's build left mlx-c patched and 26.12.2
   moves it.
 - **Flags:** r5's.
-- **Speed:** window w26122a (2026-12-05), 3 runs of r6's code against 2 of
-  r5 after a Time Machine backup voided one r5 run (and one of another
-  arm). Reasoning at the default effort 55.4-60.3 tok/s (r5 55.1-57.4,
-  paired 1.046, 95% 0.993-1.099), plain step 18.6-18.8 ms (18.7-18.8),
-  prompt reading equal. On the same six asks with both sides reasoning,
-  decode 2.9-3.3% faster (unit 7, two starts an arm, 95% 1.002-1.065 at
-  `minimal`). The panel's rows at effort `none` time answers on r6 and
-  reasoning on r5, so they do not compare: its greedy row reads 3.8% lower,
-  its follow-ups start 2.1-2.3 times sooner and its peak memory is 1.3 GiB
-  lower, as #1400 alone moved r4. A separate harness PR asks those rows at
-  `minimal`. The A/B is in
+- **Speed:** window rg26122 (2026-12-06), 3 runs each of r6's code, PR
+  #83's build (the lanes read for verifies of 6-8 rows) and r5, alternated,
+  the low-effort workloads at `minimal`. r6 against r5 and against #83's
+  build: no tok/s metric resolved a change. Greedy decode 54.5-56.4 tok/s
+  (r5 54.0-54.2), edits 371-374 chars/s (366-370), reasoning at the default
+  effort 56.9-58.5 tok/s (55.2-57.2), prompt reading and the plain step
+  equal, peak memory 46.4-46.7 GiB (46.2-46.4). The A/B is in
   [findings](docs/findings.md#mlx-serve-26122-with-namps-patch-carried).
-- **Quality:** window gates26122h (2026-12-05), every gate passed: graded
-  follow-ups 16 of 16, needles to 253.8K with each follow-up right, peak
-  wired memory 54.7 GiB, 0 MiB swapped. KLD 0.0092 short and 0.0109 long
-  from the release, as r5. `verify.sh`: not yet run on the installed
-  build.
-- **Accepted trades:** edits at a matched effort likely about 4-6% slower
-  than r5's (inferred: without namp's fused verify read, rounds of 2-5 rows
-  cost 0.4-3.5 ms more and of 9-16 rows 2-4 ms more). Window ri26122
-  measures it.
+- **#82's build, at a matched effort:** it read every verify with
+  upstream's lanes read and was never installed. It decoded 2.6% faster
+  than r5 and 13.1% faster after 36K, edited about 5.6% slower (paired
+  0.944, as #82 inferred), and started a 3K follow-up 7.4% later. Its
+  follow-ups 2.1-2.3 times sooner and 1.3 GiB less memory at effort `none`
+  were #1400's, and its +19.4% after 71K there did not recur at `minimal`
+  (+1.9%).
+- **Quality:** gates passed, needles to 255K with every follow-up right; 0
+  out-of-script tokens in 30,312. KLD 0.0092 short and 0.0109 long from the
+  release, as r5. `verify.sh`: not yet run on the installed build.
+- **Accepted trades:** against #82's build, decode after 36K slower for
+  edits faster. Measured on #83's build in window ri26122 (6.4% slower,
+  5.6% faster); r6 matched #83's build in rg26122, so it holds the same
+  trade (inferred). Against r5, none.
 - **Known issues:** as r1. A request at effort `none` that declares no tools
   no longer reasons, by upstream's design.
 
