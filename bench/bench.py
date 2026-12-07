@@ -1863,7 +1863,7 @@ def kld_compare(name, base=None):
         return why
     try:
         lines = band_verdict(json.loads((OUT / "instrument" / f"{base}.json").read_text()), packs)
-    except (SystemExit, ValueError, KeyError) as e:  # captures of other text, or broken: a window's kld: step goes on
+    except (SystemExit, Exception) as e:  # captures of other text, or broken: a window's kld: step goes on
         return f"cannot score {name}: {e}"
     print(instrument_line(OUT, base))
     print("\n".join(lines))
