@@ -103,6 +103,7 @@ The other steps:
 | `refuse:CONFIG` | How many of 12 borderline requests the pack declines | `out/refuse-NAME.jsonl` | ~5 min |
 | `seedcheck:CONFIG` | One `thinkdef` ask at the default effort and sampling, twice with a fixed `seed` and twice without. `honoured` when the seeded answers match and the others differ, `ignored`, `inconclusive` (all four match) or `rejected` (HTTP 4xx) | `out/seedcheck-NAME.jsonl` | ~2 min |
 | `kldref` | The release's reference logprobs, with mlx-lm | `out/kld/release.*.json` | ~10 min |
+| `instrument:CONFIG` | The A/A check of one build (below): two KLD captures from two boots, scored against the release and each other, and the six greedy prompts asked twice | `out/instrument/ENGINE.json` | ~35 min |
 
 Every gate row carries `pass` against its bound, and `why` when it fails. A
 gate step ends with one `PASS` or `FAIL` line for each gate and exits
@@ -122,6 +123,24 @@ A needle's `ttft_s` and a long session's `cold_s` are times to the first
 token. In older rows they are the time to the end of the answer.
 
 ## The method
+
+### The instrument check
+
+Before a number on an engine (an mlx-serve release, such as 26.12.2) can
+decide anything, the instrument must be checked on one build of it, against
+itself. `instrument:CONFIG` boots the build twice and takes a KLD capture
+in each. It scores both against the release, and one against the other:
+that last KLD is the floor, the difference two boots of one build show. In
+the second boot it asks the greedy prompts twice and counts the answers
+that repeat exactly. It writes `instrument/ENGINE.json` in the results
+folder, and `ENGINE` comes from the binary's version string.
+
+Without that file for each arm's engine, `compare` prints its lines for
+reading and ends `VERDICT NONE`. `kldcompare` prints upstream's comparison
+and `NO VERDICT` in place of the floor. Run it once for each engine, in a
+window, on the control config. `kld:` records each capture's engine beside
+it (`kld/NAME.engine`). A capture from before this has none, so collect it
+again.
 
 **The keep rule.** A metric's noise is its standard deviation over its
 mean across runs of one setup. With n1 and n2 runs an arm, the smallest

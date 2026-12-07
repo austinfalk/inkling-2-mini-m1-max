@@ -12,6 +12,8 @@ standard library only. Run it inside bench/window.sh, which stops the production
   python3 bench/bench.py refuse CONFIG    twelve borderline requests; how many the pack declines
   python3 bench/bench.py kld CONFIG       KLD against the release, with upstream's tests/inkling2_kld.py
   python3 bench/bench.py kldref           the release's own logprobs, in-process with mlx-lm (once per corpus)
+  python3 bench/bench.py instrument CONFIG  the A/A check of one build: two KLD captures from two boots and a greedy
+                                          repeat; compare and kldcompare give no verdict on an engine without it
   python3 bench/bench.py seedcheck CONFIG one sampled request twice with a fixed seed, twice without: is seed honoured?
   python3 bench/bench.py compare [--effect 3%] [--ledger FILE] CTRL... vs CAND...   the keep rule; rows by line
                                           number (negative from the end) or name; --ledger switches the ledger
@@ -101,7 +103,7 @@ KEYS = {"name": str, "bin": str, "model": str, "set": dict, "drop": list, "env":
         "conc": list, "depths": list, "drafting": bool, "targets": list,
         "sampler": bool}
 # The steps a window runs: CMD:CONFIG[:ARG...], a bare CONFIG (a speed run), or kldref.
-STEPS = ("run", "warm", "gates", "longgates", "odd", "grow", "refuse", "seedcheck", "kld")
+STEPS = ("run", "warm", "gates", "longgates", "odd", "grow", "refuse", "seedcheck", "kld", "instrument")
 
 # The method's bounds (bench/README.md, "The method").
 MAX_LOAD1 = 4.0      # refuse to start a step while the 1-minute load average is over this...
@@ -1327,6 +1329,12 @@ def compare(args):
     note = seed_note({Path(l).parent for l in ledgers})
     if note:
         print(note)
+    missing = sorted({w for e in {row_engine(r) for r in ctrl + cand}
+                      for w in [instrument_note(e, Path(ledgers[0]).parent)] if w})
+    if missing:
+        print("\n".join(missing))
+        print("VERDICT NONE: no instrument check, so no verdict (the lines above are for reading only)")
+        return
     shown = [l for l in lines if l.split()[0] in NOISE]
     left = sum(l.split()[0] in skip or l.split(None, 2)[2].startswith(("not comparable:", "too few runs")) for l in shown)
     if left and left == len(shown):
@@ -1745,17 +1753,42 @@ def kld_collect(out, extra):
         sys.argv, urllib.request.Request = argv, orig
 
 
+def kld_mean(ref, pack):
+    """Upstream's compare of two captures: its printout, and its mean KLD."""
+    out = subprocess.run([sys.executable, "-I", str(SRC / "tests" / "inkling2_kld.py"), "compare", str(ref), str(pack)],
+                         capture_output=True, text=True, check=True).stdout
+    return out, float(re.search(r"^mean KLD ([\d.]+)", out, re.M)[1])
+
+
+def instrument_note(engine, folder):
+    """Why no verdict can be given on an engine: no A/A instrument check in folder/instrument, or None."""
+    if not (Path(folder) / "instrument" / f"{engine}.json").exists():
+        return (f"no instrument check for engine {engine or 'unknown'}: run instrument:CONFIG on a build of it in a "
+                f"window (bench/README.md, \"The instrument check\")")
+    return None
+
+
 def kld_compare(name):
+    engine_file = OUT / "kld" / f"{name}.engine"
+    engine = engine_file.read_text().strip() if engine_file.exists() else None
+    why = instrument_note(engine, OUT)
     for part in ("short", "long"):
         ref, pack = OUT / "kld" / f"release.{part}.json", OUT / "kld" / f"{name}.{part}.json"
         if not ref.exists():
             sys.exit(f"no reference: run `bench.py kldref` first ({ref.relative_to(REPO)})")
         print(f"{name} {part}:", flush=True)
         subprocess.run([sys.executable, "-I", str(SRC / "tests" / "inkling2_kld.py"), "compare", str(ref), str(pack)])
+    if why:
+        print(f"NO VERDICT: {why}")
+        return
+    floor = json.loads((OUT / "instrument" / f"{engine}.json").read_text())["kld"]["floor"]
+    print(f"instrument floor for {engine}: " + ", ".join(f"{p} {floor[p]:.4f}" for p in ("short", "long")) +
+          " (the KLD between two boots of one build: a change within it is not resolved)")
 
 
 def kld(cfg):
     (OUT / "kld").mkdir(parents=True, exist_ok=True)
+    (OUT / "kld" / f"{cfg['name']}.engine").write_text(f"{engine_of(cfg['argv'][0])}\n")
     serve(cfg)
     try:
         kld_collect(OUT / "kld" / f"{cfg['name']}.short.json", [])
@@ -1763,6 +1796,42 @@ def kld(cfg):
     finally:
         stop()
     kld_compare(cfg["name"])
+
+
+def instrument(cfg):
+    """The A/A check of the instrument on one build: two KLD captures, each from its own boot, scored against the
+    release and against each other, and the greedy prompts asked twice in the second boot. Writes
+    instrument/ENGINE.json, without which compare and kldcompare give no verdict on that engine."""
+    engine = engine_of(cfg["argv"][0])
+    if not engine:
+        sys.exit(f"{cfg['argv'][0]}: no mlx-serve release found in the binary")
+    d = OUT / "instrument"
+    d.mkdir(parents=True, exist_ok=True)
+    caps, repeat = {}, []
+    for arm in ("a", "b"):
+        serve(cfg)
+        try:
+            for part, extra in (("short", []), ("long", KLD_LONG)):
+                caps[arm, part] = d / f"{cfg['name']}.{arm}.{part}.json"
+                kld_collect(caps[arm, part], extra)
+            if arm == "b":
+                for q in GREEDY:
+                    texts = [chat([{"role": "user", "content": q}], 384, temperature=0, effort=PANEL_EFFORT)
+                             for _ in range(2)]
+                    repeat.append(texts[0]["text"] + texts[0]["reasoning"] == texts[1]["text"] + texts[1]["reasoning"])
+        finally:
+            stop()
+    res = {"engine": engine, "name": cfg["name"], "t": time.strftime("%F %T"), "prov": provenance(cfg), "kld": {},
+           "greedy_repeat": {"prompts": len(repeat), "identical": sum(repeat)}}
+    for part in ("short", "long"):
+        ref = OUT / "kld" / f"release.{part}.json"
+        if not ref.exists():
+            sys.exit(f"no reference: run `bench.py kldref` first ({ref})")
+        res["kld"].setdefault("a", {})[part] = kld_mean(ref, caps["a", part])[1]
+        res["kld"].setdefault("b", {})[part] = kld_mean(ref, caps["b", part])[1]
+        res["kld"].setdefault("floor", {})[part] = kld_mean(caps["a", part], caps["b", part])[1]
+    (d / f"{engine}.json").write_text(json.dumps(res, indent=1) + "\n")
+    log("INSTRUMENT", engine, json.dumps({k: res[k] for k in ("kld", "greedy_repeat")}))
 
 
 def kldref():
@@ -1802,7 +1871,7 @@ def step(s):
         n = int(extra[0]) if extra else 40
         return gate_step(c, OUT / f"odd-{c['name']}.jsonl", [(f"odd, {n} answers", lambda: odd(OUT / f"odd-{c['name']}.jsonl", n))])
     {"run": run, "warm": lambda c: run(c, scored=False), "gates": gates, "longgates": lambda c: gates(c, long_only=True),
-     "refuse": refuse, "seedcheck": seedcheck, "kld": kld}[cmd](c)
+     "refuse": refuse, "seedcheck": seedcheck, "kld": kld, "instrument": instrument}[cmd](c)
 
 
 def untargeted(steps):

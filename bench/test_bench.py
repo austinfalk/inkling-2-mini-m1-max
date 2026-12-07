@@ -679,7 +679,11 @@ def mech_row(name, plain, **kw):
     return {**row(name, **kw), "server": {"plain_step_ms": plain, "spec": {"drafted_per_round": 2.57}}}
 
 
-def run_compare(ledger, *args):
+def run_compare(ledger, *args, instrumented=("26.11.4", "26.12.1")):
+    """compare on a test ledger, with an instrument check beside it for each engine in instrumented."""
+    for e in instrumented:
+        (Path(ledger).parent / "instrument").mkdir(exist_ok=True)
+        (Path(ledger).parent / "instrument" / f"{e}.json").write_text("{}")
     return subprocess.run([sys.executable, str(HERE / "bench.py"), "compare", "--ledger", str(ledger), *args],
                           capture_output=True, text=True)
 
@@ -925,6 +929,44 @@ class KeepRule(unittest.TestCase):
                                capture_output=True, text=True)
             self.assertIn("1 window: NOT ENOUGH for NOISE", n.stdout)
 
+    def test_compare_gives_no_verdict_without_an_instrument_check(self):
+        with tempfile.TemporaryDirectory() as t:
+            ledger = Path(t) / "ledger.jsonl"
+            ledger.write_text("".join(json.dumps(r) + "\n" for r in self.CTRL + self.H090))
+            r = run_compare(ledger, "1", "2", "3", "vs", "h090", instrumented=())
+            self.assertIn("no instrument check for engine 26.11.4", r.stdout)
+            self.assertTrue(r.stdout.rstrip().endswith("VERDICT NONE: no instrument check, so no verdict "
+                                                       "(the lines above are for reading only)"), r.stdout)
+            self.assertIn("t1_med", r.stdout)  # the lines still print, for reading
+            self.assertRegex(run_compare(ledger, "1", "2", "3", "vs", "h090").stdout, r"VERDICT CONFIRM")
+
+    def test_kldcompare_gives_no_verdict_without_an_instrument_check(self):
+        """kldcompare prints upstream's comparison either way; a verdict line needs the engine's instrument check."""
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            saved = b.OUT, b.SRC
+            b.OUT, b.SRC = d / "out", d / "src"
+            (b.SRC / "tests").mkdir(parents=True)
+            (b.SRC / "tests" / "inkling2_kld.py").write_text("print('\\nmean KLD 0.0100 +/- 0.0001')\n")
+            (b.OUT / "kld").mkdir(parents=True)
+            for f in ("release.short.json", "release.long.json", "x.short.json", "x.long.json"):
+                (b.OUT / "kld" / f).write_text("{}")
+            try:
+                def kldcompare():
+                    out = io.StringIO()
+                    with contextlib.redirect_stdout(out):
+                        b.kld_compare("x")
+                    return out.getvalue()
+                self.assertIn("NO VERDICT: no instrument check for engine unknown", kldcompare())
+                (b.OUT / "kld" / "x.engine").write_text("26.12.2\n")
+                self.assertIn("NO VERDICT: no instrument check for engine 26.12.2", kldcompare())
+                (b.OUT / "instrument").mkdir()
+                (b.OUT / "instrument" / "26.12.2.json").write_text(
+                    json.dumps({"kld": {"floor": {"short": 0.0021, "long": 0.0034}}}))
+                self.assertIn("instrument floor for 26.12.2: short 0.0021, long 0.0034", kldcompare())
+            finally:
+                b.OUT, b.SRC = saved
+
     def test_engine_of(self):
         with tempfile.TemporaryDirectory() as t:
             p = Path(t) / "mlx-serve"
@@ -966,7 +1008,7 @@ class KeepRule(unittest.TestCase):
         self.assertIn("row 18 f5-ctl", r.stdout)
         # Their binaries are gone and they predate prov.engine, so compare cannot place them in any noise series.
         self.assertRegex(r.stdout, r"thinkdef_med +- +NOISE OUT OF SERIES: f5-ctl: engine unknown")
-        self.assertTrue(r.stdout.rstrip().endswith("metrics left out, above"), r.stdout)
+        self.assertIn("VERDICT NONE: no instrument check", r.stdout)
 
     @unittest.skipUnless(os.environ.get("BENCH_EVIDENCE") and
                          (Path(os.environ.get("BENCH_EVIDENCE", "/")).parent / "ledger.jsonl").exists(),
