@@ -81,6 +81,8 @@ class Tradeoffs(unittest.TestCase):
         """A wrapped line that starts with pending is no item; a blank line before an item's sub-bullets keeps them."""
         wrapped = "## Tradeoffs\nNone\n\n## Verification\n- The KLD run is\n  pending review elsewhere.\n"
         self.assertEqual(sh("check-tradeoffs.sh", wrapped).returncode, 0)
+        mid = "## Tradeoffs\nNone\n\n## Verification\nRan all.\nPending: zig build test\n"
+        self.assertEqual(sh("check-tradeoffs.sh", mid).returncode, 1)  # a labelled line mid-paragraph is an item
         gap = "## Tradeoffs\nNone\n\n## Verification\n- **Pending:**\n\n  - zig build test\n"
         self.assertIn("item: zig build test", sh("check-tradeoffs.sh", gap).stdout)
 

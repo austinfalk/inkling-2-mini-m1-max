@@ -48,7 +48,9 @@ v && !fence {
 	# A blank line ends an item once it has text; a new top-level bullet always does.
 	if (blank && squash(item) != "" || line ~ /^([-*+]|[0-9]+[.)])[[:space:]]/) close_item()
 	if (open) { sub(/^[[:space:]]*([-*+]|[0-9]+[.)])[[:space:]]+/, "", line); item = item " " line }
-	else if (bullet || para) item = " " opener(line)  # a bare line opens an item only where a paragraph starts
+	# A bare line opens an item where a paragraph starts, or mid-paragraph when its label has a colon ("Pending:"),
+	# which wrapped prose ("pending review elsewhere.") does not.
+	else if (bullet || para || tolower(line) ~ /^[[:space:]]*[*_]*pending[*_]*[[:space:]]*:/) item = " " opener(line)
 	para = blank
 }
 t && line ~ /[^[:space:]]/ { text = 1 }
