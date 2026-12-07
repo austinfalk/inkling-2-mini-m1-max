@@ -132,10 +132,13 @@ boots the build three times, and takes a KLD capture (short and long) in each:
 
 - a and b, the config as given. The KLD of a against b (`aa`) is the
   repeatability. It is 0 when the build is deterministic.
-- the config with only `--prefill-chunk` changed, to CHUNK (default 512,
-  which splits every KLD document but the shortest). Its KLD and perplexity
-  against a are the band: what a change of the order of the prefill math
-  alone moves. The rule calls such a change numerics-only.
+- the config with only `--prefill-chunk` changed, to CHUNK (default 128).
+  Its KLD and perplexity against a are the band: what a change of the order
+  of the prefill math alone moves. The rule calls such a change
+  numerics-only. A KLD capture is an echo request, whose prefill mlx-serve
+  caps at 256 tokens whatever `--prefill-chunk` says, so CHUNK must be under
+  256 (and under the config's own width). The step refuses otherwise, and
+  writes no file when the chunk capture reads the same as a.
 - the six greedy prompts, asked in a and b. Which answers differ is
   reported and gates nothing.
 
