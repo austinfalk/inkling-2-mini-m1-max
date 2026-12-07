@@ -1130,6 +1130,46 @@ def outside_series(r, key):
     return None
 
 
+# How far apart two arms' text may lie before their timings are of different text: for each workload with per-request
+# records and each length field, the largest relative difference between the pooled request medians of two 2-run
+# arms split from one setup (same name, panel effort and binary, every split of every setup of 4 or more admitted
+# rows in ledger A, rows 1-219), rounded up to the next 0.01. No same-setup split passes it; one arm reasoning and
+# the other not (mlx-serve 26.12.1's #1400 at `none`) always does. test_bench.py checks it with BENCH_EVIDENCE.
+TEXT_BAR = {"greedy": {"reasoning_chars": 0.35, "n": 0.01}, "t1": {"reasoning_chars": 0.68, "n": 0.01},
+            "edit": {"reasoning_chars": 2.19, "n": 0.56}, "think": {"reasoning_chars": 0.66, "n": 0.01},
+            "thinkdef": {"reasoning_chars": 1.07, "n": 0.26}}
+# The workload whose text each metric times. c2 and c4 send greedy's prompts with greedy's settings.
+TEXT_OF = {**{m: w for m, (w, _) in PER_REQUEST.items()}, "c2_aggregate": "greedy", "c4_aggregate": "greedy"}
+
+
+def text_median(rows, workload, field):
+    """The median of field over every request of workload in rows, or None when none recorded it."""
+    xs = [x[field] for r in rows for x in r.get(workload) or [] if field in x]
+    return statistics.median(xs) if xs else None
+
+
+def text_split(a, b):
+    """How far apart two lengths lie: the larger over the smaller, less 1; infinite when only one is 0."""
+    if a == b:
+        return 0.0
+    return math.inf if min(a, b) == 0 else max(a, b) / min(a, b) - 1
+
+
+def different_text(ctrl, cand):
+    """{workload: why} for each workload whose arms' median reasoning_chars or generated tokens differ past
+    TEXT_BAR: their timings are of different text, so no verdict."""
+    out = {}
+    for w, bars in TEXT_BAR.items():
+        why = []
+        for f, bar in bars.items():
+            c, n = text_median(ctrl, w, f), text_median(cand, w, f)
+            if c is not None and n is not None and text_split(c, n) > bar:
+                why.append(f"median {f} {n:g} candidate vs {c:g} control, past its {bar:.0%} bar")
+        if why:
+            out[w] = "; ".join(why)
+    return out
+
+
 def mde(m, n1, n2):
     """The smallest change in m that n1 and n2 runs resolve, as a fraction, or None without a noise row."""
     return Z * NOISE[m] * math.sqrt(1 / n1 + 1 / n2) if m in NOISE and n1 and n2 else None
@@ -1356,6 +1396,11 @@ def compare(args):
         why = sorted({f"{r['name']}: {w}" for r in ctrl + cand for w in [outside_series(r, key)] if w})
         if why:
             skip[m] = "NOISE OUT OF SERIES: " + "; ".join(why)
+    for w, why in different_text(ctrl, cand).items():
+        mine = {m for m in TEXT_OF if TEXT_OF[m] == w}
+        # A panel-effort workload's text changing means the effort reads differently, so every metric it moves goes.
+        for m in sorted(mine | (AT_PANEL_EFFORT if mine & AT_PANEL_EFFORT else set())):
+            skip.setdefault(m, f"DIFFERENT TEXT: {w}'s {why}")
     if mixed_efforts(ctrl + cand):
         skip.update({m: "not comparable: the arms asked it at different efforts" for m in AT_PANEL_EFFORT})
         print("the arms asked the low-effort workloads at different efforts, which time different text from "

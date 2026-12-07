@@ -52,6 +52,22 @@ efforts. A name selects every row of that name, so pick rows by number to
 keep one effort. `NOISE`'s rows for those metrics are measured at
 `minimal` (below).
 
+Arms at one effort can still time different text. For each workload with
+per-request records (greedy, t1, edit, think, thinkdef), `compare` takes
+each arm's median reasoning characters and generated tokens over every
+request. When the two medians differ by more than `TEXT_BAR`, it prints
+`DIFFERENT TEXT` for that workload's metrics in place of a verdict. c2 and
+c4 send greedy's prompts, so they follow greedy. When greedy, t1 or edit
+differs, the panel effort reads differently, so every metric it moves
+(`AT_PANEL_EFFORT`: the follow-ups, depth and the drafted, copied and plain
+shares too) gets `DIFFERENT TEXT`. The verdict line then says how many
+metrics it left out. `TEXT_BAR` is the largest
+gap between two 2-run arms of one setup in ledger A's first 219 rows,
+rounded up. One arm reasoning and the other not always passes it. Within
+one setup, reasoning length varies a lot on sampled workloads (edit 2.19,
+thinkdef 1.07, as a ratio less 1), so the bar catches reasoning switched on
+or off, not a modest change in length.
+
 The readiness check, the warm-up and the gates keep their own efforts
 (`none` for the warm-up and the long-context gates): they check that the
 server answers, caches and finds codes, and time no decode the keep rule
