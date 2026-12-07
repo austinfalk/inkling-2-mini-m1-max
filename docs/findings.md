@@ -158,9 +158,8 @@ each step against r5.
   with this repo's parts 1 and 8. On the server's `[rounds]` ladder
   (medians over g's 9 starts and h's 8, builds below) namp's read made
   rounds of 2-5 rows 0.9-4.0 ms cheaper and of 9-16 rows 1.6-3.5 ms
-  cheaper, and the lanes read was 0.7-2.2 ms cheaper at 6-8 rows (h against
-g). r6 reads
-  every round with namp's kernel, as r5 does. Against r5 (medians over r6's
+  cheaper, and the lanes read was 0.7-2.2 ms cheaper at 6-8 rows (h
+  against g). r6 reads every round with namp's kernel, as r5 does. Against r5 (medians over r6's
   13 starts and r5's 29) its copied rounds cost from 0.7 ms less to 1.0 ms
   more, and its drafted rounds 0.6-1.1 ms less up to 7 drafts.
 
@@ -231,9 +230,9 @@ t-interval over the six asks (a small sample: two starts an arm):
 
 So at `minimal` h decoded greedy about 3% faster than g (inferred from
 each against r5, two starts an arm). Every arm took 18.3-18.7 ms a plain
-step there; h took fewer rounds for the
-same tokens (817 against 861 at `minimal`, 2.45 against 2.35 accepted a
-round). Files: `bench/out/v26.12.2/` (`gp.py`, `gp.jsonl`, the compare
+step there; h took fewer rounds for the same tokens (817 against 861 at
+`minimal`, 2.45 against 2.35 accepted a round). Files:
+`bench/out/v26.12.2/` (`gp.py`, `gp.jsonl`, the compare
 outputs).
 
 **What a matched effort added to #82's record.** PR #82 merged h as r6,
@@ -318,13 +317,12 @@ r5 g i, i r5 g, the low-effort workloads at `minimal`:
 
 With pre-fix tools every pair is NEUTRAL: g against r5, g against i and
 i against r5, and again with i's and r5's rows from ri26122 added (3 v 6
-and 6 v 6). The
-loss bars come from panels at `none` (`NOISE`). The weakest sign is g's
-sampled decode against i, paired 0.979, which shrinks to 0.995 against
-i's six rows. The closest to a loss is the sampled total, `t1_tot`,
-paired 0.968 (95% 0.935-1.000) against its 3.3% bar, and 0.988 pooled.
-These are point estimates inside the bar; the sampled interval reaches
-3.6%. i's 6-8-row rounds, 0.8-2.0 ms cheaper than g's on the ladder
+and 6 v 6). The loss bars come from panels at `none` (`NOISE`). Two signs
+against i lean toward a loss, each a point estimate inside its bar: sampled
+decode (`t1_med`) paired 0.979 (95% 0.964-0.993, so up to 3.6% slower),
+0.995 against i's six rows; and the sampled total (`t1_tot`) paired 0.968
+(95% 0.935-1.000) against its 3.3% bar, 0.988 pooled. i's 6-8-row rounds,
+0.8-2.0 ms cheaper than g's on the ladder
 (medians over starts), did not show: i chose 7-row rounds in 28% of its
 rounds and g in 10%, g 5-row rounds in 45% and i in 27% (`rows_hist`),
 and both decode as r5. One
@@ -399,7 +397,7 @@ digits and every gate passed; g carries one part fewer, where i changes the
 bits of 6-8-row verifies. No loss against r5 resolved at 3 runs a side,
 which resolves 1.8% on greedy decode, 4.1% on edits and after 36K, and
 4.7% on reasoning at the default effort. Its case is 26.12.2's upstream fixes carried
-with no speed loss, not a speed gain. Among the fixes that reach this setup
+with no speed loss resolved, not a speed gain. Among the fixes that reach this setup
 *(sourced: upstream's log from 26.11.4 to 26.12.2; none measured alone on
 r6, #1350 and #1400 on earlier builds)*: Gumbel uniforms below one, so
 sampled and drafted decode never draw an infinite score (#1350); thinking

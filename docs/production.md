@@ -9,8 +9,9 @@ r6: mlx-serve 26.12.2, with namp's patch carried onto it by this repo and
 this repo's patch on top. The build folder is
 `~/.mlx-serve/builds/26.12.2-inkling2-m1-f41f9a73`: the tag, then the first
 8 hex digits of the SHA-256 of both patches joined. At a matched effort it
-decodes, edits, reasons and reads prompts as r5 does, each inside its
-noise (no change resolved at three runs a side, with pre-fix tools): what it brings is 26.12.2's upstream fixes, not speed
+showed no change against r5 in decode, edits, reasoning or prompt
+reading at three runs a side (pre-fix tools): what it brings is 26.12.2's
+upstream fixes, not speed
 ([mlx-serve 26.12.2](findings.md#mlx-serve-26122-with-namps-patch-carried)).
 A request at effort `none` that declares no tools now answers without
 reasoning (upstream's #1400), so such turns start sooner and hold less
