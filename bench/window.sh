@@ -11,7 +11,7 @@
 #                                              needs its memory
 #
 # A STEP is a config (a speed run), CMD:CONFIG with CMD one of warm, gates,
-# longgates, odd, refuse, seedcheck or kld, grow:CONFIG:TARGET[:restart], or kldref
+# longgates, odd, refuse, seedcheck, kld or instrument, grow:CONFIG:TARGET[:restart], or kldref
 # alone. Each config is checked (it exists, its keys are known) before
 # production stops. A path resolves against the folder you call from, then
 # bench/. Example, a warm-up and a candidate between controls:

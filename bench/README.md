@@ -103,6 +103,7 @@ The other steps:
 | `refuse:CONFIG` | How many of 12 borderline requests the pack declines | `out/refuse-NAME.jsonl` | ~5 min |
 | `seedcheck:CONFIG` | One `thinkdef` ask at the default effort and sampling, twice with a fixed `seed` and twice without. `honoured` when the seeded answers match and the others differ, `ignored`, `inconclusive` (all four match) or `rejected` (HTTP 4xx) | `out/seedcheck-NAME.jsonl` | ~2 min |
 | `kldref` | The release's reference logprobs, with mlx-lm | `out/kld/release.*.json` | ~10 min |
+| `instrument:CONFIG[:CHUNK]` | One build's instrument file (below): KLD captures from two boots and one at `--prefill-chunk` CHUNK, giving the repeatability and the band; the six greedy prompts in the first two | `out/instrument/ENGINE.json` | ~50 min |
 
 Every gate row carries `pass` against its bound, and `why` when it fails. A
 gate step ends with one `PASS` or `FAIL` line for each gate and exits
@@ -122,6 +123,39 @@ A needle's `ttft_s` and a long session's `cold_s` are times to the first
 token. In older rows they are the time to the end of the answer.
 
 ## The method
+
+### The instrument check
+
+Before a number on an engine (an mlx-serve release, such as 26.12.2) can
+decide anything, its build needs an instrument file. `instrument:CONFIG[:CHUNK]`
+boots the build three times, and takes a KLD capture (short and long) in each:
+
+- a and b, the config as given. The KLD of a against b (`aa`) is the
+  repeatability. It is 0 when the build is deterministic.
+- the config with only `--prefill-chunk` changed, to CHUNK (default 128).
+  Its KLD and perplexity against a are the band: what a change of the order
+  of the prefill math alone moves. The rule calls such a change
+  numerics-only. A KLD capture is an echo request, whose prefill mlx-serve
+  caps at 256 tokens whatever `--prefill-chunk` says, so CHUNK must be under
+  256 (and under the config's own width). The step refuses otherwise, and
+  writes no file when the chunk capture reads the same as a.
+- the six greedy prompts, asked in a and b. Which answers differ is
+  reported and gates nothing.
+
+It writes `instrument/ENGINE.json` in the results folder, and `ENGINE`
+comes from the binary's version string. Without a complete file for each
+arm's engine, `compare` prints its lines for reading and ends `VERDICT
+NONE`. `kldcompare NAME [ENGINE]` prints upstream's comparison against the
+release, for reading. Then, against ENGINE's file (by default NAME's own
+engine), it prints each part's movement from that build's capture a, in
+KLD and perplexity, beside the band. It ends `PASS-band` when every
+movement is within the band, and otherwise with `TRADE: ...; the user
+decides`. A better perplexity always passes its half. For an engine upgrade,
+name the old engine. The gates are separate. Without the file it gives `NO
+VERDICT`. Run `instrument:` once for each engine, in a window, on the
+control config; a later run replaces the file. `kld:` records each capture's
+engine beside it (`kld/NAME.engine`) after the capture succeeds. A capture
+from before this has none, so collect it again.
 
 **The keep rule.** A metric's noise is its standard deviation over its
 mean across runs of one setup. With n1 and n2 runs an arm, the smallest

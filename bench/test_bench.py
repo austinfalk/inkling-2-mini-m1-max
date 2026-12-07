@@ -9,7 +9,7 @@ edit check, the nonce and the growth corpus. No server, no GPU, standard library
 With BENCH_EVIDENCE set to a folder holding a window's saved logs/ and gates-*.jsonl, it also checks the parsers
 against those files.
 """
-import json, os, re, statistics, subprocess, sys, tempfile, time, unittest, warnings
+import json, math, os, re, statistics, subprocess, sys, tempfile, time, unittest, warnings
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -193,6 +193,8 @@ class Steps(unittest.TestCase):
         self.assertFalse(ok("odd:good.json:x"))
         self.assertFalse(ok("gates:good.json:extra"))
         self.assertFalse(ok("gates:typo.json"))
+        self.assertTrue(ok("instrument:good.json") and ok("instrument:good.json:128"))
+        self.assertFalse(ok("instrument:good.json:256"))  # at the echo prefill's cap: it would measure nothing
 
     def test_check_command(self):
         """`bench.py check` prints the resolved steps, or fails with every problem and prints none."""
@@ -679,7 +681,35 @@ def mech_row(name, plain, **kw):
     return {**row(name, **kw), "server": {"plain_step_ms": plain, "spec": {"drafted_per_round": 2.57}}}
 
 
-def run_compare(ledger, *args):
+BOTH = lambda v: {"short": v, "long": v}
+CAPS = {"a": {"short": "instrument/a.short.json", "long": "instrument/a.long.json"}}
+INSTRUMENT = lambda e, **kw: {"engine": e, "t": "2026-12-07 10:00:00",
+                              "kld": {"aa": BOTH(0.0), "band": BOTH(0.004), "chunk": 128, "captures": CAPS, **kw},
+                              "ppl": {"a": BOTH(math.exp(0.7)), "chunk": BOTH(math.exp(0.7) * 1.005)},
+                              "greedy_repeat": {"config": "ctl", "runs": 2, "prompts": 6, "identical": 6, "differ": []}}
+# upstream's kl(), as in tests/inkling2_kld.py: KL(ref || cand) over two top-K dicts
+KL_PY = ("import math\ndef kl(ref, cand):\n    if not ref or not cand:\n        return None\n"
+         "    p = {k: math.exp(v) for k, v in ref.items()}\n    q = {k: math.exp(cand[k]) for k in ref}\n"
+         "    return sum(p[k] * math.log(p[k] / q[k]) for k in p)\n")
+
+
+def capture(ps, lp=-0.7):
+    """A KLD capture of one document: a two-token top-K at each position, and each token's own logprob."""
+    top = lambda p: {"x": math.log(p), "y": math.log(1 - p)}
+    return {"docs": [{"file": "d0", "tokens": ["s"] + ["t"] * len(ps), "top": [{}] + [top(p) for p in ps],
+                      "logprob": [None] + [lp] * len(ps)}]}
+
+
+def run_compare(ledger, *args, instrumented=("26.11.4", "26.12.1")):
+    """compare on a ledger, with an instrument check beside it for each engine in instrumented, when the ledger is
+    a test's own, in a temporary folder: never in a real results folder."""
+    folder = Path(ledger).resolve().parent
+    if folder.is_relative_to(Path(tempfile.gettempdir()).resolve()):
+        for e in instrumented:
+            (folder / "instrument").mkdir(exist_ok=True)
+            (folder / "instrument" / f"{e}.json").write_text(json.dumps(INSTRUMENT(e)))
+            for c in CAPS["a"].values():
+                (folder / c).write_text(json.dumps(capture([0.5])))
     return subprocess.run([sys.executable, str(HERE / "bench.py"), "compare", "--ledger", str(ledger), *args],
                           capture_output=True, text=True)
 
@@ -925,6 +955,161 @@ class KeepRule(unittest.TestCase):
                                capture_output=True, text=True)
             self.assertIn("1 window: NOT ENOUGH for NOISE", n.stdout)
 
+    def test_compare_gives_no_verdict_without_an_instrument_check(self):
+        with tempfile.TemporaryDirectory() as t:
+            ledger = Path(t) / "ledger.jsonl"
+            ledger.write_text("".join(json.dumps(r) + "\n" for r in self.CTRL + self.H090))
+            r = run_compare(ledger, "1", "2", "3", "vs", "h090", instrumented=())
+            self.assertIn("no verdict: no instrument check for 26.11.4", r.stdout)
+            self.assertTrue(r.stdout.rstrip().endswith("VERDICT NONE: a build has no instrument check"), r.stdout)
+            self.assertIn("t1_med", r.stdout)  # the lines still print, for reading
+            r = run_compare(ledger, "1", "2", "3", "vs", "h090").stdout
+            self.assertRegex(r, r"VERDICT CONFIRM")
+            self.assertIn("instrument 26.11.4 (2026-12-07 10:00:00): A/A KLD 0.00e+00 short, 0.00e+00 long; band (prefill "
+                          "chunk 128 alone changed) KLD 4.00e-03 short, 4.00e-03 long; greedy 6/6 prompts repeat over 2 "
+                          "runs (reported, not gated)", r)
+
+    def kld_dir(self, t):
+        d = Path(t)
+        saved = b.OUT, b.SRC
+        b.OUT, b.SRC = d / "out", d / "src"
+        (b.SRC / "tests").mkdir(parents=True)
+        (b.SRC / "tests" / "inkling2_kld.py").write_text(KL_PY)
+        (b.OUT / "kld").mkdir(parents=True)
+        (b.OUT / "instrument").mkdir()
+        self.addCleanup(lambda: setattr(b, "OUT", saved[0]) or setattr(b, "SRC", saved[1]))
+        return b.OUT
+
+    def kldcompare(self, *args):
+        """Why kldcompare gives no verdict, or None."""
+        with contextlib.redirect_stdout(io.StringIO()):
+            return b.kld_compare(*args)
+
+    def test_kldcompare_gives_no_verdict_without_an_instrument_check(self):
+        with tempfile.TemporaryDirectory() as t:
+            out = self.kld_dir(t)
+            self.assertIn("no capture", self.kldcompare("x"))
+            for part in b.PARTS:
+                (out / "kld" / f"x.{part}.json").write_text(json.dumps(capture([0.5])))
+            self.assertIn("no instrument check for engine unknown", self.kldcompare("x"))
+            (out / "kld" / "x.engine").write_text("26.12.2\n")
+            self.assertIn("no instrument check for 26.12.2", self.kldcompare("x"))
+            for c in CAPS["a"].values():
+                (out / c).write_text(json.dumps(capture([0.5])))
+            for bad in ({}, INSTRUMENT("26.12.1"), {**INSTRUMENT("26.12.2"), "ppl": {}},  # another engine, no ppl
+                        {**INSTRUMENT("26.12.2"), "greedy_repeat": {"prompts": 6}},  # what instrument_line reads
+                        INSTRUMENT("26.12.2", band=BOTH(0.0)),  # a band of 0 measured nothing
+                        INSTRUMENT("26.12.2", captures={"a": {"short": "gone", "long": "gone"}})):
+                (out / "instrument" / "26.12.2.json").write_text(json.dumps(bad))
+                self.assertIn("the instrument check for 26.12.2 is incomplete", self.kldcompare("x"))
+            (out / "instrument" / "26.12.2.json").write_text(json.dumps(INSTRUMENT("26.12.2")))
+            self.assertIsNone(self.kldcompare("x"))
+
+    def test_kldcompare_holds_movement_to_the_band(self):
+        """The movement from the build's capture a, in KLD and perplexity, passes within the band and is a TRADE past
+        it; a better perplexity always passes; the reference build is NAME's engine unless one is named."""
+        with tempfile.TemporaryDirectory() as t:
+            out = self.kld_dir(t)
+            for c in CAPS["a"].values():
+                (out / c).write_text(json.dumps(capture([0.5, 0.5])))
+            (out / "instrument" / "26.12.2.json").write_text(json.dumps(INSTRUMENT("26.12.2")))
+            (out / "kld" / "x.engine").write_text("26.12.2\n")
+
+            def cand(ps, lp=-0.7):
+                for part in b.PARTS:
+                    (out / "kld" / f"x.{part}.json").write_text(json.dumps(capture(ps, lp)))
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    self.assertIsNone(b.kld_compare("x"))
+                return buf.getvalue()
+            r = cand([0.5, 0.51])
+            self.assertIn("instrument 26.12.2 (2026-12-07 10:00:00): A/A KLD", r)
+            self.assertRegex(r, r"short: movement KLD 1\.00e-04, band 4\.00e-03; perplexity 2\.0138 to 2\.0138 \(\+0\.0000%\), "
+                                r"band 0\.5000%")
+            self.assertTrue(r.rstrip().endswith("\nPASS-band"), r)
+            self.assertTrue(cand([0.5, 0.7]).rstrip().endswith(
+                "TRADE: movement 4.36e-02 over band 4.00e-03 (short); the user decides"))
+            self.assertTrue(cand([0.5, 0.5], lp=-0.8).rstrip().endswith(
+                "TRADE: perplexity +10.5171% over band 0.5000% (short); the user decides"))
+            self.assertTrue(cand([0.5, 0.5], lp=-0.6).rstrip().endswith("PASS-band"))  # better perplexity
+            self.assertNotIn("loss", cand([0.5, 0.7]).lower())
+            self.assertIn("no instrument check for 26.11.4", self.kldcompare("x", "26.11.4"))  # an upgrade's old build
+            for part in b.PARTS:  # another tokenizer, or another corpus
+                (out / "kld" / f"x.{part}.json").write_text(json.dumps(capture([0.5, 0.5]) | {"docs": [
+                    {**capture([0.5, 0.5])["docs"][0], "tokens": ["s", "u", "t"]}]}))
+            self.assertIn("do not score the same text in the same tokens", self.kldcompare("x"))
+            (out / "kld" / "x.short.json").write_text("{\"docs\": [")  # a truncated capture
+            self.assertIn("cannot score x", self.kldcompare("x"))
+
+    def instrument_fakes(self, ps):
+        booted, asked = [], iter(range(100))
+        boot = iter(["a", "b", "chunk"])
+        fakes = {"serve": lambda c: booted.append((next(boot), c["argv"])), "stop": lambda: None,
+                 "engine_of": lambda p: "26.12.2", "provenance": lambda c: {"bin_sha256": "f" * 64, "harness": "abc"},
+                 "kld_collect": lambda o, extra: Path(o).write_text(json.dumps(capture(ps[booted[-1][0]]))),
+                 "chat": lambda *a, **k: {"text": "t", "reasoning": str(next(asked)) if booted[-1][0] == "b" else "r"}}
+        saved = {k: getattr(b, k) for k in fakes}
+        self.addCleanup(lambda: [setattr(b, k, v) for k, v in saved.items()])
+        for k, v in fakes.items():
+            setattr(b, k, v)
+        return booted
+
+    def test_instrument_records_the_band(self):
+        """Three boots, a, b and a --prefill-chunk one: aa is a against b, the band a against the chunk boot; greedy
+        repeat is counted and gates nothing."""
+        with tempfile.TemporaryDirectory() as t:
+            out = self.kld_dir(t)
+            booted = self.instrument_fakes({"a": [0.5, 0.5], "b": [0.5, 0.5], "chunk": [0.5, 0.52]})
+            b.instrument({"name": "ctl", "argv": ["/bin/mlx-serve", "--prefill-chunk", "8192"]}, 128)
+            self.assertEqual([x[1] for x in booted], [["/bin/mlx-serve", "--prefill-chunk", "8192"]] * 2 +
+                             [["/bin/mlx-serve", "--prefill-chunk", "128"]])
+            r = json.loads((out / "instrument" / "26.12.2.json").read_text())
+            self.assertIsNone(b.instrument_note("26.12.2", out))
+            self.assertEqual(r["kld"]["aa"], {"short": 0.0, "long": 0.0})
+            self.assertTrue(0 < r["kld"]["band"]["short"] < 1e-3)
+            self.assertEqual((r["kld"]["chunk"], r["kld"]["builds_recorded"]), (128, True))
+            self.assertEqual(r["kld"]["captures"]["a"]["short"], "instrument/ctl.26.12.2.a.short.json")
+            self.assertEqual(r["greedy_repeat"]["differ"], list(range(len(b.GREEDY))))
+            self.assertEqual(r["greedy_repeat"]["identical"], 0)
+
+    def test_instrument_refuses_a_band_that_measures_nothing(self):
+        """A CHUNK at or over the echo prefill's cap, or the config's own width, changes nothing, so it is refused
+        before any boot; a chunk capture equal to a writes no file."""
+        with tempfile.TemporaryDirectory() as t:
+            out = self.kld_dir(t)
+            booted = self.instrument_fakes({"a": [0.5, 0.5], "b": [0.5, 0.5], "chunk": [0.5, 0.5]})
+            for argv, chunk in ((["/bin/mlx-serve"], 256), (["/bin/mlx-serve"], 512),
+                                (["/bin/mlx-serve", "--prefill-chunk", "128"], 128)):
+                with self.assertRaises(SystemExit) as e:
+                    b.instrument({"name": "ctl", "argv": argv}, chunk)
+                self.assertIn("does not change a KLD capture's prefill", str(e.exception))
+            self.assertEqual(booted, [])
+            with self.assertRaises(SystemExit) as e:
+                b.instrument({"name": "ctl", "argv": ["/bin/mlx-serve"]}, 128)
+            self.assertIn("measured no band; no file written", str(e.exception))
+            self.assertFalse((out / "instrument" / "26.12.2.json").exists())
+
+    def test_kld_step_goes_on_without_an_instrument_check(self):
+        """A kld: step with no instrument file prints NO VERDICT and returns, so a window runs its next step."""
+        with tempfile.TemporaryDirectory() as t:
+            out = self.kld_dir(t)
+            self.instrument_fakes({"a": [0.5]})
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                b.kld({"name": "x", "argv": ["/bin/mlx-serve"]})
+            self.assertIn("NO VERDICT: no instrument check for 26.12.2", buf.getvalue())
+            self.assertEqual((out / "kld" / "x.engine").read_text(), "26.12.2\n")
+
+    def test_kld_mean_at_full_precision(self):
+        """Two captures that differ at one position in 1e-6 read as such, not as upstream's printed 0.0000."""
+        with tempfile.TemporaryDirectory() as t:
+            d = self.kld_dir(t)
+            (d / "a.json").write_text(json.dumps(capture([0.5, 0.5, 0.5])))
+            (d / "b.json").write_text(json.dumps(capture([0.5, 0.5, 0.501])))
+            mean, n = b.kld_mean(d / "a.json", d / "b.json")
+            self.assertEqual(n, 1)
+            self.assertTrue(0 < mean < 1e-5, mean)
+
     def test_engine_of(self):
         with tempfile.TemporaryDirectory() as t:
             p = Path(t) / "mlx-serve"
@@ -966,7 +1151,7 @@ class KeepRule(unittest.TestCase):
         self.assertIn("row 18 f5-ctl", r.stdout)
         # Their binaries are gone and they predate prov.engine, so compare cannot place them in any noise series.
         self.assertRegex(r.stdout, r"thinkdef_med +- +NOISE OUT OF SERIES: f5-ctl: engine unknown")
-        self.assertTrue(r.stdout.rstrip().endswith("metrics left out, above"), r.stdout)
+        self.assertIn("VERDICT NONE: a build has no instrument check", r.stdout)
 
     @unittest.skipUnless(os.environ.get("BENCH_EVIDENCE") and
                          (Path(os.environ.get("BENCH_EVIDENCE", "/")).parent / "ledger.jsonl").exists(),

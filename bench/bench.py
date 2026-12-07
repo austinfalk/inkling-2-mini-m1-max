@@ -12,6 +12,8 @@ standard library only. Run it inside bench/window.sh, which stops the production
   python3 bench/bench.py refuse CONFIG    twelve borderline requests; how many the pack declines
   python3 bench/bench.py kld CONFIG       KLD against the release, with upstream's tests/inkling2_kld.py
   python3 bench/bench.py kldref           the release's own logprobs, in-process with mlx-lm (once per corpus)
+  python3 bench/bench.py instrument CONFIG [CHUNK]  one build's band: KLD captures from two boots and one at
+                                          --prefill-chunk CHUNK; compare and kldcompare give no verdict without it
   python3 bench/bench.py seedcheck CONFIG one sampled request twice with a fixed seed, twice without: is seed honoured?
   python3 bench/bench.py compare [--effect 3%] [--ledger FILE] CTRL... vs CAND...   the keep rule; rows by line
                                           number (negative from the end) or name; --ledger switches the ledger
@@ -19,7 +21,7 @@ standard library only. Run it inside bench/window.sh, which stops the production
   python3 bench/bench.py noise [--ledger FILE] ROW...  each metric's noise across rows of one setup
   python3 bench/bench.py check [--from DIR] STEP...   validate a window's steps; print them resolved, with a
                                           warm-up first when a speed run would be the first scored step
-  python3 bench/bench.py step STEP | serve CONFIG | stop | show | kldcompare NAME
+  python3 bench/bench.py step STEP | serve CONFIG | stop | show | kldcompare NAME [ENGINE]
 
 A CONFIG is a JSON file. It starts from the installed LaunchAgent's command and environment, so
 configs/control.json is production, and names only what the candidate changes (KEYS lists them). The server runs
@@ -101,7 +103,7 @@ KEYS = {"name": str, "bin": str, "model": str, "set": dict, "drop": list, "env":
         "conc": list, "depths": list, "drafting": bool, "targets": list,
         "sampler": bool}
 # The steps a window runs: CMD:CONFIG[:ARG...], a bare CONFIG (a speed run), or kldref.
-STEPS = ("run", "warm", "gates", "longgates", "odd", "grow", "refuse", "seedcheck", "kld")
+STEPS = ("run", "warm", "gates", "longgates", "odd", "grow", "refuse", "seedcheck", "kld", "instrument")
 
 # The method's bounds (bench/README.md, "The method").
 MAX_LOAD1 = 4.0      # refuse to start a step while the 1-minute load average is over this...
@@ -237,9 +239,11 @@ def check_step(step, dirs):
     errs = check_config(found)
     if cmd == "grow" and not (extra and parse_target(extra[0]) and extra[1:] in ([], ["restart"])):
         errs.append(f"{step}: grow takes grow:CONFIG:TARGET[:restart], TARGET in tokens such as 720000 or 720k")
-    elif cmd == "odd" and not (extra == [] or (len(extra) == 1 and extra[0].isdigit() and int(extra[0]) > 0)):
-        errs.append(f"{step}: odd takes odd:CONFIG[:N]")
-    elif cmd not in ("grow", "odd") and extra:
+    elif cmd in ("odd", "instrument") and not (extra == [] or (len(extra) == 1 and extra[0].isdigit() and int(extra[0]) > 0)):
+        errs.append(f"{step}: {cmd} takes {cmd}:CONFIG[:{'N' if cmd == 'odd' else 'CHUNK'}]")
+    elif cmd == "instrument" and extra and int(extra[0]) >= ECHO_CHUNK:
+        errs.append(f"{step}: CHUNK must be under {ECHO_CHUNK}, the width a KLD capture's prefill is capped at")
+    elif cmd not in ("grow", "odd", "instrument") and extra:
         errs.append(f"{step}: {cmd} takes no arguments after the config")
     return ":".join([cmd, str(found), *extra]), errs
 
@@ -1327,6 +1331,16 @@ def compare(args):
     note = seed_note({Path(l).parent for l in ledgers})
     if note:
         print(note)
+    missing = sorted({w for e in {row_engine(r) for r in ctrl + cand}
+                      for w in [instrument_note(e, Path(ledgers[0]).parent)] if w})
+    engines = sorted({e for e in (row_engine(r) for r in ctrl + cand) if e})
+    notes = ([f"no verdict: {w}" for w in missing] +
+             [instrument_line(Path(ledgers[0]).parent, e) for e in engines if not instrument_note(e, Path(ledgers[0]).parent)])
+    if notes:
+        print("\n".join(notes))
+    if missing:
+        print("VERDICT NONE: a build has no instrument check")
+        return
     shown = [l for l in lines if l.split()[0] in NOISE]
     left = sum(l.split()[0] in skip or l.split(None, 2)[2].startswith(("not comparable:", "too few runs")) for l in shown)
     if left and left == len(shown):
@@ -1745,13 +1759,115 @@ def kld_collect(out, extra):
         sys.argv, urllib.request.Request = argv, orig
 
 
-def kld_compare(name):
-    for part in ("short", "long"):
-        ref, pack = OUT / "kld" / f"release.{part}.json", OUT / "kld" / f"{name}.{part}.json"
-        if not ref.exists():
-            sys.exit(f"no reference: run `bench.py kldref` first ({ref.relative_to(REPO)})")
-        print(f"{name} {part}:", flush=True)
-        subprocess.run([sys.executable, "-I", str(SRC / "tests" / "inkling2_kld.py"), "compare", str(ref), str(pack)])
+def aligned(ref, pack):
+    """Both captures' documents, refusing a pair that does not score the same text in the same tokens, as upstream's
+    compare does."""
+    a, b = json.loads(Path(ref).read_text())["docs"], json.loads(Path(pack).read_text())["docs"]
+    if [d["file"] for d in a] != [d["file"] for d in b] or any(x["tokens"] != y["tokens"] for x, y in zip(a, b)):
+        sys.exit(f"{ref} and {pack} do not score the same text in the same tokens: another corpus, or another "
+                 f"tokenizer")
+    return list(zip(a, b))
+
+
+def kld_mean(ref, pack):
+    """The mean of upstream's per-position KL(ref || pack) over every position it scores, at full precision (its
+    printout rounds to 4 decimals), and how many positions are not 0."""
+    kl = runpy.run_path(str(SRC / "tests" / "inkling2_kld.py"))["kl"]
+    ks = [k for da, db in aligned(ref, pack) for i in range(1, len(da["tokens"]))
+          for k in [kl(da["top"][i], db["top"][i])] if k is not None]
+    if not ks:
+        sys.exit(f"{ref} and {pack} share no scored position: an empty or failed capture")
+    return statistics.fmean(ks), sum(k > 0 for k in ks)
+
+
+def ppl(ref, pack):
+    """Both captures' perplexities over the positions upstream's compare scores (each with both top-K lists)."""
+    pos = [(da["logprob"][i], db["logprob"][i]) for da, db in aligned(ref, pack) for i in range(1, len(da["tokens"]))
+           if da["top"][i] and db["top"][i]]
+    return tuple(math.exp(-statistics.fmean(x[k] for x in pos)) for k in (0, 1))
+
+
+# The prefill chunk width of the band's capture. A KLD capture is an echo request, whose prefill mlx-serve caps at
+# ECHO_CHUNK (PROMPT_LOGPROBS_CHUNK, src/engines/mlx/prefill_interleave.zig, 26.11.4 and 26.12.2), whatever
+# --prefill-chunk says. Only a width under it changes the order of the prefill math.
+ECHO_CHUNK = 256
+BAND_CHUNK = 128
+PARTS = ("short", "long")
+
+
+def instrument_note(engine, folder):
+    """Why no verdict can be given on an engine: no complete instrument file for it in folder/instrument."""
+    p = Path(folder) / "instrument" / f"{engine}.json"
+    how = "run instrument:CONFIG on a build of it in a window (bench/README.md, \"The instrument check\")"
+    if not engine or not p.is_file():
+        return f"no instrument check for {engine or 'engine unknown'}: {how}"
+    try:
+        r = json.loads(p.read_text())
+        ok = (r["engine"] == engine and all(isinstance(r[k][f][part], float) for k, f in
+                                            (("kld", "aa"), ("kld", "band"), ("ppl", "a"), ("ppl", "chunk"))
+                                            for part in PARTS)
+              and isinstance(r["t"], str) and isinstance(r["kld"]["chunk"], int)
+              and all(isinstance(r["greedy_repeat"][k], int) for k in ("identical", "runs"))
+              and all(r["kld"]["band"][part] > 0 and (Path(folder) / r["kld"]["captures"]["a"][part]).is_file()
+                      for part in PARTS) and r["greedy_repeat"]["prompts"] > 0)
+    except (ValueError, KeyError, TypeError):
+        ok = False
+    return None if ok else f"the instrument check for {engine} is incomplete ({p}): {how}"
+
+
+def instrument_line(out, eng):
+    """The instrument check for ENG, as one line: its repeatability and its numerics band."""
+    r = json.loads((Path(out) / "instrument" / f"{eng}.json").read_text())
+    g, k = r["greedy_repeat"], r["kld"]
+    return (f"instrument {eng} ({r['t']}): A/A KLD {k['aa']['short']:.2e} short, {k['aa']['long']:.2e} long; band "
+            f"(prefill chunk {k['chunk']} alone changed) KLD {k['band']['short']:.2e} short, {k['band']['long']:.2e} "
+            f"long; greedy {g['identical']}/{g['prompts']} prompts repeat over {g['runs']} runs (reported, not gated)")
+
+
+def band_verdict(inst, cand):
+    """kldcompare's lines: each part's movement from the instrument's build (its capture a) to the candidate, in KLD
+    and perplexity, against the band the instrument measured; the last line PASS-band or the first TRADE."""
+    lines, over = [], []
+    for part in PARTS:
+        a = OUT / inst["kld"]["captures"]["a"][part]
+        mv, band = kld_mean(a, cand[part])[0], inst["kld"]["band"][part]
+        p0, p1 = ppl(a, cand[part])
+        pch, pband = p1 / p0 - 1, abs(inst["ppl"]["chunk"][part] - inst["ppl"]["a"][part]) / inst["ppl"]["a"][part]
+        lines.append(f"{part}: movement KLD {mv:.2e}, band {band:.2e}; perplexity {p0:.4f} to {p1:.4f} "
+                     f"({pch:+.4%}), band {pband:.4%}")
+        if mv > band:
+            over.append(f"TRADE: movement {mv:.2e} over band {band:.2e} ({part}); the user decides")
+        elif pch > pband:  # an improvement always passes this half
+            over.append(f"TRADE: perplexity {pch:+.4%} over band {pband:.4%} ({part}); the user decides")
+    return lines + (over[:1] if over else ["PASS-band"])
+
+
+def kld_compare(name, base=None):
+    """NAME's captures: upstream's comparison against the release, for reading, then the movement from base's
+    instrument build (default: NAME's own engine) against that build's band. Returns why there is no verdict, or
+    None."""
+    engine_file = OUT / "kld" / f"{name}.engine"
+    base = base or (engine_file.read_text().strip() if engine_file.exists() else None)
+    packs = {part: OUT / "kld" / f"{name}.{part}.json" for part in PARTS}
+    gone = [str(p) for p in packs.values() if not p.is_file()]
+    if gone:
+        return f"no capture {', '.join(gone)}: run kld:CONFIG for {name} first"
+    for part in PARTS:
+        ref = OUT / "kld" / f"release.{part}.json"
+        if ref.exists():
+            print(f"{name} {part} against the release:", flush=True)
+            subprocess.run([sys.executable, "-I", str(SRC / "tests" / "inkling2_kld.py"), "compare", str(ref),
+                            str(packs[part])])
+    why = instrument_note(base, OUT)
+    if why:
+        return why
+    try:
+        lines = band_verdict(json.loads((OUT / "instrument" / f"{base}.json").read_text()), packs)
+    except (SystemExit, Exception) as e:  # captures of other text, or broken: a window's kld: step goes on
+        return f"cannot score {name}: {e}"
+    print(instrument_line(OUT, base))
+    print("\n".join(lines))
+    return None
 
 
 def kld(cfg):
@@ -1762,7 +1878,73 @@ def kld(cfg):
         kld_collect(OUT / "kld" / f"{cfg['name']}.long.json", KLD_LONG)
     finally:
         stop()
-    kld_compare(cfg["name"])
+    engine = engine_of(cfg["argv"][0])
+    label = OUT / "kld" / f"{cfg['name']}.engine"
+    if engine:  # after the captures, so a failed step leaves no old capture under a new engine
+        label.write_text(engine + "\n")
+    else:
+        label.unlink(missing_ok=True)
+    why = kld_compare(cfg["name"], engine)
+    if why:  # the captures stand; a window goes on to its next step
+        print(f"NO VERDICT: {why}")
+
+
+def with_chunk(cfg, chunk):
+    """cfg with only its prefill chunk width changed."""
+    a = list(cfg["argv"])
+    if "--prefill-chunk" in a:
+        a[a.index("--prefill-chunk") + 1] = str(chunk)
+    else:
+        a += ["--prefill-chunk", str(chunk)]
+    return {**cfg, "argv": a}
+
+
+def instrument(cfg, chunk=BAND_CHUNK):
+    """One build's instrument file, from three boots: a and b of cfg, then cfg with only --prefill-chunk changed.
+    Each takes a KLD capture (short and long). a against b is the repeatability (`aa`); a against the chunk boot is
+    the band, the KLD and perplexity movement a change of prefill math order alone makes, which kldcompare holds a
+    candidate to. The greedy prompts asked in a and b are compared, and reported only. Writes instrument/ENGINE.json,
+    without which compare and kldcompare give no verdict on that engine."""
+    engine = engine_of(cfg["argv"][0])
+    if not engine:
+        sys.exit(f"{cfg['argv'][0]}: no mlx-serve release found in the binary")
+    own = min(int(flag(cfg, "--prefill-chunk") or 8192), ECHO_CHUNK)
+    if chunk >= own:
+        sys.exit(f"instrument: CHUNK {chunk} does not change a KLD capture's prefill, which runs at {own} (an echo "
+                 f"request's prefill is capped at {ECHO_CHUNK}): give a CHUNK under {own}")
+    d = OUT / "instrument"
+    d.mkdir(parents=True, exist_ok=True)
+    caps, greedy = {arm: {} for arm in ("a", "b", "chunk")}, {}
+    for arm, c in (("a", cfg), ("b", cfg), ("chunk", with_chunk(cfg, chunk))):
+        serve(c)
+        try:
+            for part, extra in zip(PARTS, ([], KLD_LONG)):
+                caps[arm][part] = f"instrument/{cfg['name']}.{engine}.{arm}.{part}.json"
+                kld_collect(OUT / caps[arm][part], extra)
+            if arm != "chunk":
+                greedy[arm] = [chat([{"role": "user", "content": q}], 384, temperature=0, effort=PANEL_EFFORT)
+                               for q in GREEDY]
+        finally:
+            stop()
+    differ = [i for i, (x, y) in enumerate(zip(greedy["a"], greedy["b"]))
+              if (x["text"], x["reasoning"]) != (y["text"], y["reasoning"])]
+    prov = provenance(cfg)
+    res = {"engine": engine, "bin_sha256": prov["bin_sha256"], "t": time.strftime("%F %T"), "harness": prov["harness"],
+           "kld": {"aa": {}, "band": {}, "chunk": chunk, "captures": caps, "builds_recorded": bool(prov["bin_sha256"])},
+           "ppl": {"a": {}, "chunk": {}},
+           "greedy_repeat": {"config": cfg["name"], "runs": 2, "prompts": len(GREEDY),
+                             "identical": len(GREEDY) - len(differ), "differ": differ}}
+    for part in PARTS:
+        a, b, ch = (OUT / caps[arm][part] for arm in ("a", "b", "chunk"))
+        res["kld"]["aa"][part] = kld_mean(a, b)[0]
+        res["kld"]["band"][part] = kld_mean(a, ch)[0]
+        res["ppl"]["a"][part], res["ppl"]["chunk"][part] = ppl(a, ch)
+    if not all(res["kld"]["band"][part] > 0 for part in PARTS):
+        sys.exit(f"instrument: the --prefill-chunk {chunk} capture reads the same as a ({json.dumps(res['kld']['band'])}),"
+                 f" so it measured no band; no file written. Its captures stay in {d}")
+    (d / f"{engine}.json").write_text(json.dumps(res, indent=1) + "\n")
+    log("INSTRUMENT", engine, json.dumps({k: res[k] for k in ("ppl", "greedy_repeat")}),
+        json.dumps({k: res["kld"][k] for k in ("aa", "band", "chunk")}))
 
 
 def kldref():
@@ -1802,7 +1984,8 @@ def step(s):
         n = int(extra[0]) if extra else 40
         return gate_step(c, OUT / f"odd-{c['name']}.jsonl", [(f"odd, {n} answers", lambda: odd(OUT / f"odd-{c['name']}.jsonl", n))])
     {"run": run, "warm": lambda c: run(c, scored=False), "gates": gates, "longgates": lambda c: gates(c, long_only=True),
-     "refuse": refuse, "seedcheck": seedcheck, "kld": kld}[cmd](c)
+     "refuse": refuse, "seedcheck": seedcheck, "kld": kld,
+     "instrument": lambda c: instrument(c, *map(int, extra))}[cmd](c)
 
 
 def untargeted(steps):
@@ -1851,7 +2034,9 @@ if __name__ == "__main__":
     elif cmd == "check":
         check(args)
     elif cmd == "kldcompare":
-        kld_compare(args[0])
+        why = kld_compare(*args[:2])
+        if why:
+            sys.exit(f"NO VERDICT: {why}")
     elif cmd == "step":
         step(args[0])
     elif cmd == "kldref":
