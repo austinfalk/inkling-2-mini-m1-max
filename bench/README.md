@@ -49,8 +49,8 @@ round accept and the plain share, which the server log sums over the whole
 run. A target left out is named above the verdict. Prompt reading, `think`,
 `thinkdef` and the plain step still compare. `noise` refuses rows of mixed
 efforts. A name selects every row of that name, so pick rows by number to
-keep one effort. `NOISE` below was measured at `none`: measure it again on
-the first `minimal` rows of one setup.
+keep one effort. `NOISE`'s rows for those metrics are measured at
+`minimal` (below).
 
 The readiness check, the warm-up and the gates keep their own efforts
 (`none` for the warm-up and the long-context gates): they check that the
@@ -147,34 +147,85 @@ none): the tok/s or mechanism metrics the change is for.
   the runs an arm it names, sized to resolve the loss's excess over 3%) or
   `NEUTRAL` (neither).
 
-The noise, from the 14 admitted panels of the r1 code (ledger A rows 74,
-75, 77 and 79, ledger B rows 12, 15, 17, 19, 21, 23, 24, 26, 27 and 29;
-the mechanism metrics from those runs' server logs), and the runs an arm
-that resolve 3% (`bench.py plan 3%`). Those panels asked the low-effort
-workloads at `none`; their noise at `minimal` is not measured yet:
+The noise, and the runs an arm that resolve 3% (`bench.py plan 3%`). The
+metrics `minimal` moves (the low-effort workloads' scores and the drafted,
+copied and plain shares) and the plain step take the larger of two
+setups' noise at `minimal`, six panels each over two windows: r5 (ledger
+A rows 204, 205, 209, 213, 214 and 218) and the 26.12.2 build v26122i
+(rows 202, 206, 210, 212, 216 and 217). r5 reads less on greedy (0.4%
+against 1.8%), `t1_tot`, c2, c4, the 10K and 30K follow-ups and the plain
+step, and more on edits, depth and the three shares. The rest come from
+the 14 admitted panels of the r1 code (ledger A rows 74, 75, 77 and 79,
+ledger B rows 12, 15, 17, 19, 21, 23, 24, 26, 27 and 29):
 
 | Metric | Noise | Runs an arm for 3% |
 |---|---|---|
-| `greedy_med`, `t1_med` | 1.1%, 0.9% | 2 |
-| `t1_tot` | 2.0% | 4 |
-| `edit_chars_med` | 2.5% | 6 |
+| `greedy_med`, `t1_med` | 1.8%, 0.9% | 3, 2 |
+| `t1_tot` | 2.6% | 7 |
+| `edit_chars_med` | 0.9% | 2 |
 | `thinkdef_med`, `thinkdef_tot` | 2.9%, 2.6% | 8, 7 |
 | `think_med`, `think_tot` | 5.0%, 2.6% | 23, 7 |
-| `c2_aggregate`, `c4_aggregate` | 4.0%, 3.7% | 15, 13 |
+| `c2_aggregate`, `c4_aggregate` | 2.0%, 0.9% | 4, 2 |
 | `p3k_med`, `p10k_med`, `p30k_med` | 4.5%, 3.7%, 2.1% | 18, 13, 4 |
-| `depth_0`, `depth_1` | 2.5%, 1.5% | 6, 2 |
-| `plain_step_ms` | 0.5% | 2 |
-| `copy_per_round` | 1.1% | 2 |
-| `drafted_per_round` | 3.4% | 11 |
-| `plain_share` | 4.7% | 20 |
+| `follow_p3k_s`, `follow_p10k_s`, `follow_p30k_s` | 1.9%, 1.7%, 1.1% | 4, 3, 2 |
+| `depth_0`, `depth_1` | 3.9%, 4.4% | 14, 18 |
+| `plain_step_ms` | 0.7% | 2 |
+| `copy_per_round` | 1.2% | 2 |
+| `drafted_per_round` | 2.5% | 6 |
+| `plain_share` | 4.8% | 21 |
 
-At those runs a real 3% change passes about half the time; twice the runs
-make it about 80%. Split at random into two arms of the same setup, with
-one declared target, these panels gave a false `KEEP` in 1% of
-comparisons at 2 v 2 and 3 v 3, a false `REJECT` in 1% and 5-12%, and
-`CONFIRM` in 12-15% and 18-23%. A mechanism target such as
-`plain_step_ms` resolves a kernel change at 2 runs an arm where tok/s
-cannot.
+Six panels give each figure about ±30%. Three are weaker than that:
+
+- `depth_1`'s 4.4% rests on one r5 panel, row 213 (39.4 tok/s against
+  34.9-36.9). Without it, r5 reads 2.2%, and v26122i reads 2.1%.
+- `c4_aggregate`'s 0.9% is low for the 26.12.2 builds. g and h, three
+  panels each in the same windows, read 2.0% each.
+- The prefill rows keep the r1 panels' 2.1-4.5%, where the twelve
+  `minimal` panels read 0.0-0.3%.
+
+Each figure is keyed to the series it was measured on (`NOISE_SERIES`):
+the pack, the engine's release, the panel effort where it matters, and
+the harness. The `minimal` figures hold for the Uncensored 8-bit pack on
+26.11.4 and 26.12.2, at `minimal`, from #81's harness on. The r1 figures
+hold for that pack on 26.11.4 only. `compare` judges a metric only when
+every row lies inside its key, and prints `NOISE OUT OF SERIES` with the
+row and the reason otherwise. The verdict then says how many metrics it
+left out. A row's release is `prov.engine`, which `run()` reads from the
+binary's version string. A row from before that is read the same way from
+its binary while the file still matches `prov.bin_sha256`. Rows at `none`
+are outside the `minimal` series. So are 26.12.x rows on think, thinkdef
+and prefill, until that noise is measured on 26.12.x. A series pools at
+least two windows: `test_bench.py` checks it on the ledgers. Rows record
+the window they ran in (`window`); for older rows, a gap of over two hours
+starts a new window. Measure the noise again when the control setup
+changes from r5.
+
+At those runs a real 3% change passes about half the time; twice the
+runs make it about 80%. The r1 panels were split at random into two arms
+of the same setup, with one declared target, under the r1 noise. They
+gave:
+
+- a false `KEEP` in 1% of comparisons at 2 v 2 and 3 v 3;
+- a false `REJECT` in 1% at 2 v 2 and 5-12% at 3 v 3;
+- `CONFIRM` in 12-15% at 2 v 2 and 18-23% at 3 v 3.
+
+The two `minimal` setups were split every 3 v 3 way, 20 splits a setup,
+on the same rows the noise came from. Each showed one false loss in 2 of
+20 splits: `depth_0` on r5 and greedy on v26122i. That loss is a
+`REJECT` when it falls on the target, `CONFIRM` otherwise.
+
+With each low-effort tok/s metric as the target in turn, a false `KEEP`
+came in 1 of 160 split-target pairs on r5 and 3 on v26122i. With the
+rows' own targets, v26122i gave 2 false `KEEP`s in 20, both on the plain
+step. With r5's noise alone, v26122i's 160 split-target pairs gave:
+
+- a false `REJECT` in 15;
+- `CONFIRM` in 64;
+- a false `KEEP` in 5;
+- `TRADE` in 1.
+
+A mechanism target such as `plain_step_ms` resolves a kernel change at 2
+runs an arm where tok/s cannot.
 
 **Drafting changes.** Judge a change to drafting or verify on `thinkdef` at
 the default effort, with `drafted_per_round` or `plain_share` as its
@@ -230,7 +281,8 @@ line is the verdict.
 `bench.py plan EFFECT [WORKLOAD...]` prints the runs an arm that resolve
 EFFECT for each workload or metric, and the window's length in full panels.
 `bench.py noise ROW...` prints each metric's noise across rows of one
-setup: the source of `NOISE`'s tok/s rows in `bench.py`, which
+setup: the source of `NOISE`'s rows in `bench.py` (the larger of two
+setups' for the metrics `minimal` moves and the plain step), which
 `test_bench.py` checks against the ledgers when `BENCH_EVIDENCE` is set.
 
 Until the client workloads exist, test a change to client behaviour by hand.
