@@ -167,7 +167,7 @@ runs, against r5, two. Every gain or loss is `bench.py compare`:
 | Decode, sampled, effort `none` | 50.8-51.8 tok/s | 52.2-53.0 | -2.1% |
 | Edits, effort `none` (target) | 369-373 chars/s | 364-365 | +1.8% between medians; paired 0.990, 95% 0.945-1.036 |
 | Two requests at once, effort `none` | 77.4-78.6 tok/s | 70.0-70.2 | +10.6% |
-| Four requests at once, effort `none` | 83.6-84.8 tok/s | 87.3-87.4 | -3.8%, inside its 6.8% noise |
+| Four requests at once, effort `none` | 83.6-84.8 tok/s | 87.3-87.4 | -3.8%, inside its 6.8% bar then; past its 3.0% bar at the `minimal` noise, so `compare` now flags it too |
 | First token of a follow-up at 3K, 12K, 38K, effort `none` | 0.11-0.12, 0.14, 0.22 s | 0.27-0.28, 0.32, 0.46-0.47 | 2.1-2.3 times sooner |
 | Decode after 36K and 71K, effort `none` | 44.0-47.9, 39.4-44.2 tok/s | 43.4-45.1, 35.7-37.5 | equal, +19.4% |
 | Peak wired and compressed memory | 45.0-45.5 GiB | 46.6-46.8 | 1.3 GiB less |

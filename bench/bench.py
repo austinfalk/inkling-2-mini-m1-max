@@ -944,17 +944,16 @@ AT_PANEL_EFFORT = {"greedy_med", "t1_med", "t1_tot", "edit_chars_med", "c2_aggre
                    "follow_p10k_s", "follow_p30k_s", "depth_0", "depth_1", "drafted_per_round", "copy_per_round",
                    "plain_share"}
 # Each metric's run-to-run noise: its standard deviation over its mean across panels of one setup (`bench.py noise`
-# on the rows). AT_PANEL_EFFORT metrics, mechanism rows included: the larger of two setups' noise at PANEL_EFFORT,
-# six panels each over two windows: r5, ledger A rows 204, 205, 209, 213, 214 and 218, and the 26.12.2 build
-# v26122i, rows 202, 206, 210, 212, 216 and 217. r5 alone reads less than the 26.12.2 build on greedy, t1_tot,
-# c2, c4 and follow_p10k. The rest: the 14 admitted panels of the r1 code, ledger A rows 74, 75, 77 and 79 and
-# ledger B rows 12, 15, 17, 19, 21, 23, 24, 26, 27 and 29; their plain step from the same runs' server logs, as
-# those rows predate `server`.
+# on the rows). AT_PANEL_EFFORT metrics and the plain step: the larger of two setups' noise at PANEL_EFFORT, six
+# panels each over two windows: r5, ledger A rows 204, 205, 209, 213, 214 and 218, and the 26.12.2 build v26122i,
+# rows 202, 206, 210, 212, 216 and 217. r5 reads less on greedy, t1_tot, c2, c4, the 10K and 30K follow-ups and the
+# plain step, more on edits, depth and the drafted, copied and plain shares. The rest: the 14 admitted panels of the r1
+# code, ledger A rows 74, 75, 77 and 79 and ledger B rows 12, 15, 17, 19, 21, 23, 24, 26, 27 and 29.
 NOISE = {"greedy_med": 0.018, "t1_med": 0.009, "t1_tot": 0.026, "edit_chars_med": 0.009, "think_med": 0.050,
          "think_tot": 0.026, "thinkdef_med": 0.029, "thinkdef_tot": 0.026, "c2_aggregate": 0.020,
          "c4_aggregate": 0.009, "p3k_med": 0.045, "p10k_med": 0.037, "p30k_med": 0.021, "follow_p3k_s": 0.019,
          "follow_p10k_s": 0.017, "follow_p30k_s": 0.011, "depth_0": 0.039, "depth_1": 0.044, "startup_s": 0.072,
-         "plain_step_ms": 0.005, "drafted_per_round": 0.025, "copy_per_round": 0.012, "plain_share": 0.048}
+         "plain_step_ms": 0.007, "drafted_per_round": 0.025, "copy_per_round": 0.012, "plain_share": 0.048}
 LOSS_BAR = 0.03
 Z = 2.0          # standard errors: the smallest change the rule resolves is Z * noise * sqrt(1/n1 + 1/n2)
 EFFECT = 0.03    # the change compare and plan size runs for, unless told another
@@ -1226,6 +1225,9 @@ def compare(args):
         skip = AT_PANEL_EFFORT
         print("the arms asked the low-effort workloads at different efforts, which time different text from "
               "mlx-serve 26.12.1 (#1400): their metrics are left out")
+    elif any(r.get("panel_effort", "none") != PANEL_EFFORT for r in ctrl + cand):
+        print(f"the arms asked the low-effort workloads at {ctrl[0].get('panel_effort', 'none')}; NOISE for their metrics "
+              f"is measured at {PANEL_EFFORT}, so their bars can differ from those the rows were first judged by")
     targets = sorted({t for r in cand for t in (r.get("cfg") or {}).get("targets", [])})
     if targets:
         print("targets:", ", ".join(targets))

@@ -693,8 +693,8 @@ class KeepRule(unittest.TestCase):
     def line(self, ctrl, cand, metric):
         return next(l for l in b.keep_rule(ctrl, cand)[0] if l.startswith(metric + " "))
 
-    def test_gain_on_both(self):
-        """h100 beat every control on both. t1's interval lies above 1 at its 1.6% MDE; greedy's 2.6% stays inside
+    def test_gain_counts_on_a_declared_target(self):
+        """h100 beat every control on both. t1's interval lies above 1 at its 1.6% MDE; greedy's 2.7% stays inside
         its 3.3% MDE at 2 v 3. Only a declared target's gain counts."""
         both = ["greedy_med", "t1_med"]
         self.assertEqual(self.verdicts(self.CTRL, self.H100, both), ({"greedy_med": "-", "t1_med": "GAIN"}, "KEEP"))
@@ -702,6 +702,12 @@ class KeepRule(unittest.TestCase):
         self.assertEqual(verdict, "NEUTRAL")
         self.assertIn("no targets declared: no gain can count", lines)
         self.assertTrue(self.line(self.CTRL, self.H100, "t1_med").endswith("(not a target)"))
+
+    def test_gain_on_both(self):
+        """A greedy gain of 5% clears its 3.3% MDE at 2 v 3 beside h100's t1 gain: both targets gain."""
+        cand = [row("x", greedy_med=55.6, t1_med=53.3), row("x", greedy_med=55.8, t1_med=53.5)]
+        self.assertEqual(self.verdicts(self.CTRL, cand, ["greedy_med", "t1_med"]),
+                         ({"greedy_med": "GAIN", "t1_med": "GAIN"}, "KEEP"))
 
     def test_loss_over_the_bar(self):
         """h090's sampled decode lost 3.9% of the median, over max(3%, its 1.6% MDE), and its interval reached
@@ -725,8 +731,10 @@ class KeepRule(unittest.TestCase):
 
     def test_gain_with_a_lone_loss_asks_for_a_rerun(self):
         ctrl = [row("c", greedy_med=v, t1_med=w) for v, w in ((53.8, 52.3), (52.8, 51.9), (53.0, 51.0))]
-        cand = [row("x", greedy_med=v, t1_med=w) for v, w in ((54.4, 50.2), (54.5, 49.6))]
-        self.assertTrue(self.verdicts(ctrl, cand, ["greedy_med"])[1].startswith("CONFIRM: rerun t1_med"))
+        cand = [row("x", greedy_med=v, t1_med=w) for v, w in ((55.6, 50.2), (55.8, 49.6))]
+        v, verdict = self.verdicts(ctrl, cand, ["greedy_med"])
+        self.assertEqual((v["greedy_med"], v["t1_med"]), ("GAIN", "LOSS"))
+        self.assertTrue(verdict.startswith("CONFIRM: rerun t1_med"))
 
     def test_td_loss(self):
         """td-1.0's reasoning ran 6% under its controls. The old rule's 10% bar (the range of 13 panels) let it
@@ -777,7 +785,7 @@ class KeepRule(unittest.TestCase):
         self.assertIn("MDE 2.6% at 10 v 10", self.line(ctrl, cand, "thinkdef_med"))
 
     def test_targeted_mechanism(self):
-        """A 2.6% faster plain step clears its 1.0% MDE at 2 v 2: a gain only when the change targets it. A
+        """A 2.6% faster plain step clears its 1.4% MDE at 2 v 2: a gain only when the change targets it. A
         mechanism gain with a tok/s loss is a trade."""
         ctrl = [mech_row("c", 19.3), mech_row("c", 19.4)]
         cand = [mech_row("x", 18.8), mech_row("x", 18.9)]
@@ -864,6 +872,9 @@ class KeepRule(unittest.TestCase):
             lines, _ = b.keep_rule(ctrl, new, ["greedy_med", "thinkdef_med"], skip=b.AT_PANEL_EFFORT)
             self.assertIn("targets not judged, the arms asked them at different efforts: greedy_med", lines)
             self.assertNotIn("not comparable", run_compare(ledger, "4", "vs", "5").stdout)
+            self.assertNotIn("NOISE for their metrics", run_compare(ledger, "4", "vs", "5").stdout)
+            self.assertIn("at none; NOISE for their metrics is measured at minimal",
+                          run_compare(ledger, "1", "2", "vs", "3").stdout)
             n = subprocess.run([sys.executable, str(HERE / "bench.py"), "noise", "--ledger", str(ledger), "1", "4"],
                                capture_output=True, text=True)
             self.assertNotEqual(n.returncode, 0)
@@ -901,8 +912,8 @@ class KeepRule(unittest.TestCase):
                          (Path(os.environ.get("BENCH_EVIDENCE", "/")).parent / "ledger.jsonl").exists(),
                          "set BENCH_EVIDENCE to ledger B's folder, beside ledger A")
     def test_noise_from_the_ledgers(self):
-        """NOISE is noise_of() over the rows it cites: AT_PANEL_EFFORT metrics the larger of r5's and v26122i's six
-        panels at PANEL_EFFORT, the other tok/s rows the 14 admitted r1 panels."""
+        """NOISE is noise_of() over the rows it cites: AT_PANEL_EFFORT metrics and the plain step the larger of r5's
+        and v26122i's six panels at PANEL_EFFORT, the rest the 14 admitted r1 panels."""
         ev = Path(os.environ["BENCH_EVIDENCE"])
         pick = lambda path, ns: [json.loads(l) for i, l in enumerate(path.read_text().splitlines(), 1) if i in ns]
         rows_ = pick(ev.parent / "ledger.jsonl", {74, 75, 77, 79}) + \
@@ -914,10 +925,11 @@ class KeepRule(unittest.TestCase):
         for name, rows in (("r5", r5), ("v26122i", v26122i)):
             self.assertEqual({r["name"] for r in rows}, {name})
             self.assertEqual({r.get("panel_effort") for r in rows}, {b.PANEL_EFFORT})
-        got = {m: cv for m, (cv, n) in b.noise_of(rows_).items() if m not in b.AT_PANEL_EFFORT}
-        low = [b.noise_of(r5), b.noise_of(v26122i)]
-        got.update({m: max(s[m][0] for s in low) for m in b.AT_PANEL_EFFORT})
-        self.assertEqual(got, {m: v for m, v in b.NOISE.items() if m not in ("plain_step_ms",)})
+        low = b.AT_PANEL_EFFORT | {"plain_step_ms"}
+        got = {m: cv for m, (cv, n) in b.noise_of(rows_).items() if m not in low}
+        two = [b.noise_of(r5), b.noise_of(v26122i)]
+        got.update({m: max(s[m][0] for s in two) for m in low})
+        self.assertEqual(got, b.NOISE)
 
 
 if __name__ == "__main__":
