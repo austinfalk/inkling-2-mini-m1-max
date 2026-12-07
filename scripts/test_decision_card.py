@@ -67,6 +67,18 @@ class Tradeoffs(unittest.TestCase):
                 "- <!-- Pending: commented -->\n")
         self.assertEqual(sh("check-tradeoffs.sh", body).returncode, 0)
 
+    def test_subheadings_stay_in_their_section(self):
+        body = "## Tradeoffs\n### Costs\n- zig build test\n\n## Verification\n### Gates\n- Pending: zig build test\n"
+        self.assertEqual(sh("check-tradeoffs.sh", body).returncode, 0)
+        self.assertEqual(sh("check-tradeoffs.sh", body.replace("### Costs\n- zig", "### Costs\n- not zig")).returncode, 1)
+
+    def test_wrapped_lines_and_blank_lines(self):
+        """A wrapped line that starts with pending is no item; a blank line before an item's sub-bullets keeps them."""
+        wrapped = "## Tradeoffs\nNone\n\n## Verification\n- The KLD run is\n  pending review elsewhere.\n"
+        self.assertEqual(sh("check-tradeoffs.sh", wrapped).returncode, 0)
+        gap = "## Tradeoffs\nNone\n\n## Verification\n- **Pending:**\n\n  - zig build test\n"
+        self.assertIn("item: zig build test", sh("check-tradeoffs.sh", gap).stdout)
+
     def test_an_item_with_no_text_fails(self):
         r = sh("check-tradeoffs.sh", "## Tradeoffs\nNone\n\n## Verification\n- Pending\n")
         self.assertEqual(r.returncode, 1)
@@ -85,8 +97,13 @@ class DecisionCard(unittest.TestCase):
                          "- Costs 2% on c4 (inferred from one panel).\n"
                          "- Pending: the gates on this tree, queued for the next window.\n")
 
-    def test_card_reads_whole_words(self):
-        self.assertIn("(none)", sh("decision-card.sh", "## Why\nDepending on spending floors.\n", "-").stdout)
+    def test_card_reads_words_from_their_start(self):
+        self.assertIn("(none)", sh("decision-card.sh", "## Why\nDepending on spending.\n", "-").stdout)
+        self.assertIn("Two floors, provisionally.", sh("decision-card.sh", "## Why\nTwo floors, provisionally.\n", "-").stdout)
+
+    def test_card_skips_comments(self):
+        body = "## Tradeoffs\n<!-- each item that opens\n\"Pending\" -->\nNone\n"
+        self.assertTrue(sh("decision-card.sh", body, "-").stdout.endswith("## Caveats\n(none)\n"))
 
     def test_card_without_either(self):
         self.assertEqual(sh("decision-card.sh", "## Why\nx\n", "-").stdout,

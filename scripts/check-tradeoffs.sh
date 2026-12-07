@@ -25,12 +25,12 @@ function opener(line,    low, p, after) {
 	return after
 }
 { sub(/\r$/, "") }
-/^[[:space:]]*(```|~~~)/ { fence = !fence }
-!fence && /^##+ / {
-	close_item(); t = 0; v = 0
-	h = tolower($0)
+/^[[:space:]]*(```|~~~)/ { fence = !fence; next }
+# A section is a ## heading; Verification may also be a ### one. A deeper heading inside a section stays in it.
+!fence && (/^## / || tolower($0) ~ /^### verification([[:space:]:]|$)/) {
+	close_item(); t = 0; v = 0; para = 1
 	if ($0 ~ /^## Tradeoffs([[:space:]:]|$)/) { t = 1; found = 1; sub(/^## Tradeoffs[[:space:]:]*/, ""); if ($0 ~ /[^[:space:]]/) text = 1; trade = trade " " $0; next }
-	if (h ~ /^##+ verification([[:space:]:]|$)/) { v = 1; next }
+	if (tolower($0) ~ /^###? verification([[:space:]:]|$)/) { v = 1; next }
 }
 {
 	line = $0
@@ -42,9 +42,13 @@ function opener(line,    low, p, after) {
 	}
 }
 v && !fence {
-	if (line ~ /^[[:space:]]*$/ || line ~ /^([-*+]|[0-9]+[.)])[[:space:]]/) close_item()
+	blank = line ~ /^[[:space:]]*$/
+	bullet = line ~ /^[[:space:]]*([-*+]|[0-9]+[.)])[[:space:]]/
+	# A blank line ends an item once it has text; a new top-level bullet always does.
+	if (blank && squash(item) != "" || line ~ /^([-*+]|[0-9]+[.)])[[:space:]]/) close_item()
 	if (open) { sub(/^[[:space:]]*([-*+]|[0-9]+[.)])[[:space:]]+/, "", line); item = item " " line }
-	else item = " " opener(line)
+	else if (bullet || para) item = " " opener(line)  # a bare line opens an item only where a paragraph starts
+	para = blank
 }
 t && line ~ /[^[:space:]]/ { text = 1 }
 t { trade = trade " " line }
