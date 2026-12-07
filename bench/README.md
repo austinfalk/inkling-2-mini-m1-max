@@ -81,7 +81,8 @@ The run also records:
   video encoder and Time Machine use;
 - `io_mb_s`: what the disks read and wrote, in MB/s, from the warm-up's
   answer to the last request, less what macOS wrote to swap (swap the server
-  causes is its own cost, for `compare` to see). It is a mean over the panel:
+  causes is its own cost, for `compare` to see). That leaves out another
+  process's swap-outs too, and still counts swap-ins. It is a mean over the panel:
   a 20 GB model load in another process, spread over a ~20 min panel, stays
   under the bar. `gpu_events`: the `gpuEvent-*.ips`
   reports macOS wrote to `/Library/Logs/DiagnosticReports` during the run;
