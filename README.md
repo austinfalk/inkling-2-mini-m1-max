@@ -29,7 +29,8 @@ Against stock mlx-serve 26.11.4 serving the release on the same Mac
 
 Stock runs this model without speculative decoding; namp's patch turns it
 on, and this repo's patch and flags add the rest. r6, on mlx-serve 26.12.2,
-runs as fast as r5 at a matched effort ([CHANGELOG.md](CHANGELOG.md)).
+showed no speed change against r5 at a matched effort, three runs a
+side ([CHANGELOG.md](CHANGELOG.md)).
 
 When you finish:
 

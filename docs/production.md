@@ -10,7 +10,7 @@ this repo's patch on top. The build folder is
 `~/.mlx-serve/builds/26.12.2-inkling2-m1-f41f9a73`: the tag, then the first
 8 hex digits of the SHA-256 of both patches joined. At a matched effort it
 decodes, edits, reasons and reads prompts as r5 does, each inside its
-noise: what it brings is 26.12.2's upstream fixes, not speed
+noise (no change resolved at three runs a side, with pre-fix tools): what it brings is 26.12.2's upstream fixes, not speed
 ([mlx-serve 26.12.2](findings.md#mlx-serve-26122-with-namps-patch-carried)).
 A request at effort `none` that declares no tools now answers without
 reasoning (upstream's #1400), so such turns start sooner and hold less
@@ -102,11 +102,14 @@ bump.
 PR #83's build and r5, three runs each, alternated, the low-effort
 workloads at `minimal`
 ([mlx-serve 26.12.2](findings.md#mlx-serve-26122-with-namps-patch-carried)):
-no tok/s metric resolved a change against either. Greedy decode 54.5-56.4
+no tok/s metric resolved a change against either (pre-fix tools; three
+runs a side resolve 1.8% on greedy decode to 4.7% on reasoning at the
+default effort). Greedy decode 54.5-56.4
 tok/s against r5's 54.0-54.2 (+3.5% between medians, paired 1.008),
 edits 371-374 chars/s against 366-370 (+1.9%, paired 1.017), reasoning at
 the default effort 56.9-58.5 against 55.2-57.2 (+0.9%), prompt reading and
-the plain step equal, peak memory 46.4-46.7 GiB against 46.2-46.4. #83's
+the plain step equal, peak memory 46.4-46.7 GiB against 46.2-46.4 (0.37
+GiB more between medians; no noise row for memory). #83's
 build reads verifies of 6-8 rows with upstream's lanes read, which changes
 their bits; it ran as r6 (r6 against it: greedy paired 0.985, edits
 1.003, neither resolved). The
@@ -154,7 +157,9 @@ to swap at every check:
   fixed revisions (`bench/corpus.py`), not taken from the mlx-serve pin, and
   score the same token ids as the release's reference
   ([The pack](findings.md#the-pack)).
-- Refusals: not run since r0. On r0's engine the pack declined none of 12.
+- Refusals: Inkling uncensored pack: refusal rate not measured (dropped by
+  the user, 2026-12-07). On r0's engine the pack declined none of 12
+  borderline asks.
 
 #82's build (`dev-v26122h`, window gates26122h, 2026-12-05) and #83's
 (`dev-v26122i`, window gates26122i, 2026-12-06) passed the same gates; their
@@ -225,9 +230,10 @@ matches r0's 18.6-18.8), a one-row trunk kernel and fewer command buffers
    faster than r5 at `minimal` and 13.1% faster after 36K (window ri26122).
    r6, with namp's read for every verify, and #83's build, with the lanes
    read at 6-8 rows, both decode as r5 (window rg26122). The first build
-   chose 6-row rounds in 13% of its rounds (r6 0.2%, #83's build 1-4%, r5
-   0.1%) and 5-row rounds in 22% (r6 45%, r5 38%) (`rows_hist` in the
-   server logs, three runs an arm). The cause is not traced. Estimate: up
+   chose 6-row rounds in 13% of its rounds in ri26122 (#83's build 0.9%
+   there and 4.0% in rg26122; r6 0.2% and r5 0.1% in rg26122) and 5-row
+   rounds in 22% (r6 45%, r5 38%) (`rows_hist` in the server logs, three
+   runs an arm, across two windows). The cause is not traced. Estimate: up
    to 2.6% faster decode, without that build's edits loss.
 3. **The ninth verified row.** A copy round's cost jumps about 10 ms
    from 8 rows to 9, on r6 (13 starts) and on r5 (29). About 4.9 ms of

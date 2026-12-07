@@ -113,6 +113,13 @@ the 3% rule ([Accepted trades](#accepted-trades)). KLD from the release was
 
 ### mlx-serve 26.12.2 with namp's patch carried
 
+Every verdict in this section is scored with pre-fix tools: the harness at
+600c78a, before PRs #84-#88 change it. Re-scored with those PRs, four
+move. #84's noise turns rg26122's g against r5 from NEUTRAL to KEEP and
+ri26122's i against r5 from KEEP to NEUTRAL. #87 leaves w26122a's targets
+unjudged as DIFFERENT TEXT, so its g and h against r5 go from TRADE and
+REJECT to NEUTRAL. #88 moves none.
+
 Stock mlx-serve still does not draft on an M1. 26.12.1 loads the drafter
 only on Apple9 and later (`draftsOn` in `src/plugins/inkling2/plugin.zig`),
 so it serves this model one token a step. Against r5 (window s2612a,
@@ -151,7 +158,8 @@ each step against r5.
   with this repo's parts 1 and 8. On the server's `[rounds]` ladder
   (medians over g's 9 starts and h's 8, builds below) namp's read made
   rounds of 2-5 rows 0.9-4.0 ms cheaper and of 9-16 rows 1.6-3.5 ms
-  cheaper, and the lanes read was 0.7-2.2 ms cheaper at 6-8 rows. r6 reads
+  cheaper, and the lanes read was 0.7-2.2 ms cheaper at 6-8 rows (h against
+g). r6 reads
   every round with namp's kernel, as r5 does. Against r5 (medians over r6's
   13 starts and r5's 29) its copied rounds cost from 0.7 ms less to 1.0 ms
   more, and its drafted rounds 0.6-1.1 ms less up to 7 drafts.
@@ -166,9 +174,9 @@ Three builds raced r5:
   r5's ([Tried and rejected](#tried-and-rejected)).
 
 **The first race.** Window w26122a (2026-12-05, ledger A rows 193-201; rows
-193 and 194 void, a Time Machine backup): h, three runs, against r5, two,
-with the panel's low-effort workloads at effort `none`. Every gain or loss
-is `bench.py compare`:
+193 and 194 void, a Time Machine backup): h, three runs, and g, two
+(rows 197 and 201), against r5, two, with the panel's low-effort workloads
+at effort `none`. Every gain or loss is `bench.py compare`:
 
 | Workload | h | r5 | Change |
 |---|---|---|---|
@@ -202,6 +210,14 @@ way: greedy -3.8%, sampled -2.7%, edits +6.3%, two at once +12.9%, four
 One of r5's two rows, 198, also carries the flag `LOOP:edit`. Since #81 the
 panel asks these workloads at `minimal`, which reasons on both.
 
+g against h in the same window, both on 26.12.2 and so both answering at
+`none` without reasoning (2 v 3, `cmp-g-h.txt`): TRADE. Edits 6.7% faster
+(paired 1.067, 95% 1.021-1.113) against reasoning at the default effort
+5.3% slower (paired 0.972, 95% 0.919-1.025) and decode after 71K 8.0%
+slower (0.920, 95% 0.885-1.048). Decode after 36K read +2.4% (95%
+0.906-1.069), and one of g's two 3K follow-ups took 0.35 s against
+0.11-0.12.
+
 Unit 7 (2026-12-05 20:23-20:37) booted r5, h and g twice each, alternating,
 and sent the six greedy asks at temperature 0, 384 tokens, at three
 efforts. The geometric mean of decode over r5's, paired by ask, with a
@@ -213,7 +229,9 @@ t-interval over the six asks (a small sample: two starts an arm):
 | `minimal` (both reason) | 1.033 | 1.002-1.065 | 1.010-1.092 | 1.001 |
 | None named, `high` (both reason) | 1.029 | 1.004-1.055 | 1.008-1.078 | 1.002 |
 
-Every arm took 18.3-18.7 ms a plain step there; h took fewer rounds for the
+So at `minimal` h decoded greedy about 3% faster than g (inferred from
+each against r5, two starts an arm). Every arm took 18.3-18.7 ms a plain
+step there; h took fewer rounds for the
 same tokens (817 against 861 at `minimal`, 2.45 against 2.35 accepted a
 round). Files: `bench/out/v26.12.2/` (`gp.py`, `gp.jsonl`, the compare
 outputs).
@@ -277,10 +295,12 @@ against h: TRADE, edits about 5.6% faster (paired 1.056, 95% 1.015-1.097;
 0.891-1.000). The compare outputs are `bench/out/v26.12.2/cmp-ri-*.txt`.
 
 **The race for r6.** i reads 6-8-row verifies with the lanes read, so its
-bits there differ from r5's; g keeps namp's read, and r5's arithmetic, at
-every row count. Window rg26122 (2026-12-06 13:38-16:36, ledger A rows
-211-219): g, i and r5, three runs each, alternated after an unscored
-warm-up of g, the low-effort workloads at `minimal`:
+bits there differ from g's; g keeps namp's read at every row count, the
+kernel source r5 runs (r5's arithmetic there is inferred from the same
+source: the in-server verify check ran on 26.11.4 and is gone in r6).
+Window rg26122 (2026-12-06 13:38-16:36, ledger A rows 211-219): g, i and
+r5, three runs each, after an unscored warm-up of g, in the order g i r5,
+r5 g i, i r5 g, the low-effort workloads at `minimal`:
 
 | Workload | g | i | r5 | g against r5 | g against i |
 |---|---|---|---|---|---|
@@ -294,21 +314,28 @@ warm-up of g, the low-effort workloads at `minimal`:
 | First token of a follow-up at 3K, 12K, 38K | 0.27-0.28, 0.32, 0.46 s | 0.27-0.28, 0.32-0.33, 0.46-0.47 | 0.27-0.28, 0.32, 0.46 | equal | equal |
 | Decode after 36K and 71K | 44.9-50.6, 35.4-37.3 tok/s | 44.0-46.2, 36.0-38.3 | 43.0-45.8, 34.9-39.4 | +4.4% (95% 0.980-1.177), +4.0% | +6.5% (95% 0.972-1.150), -0.3% |
 | Plain step (target) | 18.5-18.8 ms | 18.7-18.8 | 18.7-18.9 | equal | equal |
-| Peak wired and compressed memory | 46.4-46.7 GiB | 46.4-46.7 | 46.2-46.4 | 0.35 GiB more between medians | equal |
+| Peak wired and compressed memory | 46.4-46.7 GiB | 46.4-46.7 | 46.2-46.4 | 0.37 GiB more between medians (0.25 against r5's six rows) | equal |
 
-Every pair is NEUTRAL: g against r5, g against i and i against r5, and
-again with i's and r5's rows from ri26122 added (3 v 6 and 6 v 6). The
+With pre-fix tools every pair is NEUTRAL: g against r5, g against i and
+i against r5, and again with i's and r5's rows from ri26122 added (3 v 6
+and 6 v 6). The
 loss bars come from panels at `none` (`NOISE`). The weakest sign is g's
 sampled decode against i, paired 0.979, which shrinks to 0.995 against
-i's six rows. i's cheaper 6-8-row rounds (0.8-2.0 ms on the ladder, medians over
-starts) did not show: i chose 7-row rounds in 28% of its rounds and g in 10%, g 5-row
-rounds in 45% and i in 27% (`rows_hist`), and both decode as r5. One
+i's six rows. The closest to a loss is the sampled total, `t1_tot`,
+paired 0.968 (95% 0.935-1.000) against its 3.3% bar, and 0.988 pooled.
+These are point estimates inside the bar; the sampled interval reaches
+3.6%. i's 6-8-row rounds, 0.8-2.0 ms cheaper than g's on the ladder
+(medians over starts), did not show: i chose 7-row rounds in 28% of its
+rounds and g in 10%, g 5-row rounds in 45% and i in 27% (`rows_hist`),
+and both decode as r5. One
 reasoning answer each of r5 (row 213) and g (row 219) held 3-6
 out-of-script characters, sampled reasoning drifting into another script,
 as r5 has before (3 of its 600 saved answers); none of i's. The compare
 outputs are `bench/out/v26.12.2/cmp-rg-*.txt`, and `cmp-pool-*.txt` with
 ri26122's rows added; the window's script, log and pick are `u11.*` and
-`r6choice` there.
+`r6choice` there. With #84's noise at `minimal`, g against r5 at 3 v 3
+reads KEEP on edits (+1.9%, paired 1.017, 95% 1.002-1.031); against r5's
+six rows it stays NEUTRAL.
 
 **Output at temperature 0** (2026-12-06; answers in `bench/out/outcheck/`;
 the tools, ladder hook, configs, kernel copies and every comparison in
@@ -323,20 +350,26 @@ asks, at `minimal` and at the default effort.
     rows.
   - The prefix cache's hit count moves the prompt's split. Asks that
     hit 0 or 8 cached tokens, then 11, changed from their first token.
-- With drafting off (`--no-drafter`), g and i gave the same text and
-  logprobs, 36 of 36, across two starts.
-- With one fixed ladder built in, g gave the same text in two starts
-  (18 of 18). There, i differed from g on 33 of 36: i's lanes read
-  changes the output. The KLD does not see it: g and i match there at
-  every position (inferred: the KLD reads prompts, and a prompt never runs
-  a 6-8-row verify).
+- With drafting off (`--no-drafter`), g and i gave the same text on 36 of
+  36 asks, one start each, and the same logprobs on the 25 that recorded
+  them.
+- With one fixed ladder built in, g gave the same text in two starts on
+  the 18 `minimal` asks. There, i (one start) differed from g on 33 of 36:
+  i's lanes read changes the output (inferred; i was not repeated under
+  the ladder). The KLD does not see it: g and i match there at every
+  position (inferred: the KLD reads prompts, and a prompt never runs a
+  6-8-row verify).
 - r5 against g:
   - With drafting off, 6 of 36 the same. The edits matched in text, 5
     of 6, and their logprobs differed at 2-20 of 877-5,699 positions,
     by 2e-6 to 0.007 nats.
-  - On the KLD texts, the prompt logprobs matched at 73,479 of 73,732
-    positions. Every difference falls in a text's last 30 positions, by
-    up to 0.19 nats. g and i matched at every position.
+  - On the KLD texts, each text token's logprob matched at 73,479 of
+    73,732 positions, and the top-20 lists at 73,422 of 73,722 (from the
+    second position). Every difference falls in exactly the last 30
+    positions of each of the 10 texts, by up to 0.19 nats on the text
+    token and 0.98 on a top-20 entry. g, h and i matched one another at
+    every position, so the difference is shared by every 26.12.2 build,
+    whatever verify read it uses.
   - The inkling2 Metal kernels that run on an M1 are the same code in
     r5 and r6, comments aside, but for changes this pack never runs:
     3-bit helpers, a flag that is always on before Apple9, and #1350's
@@ -360,10 +393,12 @@ asks, at `minimal` and at the default effort.
   ([Gates and quality](production.md#gates-and-quality)). i passed the same
   gates in gates26122i.
 
-**Kept** (r6): g, over i and over a TRADE against h. g and i ran as one
-another and as r5, with r5's KLD to four digits and every gate passed; g
-carries one part fewer, and keeps r5's verify arithmetic at every row
-count, where i changes the bits of 6-8-row verifies. r6 matches r5 with no loss outside the noise. Its case is 26.12.2's upstream fixes carried
+**Kept** (r6): g, over i and over a TRADE against h (w26122a, above). g
+and i ran as one another and as r5 (pre-fix tools), with r5's KLD to four
+digits and every gate passed; g carries one part fewer, where i changes the
+bits of 6-8-row verifies. No loss against r5 resolved at 3 runs a side,
+which resolves 1.8% on greedy decode, 4.1% on edits and after 36K, and
+4.7% on reasoning at the default effort. Its case is 26.12.2's upstream fixes carried
 with no speed loss, not a speed gain. Among the fixes that reach this setup
 *(sourced: upstream's log from 26.11.4 to 26.12.2; none measured alone on
 r6, #1350 and #1400 on earlier builds)*: Gumbel uniforms below one, so
@@ -615,13 +650,14 @@ channel. It was unreleased then, so r5 did not carry it. It came with
   **Closed** before it was installed: r6 reads every round with namp's
   kernel and edits as r5
   ([mlx-serve 26.12.2](#mlx-serve-26122-with-namps-patch-carried)).
-- **Decode after 36K 6.4% slower than #82's build** (0.936, 95%
-  0.891-1.000), and greedy 2.7% slower between medians (paired 0.988,
-  unresolved), in exchange for edits about 5.6% faster (paired 1.056, 95%
-  1.015-1.097; 11.0% between medians). Measured on i in window ri26122;
-  r6 (g) ran as i in rg26122, so it holds the same trade (inferred: g and h
-  never shared a window). Against r5, r6 read +4.4% after 36K,
-  unresolved (95% 0.980-1.177). Accepted with r6.
+- **Against #82's build, which was never installed:** g against h in
+  w26122a (2 v 3, at `none`) traded edits 6.7% faster for reasoning at the
+  default effort 5.3% slower and decode after 71K 8.0% slower; unit 7 put
+  h about 3% faster on greedy at `minimal` (inferred, two starts an arm).
+  After 36K it is unresolved: g read +2.4% against h there and +6.5%
+  against i in rg26122, where ri26122 had i 6.4% behind h. Against r5,
+  r6 read +4.4% after 36K, unresolved (95% 0.980-1.177). Accepted with r6
+  (pre-fix tools).
 
 ## The pack
 
@@ -866,7 +902,7 @@ an after-restart check pass with measured memory headroom.
 
 | Change | Result | Source | Reopen if |
 |---|---|---|---|
-| Read verifies of 6-8 rows with upstream's lanes read, the rest with namp's (`dev-v26122i`, PR #83) | Ran as r6: every tok/s metric inside its noise, greedy paired 1.015 and edits 0.997 against r6 (window rg26122). Its 6-8-row rounds cost 0.8-2.0 ms less on the ladder, but at those rows a verify's bits are the lanes read's, so near-ties go another way than on r5. KLD and gates as r6. r6 does the same with one part fewer | rg26122, ledger A rows 211-219 | A race shows it faster than r6 |
+| Read verifies of 6-8 rows with upstream's lanes read, the rest with namp's (`dev-v26122i`, PR #83) | Ran as r6: every tok/s metric inside its noise, greedy paired 1.015 and edits 0.997 against r6 (window rg26122). Its 6-8-row rounds cost 0.8-2.0 ms less than r6's on the ladder, but at those rows a verify's bits are the lanes read's, so near-ties go another way than on r5. KLD and gates as r6. r6 does the same with one part fewer | rg26122, ledger A rows 211-219 | A race shows it faster than r6 |
 | Carry upstream's sampler fix ([#1350](https://github.com/ddalcu/mlx-serve/pull/1350)) | No random tokens to fix: 0 out-of-script tokens in 42,711 sampled tokens at the default effort, where the bug's stated 1.2% rate gives about 181 (35.7% of the vocabulary is out-of-script). The fix build was neutral on speed, with the same KLD and gates. It came with 26.12.1, and r6 serves it | odd-control and odd-sampler, window sampler, bench/out/2026-11-29 | The odd gate counts out-of-script tokens on a build |
 | `--kv-quant 4` | 4% faster short, 9% at 71K, 0.02 KLD from the release | 2026-11-27, raw data not kept | A lossy trade is wanted for long context |
 | Prefill chunk 8192 | Read as fast to 38K, then ran out of GPU memory at 71K and 111K | chunk8k, ledger B rows 15-17 | Memory is sampled at 1 Hz and admission bills the larger chunk |

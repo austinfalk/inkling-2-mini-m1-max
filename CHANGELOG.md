@@ -8,7 +8,8 @@ first. Each entry is the release's notes on GitHub.
 Code from PRs #82 and this entry's PR, tagged on its docs merge. mlx-serve
 26.12.2 with namp's patch carried onto it by this repo, since namp's last
 rebase is onto 26.11.4, and this repo's patch on top in seven parts. At a
-matched effort r6 runs as fast as r5: it brings 26.12.2's upstream fixes
+matched effort no speed change against r5 resolved at three runs a side
+(pre-fix tools): r6 brings 26.12.2's upstream fixes
 (among them #1350, #1400, #1450, #1434 and MLX 0.33), not speed. With
 #1400, a request at effort `none` that declares no tools answers with no
 reasoning.
@@ -36,7 +37,8 @@ reasoning.
 - **Speed:** window rg26122 (2026-12-06), 3 runs each of r6's code, PR
   #83's build (the lanes read for verifies of 6-8 rows) and r5, alternated,
   the low-effort workloads at `minimal`. r6 against r5 and against #83's
-  build: no tok/s metric resolved a change. Greedy decode 54.5-56.4 tok/s
+  build: no tok/s metric resolved a change (pre-fix tools; with #84's
+  noise, edits +1.9% read KEEP at 3 v 3). Greedy decode 54.5-56.4 tok/s
   (r5 54.0-54.2), edits 371-374 chars/s (366-370), reasoning at the default
   effort 56.9-58.5 tok/s (55.2-57.2), prompt reading and the plain step
   equal, peak memory 46.4-46.7 GiB (46.2-46.4). The A/B is in
@@ -48,13 +50,17 @@ reasoning.
   follow-ups 2.1-2.3 times sooner and 1.3 GiB less memory at effort `none`
   were #1400's, and its +19.4% after 71K there did not recur at `minimal`
   (+1.9%).
-- **Quality:** gates passed, needles to 255K with every follow-up right; 0
-  out-of-script tokens in 30,312. KLD 0.0092 short and 0.0109 long from the
-  release, as r5. `verify.sh`: not yet run on the installed build.
-- **Accepted trades:** against #82's build, decode after 36K slower for
-  edits faster. Measured on #83's build in window ri26122 (6.4% slower,
-  5.6% faster); r6 matched #83's build in rg26122, so it holds the same
-  trade (inferred). Against r5, none.
+- **Quality:** gates passed (window gates26122g, 2026-12-06), needles to
+  255K with every follow-up right; 0 out-of-script tokens in 30,312 there.
+  In the race, one reasoning answer of g's three runs (row 219) held 3
+  out-of-script characters, as one of r5's held 6. KLD 0.0092 short and
+  0.0109 long from the release (2026-12-05), as r5. Inkling uncensored pack: refusal rate not measured
+  (dropped by the user, 2026-12-07). `verify.sh`: not yet run on the
+  installed build.
+- **Accepted trades:** against r5, none resolved (pre-fix tools); peak
+  memory read 0.37 GiB higher between medians, with no noise row. #82's
+  build was never installed; against it, see
+  [findings](docs/findings.md#accepted-trades).
 - **Known issues:** as r1. A request at effort `none` that declares no tools
   no longer reasons, by upstream's design.
 
