@@ -116,7 +116,12 @@ SWAP_MAX_MIB = 256  # what a gate may write to swap: more means the server press
 NEEDLE_TOKENS_PER_TARGET = 1.13  # prompt tokens per needle() target token (241680 for 215000 on this corpus)
 NEEDLE_REPLY = 4096  # tokens a needle turn may write: room to reason, then answer
 GROW_CHARS = 150_000  # chars a growth turn adds, about 50K tokens
-VOID_FLAGS = {"ON_BATTERY", "VIDEO_ENCODING", "BACKUP_RUNNING"}
+VOID_FLAGS = {"ON_BATTERY", "VIDEO_ENCODING", "BACKUP_RUNNING", "IO_BUSY", "GPU_FAULT"}
+# IO_BUSY: the disks moved more than this, read plus written, on average over the panel's requests. A copy, a
+# download, a build or a backup moves hundreds of MB/s; while a server answered requests the disks moved 11-22 MB/s
+# (sampled 2026-12-06 beside a Qwen4 window). Each row records its io_mb_s, so the bar can be refit from the ledger.
+IO_BUSY_MB_S = 50
+GPU_EVENTS = Path("/Library/Logs/DiagnosticReports")  # gpuEvent-*.ips: macOS logs a GPU fault or restart here
 # Characters from scripts an English coding answer should not contain: Greek, Cyrillic, Hebrew, Arabic, Indic,
 # Thai, Hangul, kana and CJK. One in an answer is a random token.
 ODD = re.compile("[\u0370-\u03ff\u0400-\u052f\u0590-\u06ff\u0900-\u0dff\u0e00-\u0e7f"
@@ -582,6 +587,38 @@ def parse_ioreg(s):
     return gib(int(m[1])) if m else None
 
 
+def parse_disk_bytes(s):
+    """Bytes read plus written since boot over every disk, from `ioreg -r -c IOBlockStorageDriver -w0`, or None."""
+    found = re.findall(r'"Bytes \((?:Read|Write)\)"=(\d+)', s)
+    return sum(map(int, found)) if found else None
+
+
+def disk_bytes():
+    """Bytes the disks moved since boot, less what was swapped out: swap the server causes is its own cost, which
+    compare must see, not a disturbance to void."""
+    total = parse_disk_bytes(sh("ioreg", "-r", "-c", "IOBlockStorageDriver", "-w0"))
+    try:
+        return total - parse_swapouts(sh("vm_stat")) * 2**20 if total is not None else None
+    except TypeError:  # vm_stat printed nothing
+        return total
+
+
+def disturbed(e0, e1, io_mb_s, gpu_events):
+    """The void flags a run's surroundings earn: power, video encoding, a backup, disk traffic, a GPU fault."""
+    return ({"ON_BATTERY"} if not e1["ac"] else set()) | \
+        ({"VIDEO_ENCODING"} if max(e0["video_cpu"], e1["video_cpu"]) > 5 else set()) | \
+        ({"BACKUP_RUNNING"} if max(e0["backup_cpu"], e1["backup_cpu"]) > 20 else set()) | \
+        ({"IO_BUSY"} if (io_mb_s or 0) > IO_BUSY_MB_S else set()) | ({"GPU_FAULT"} if gpu_events else set())
+
+
+def gpu_events_since(t0):
+    """The GPU event reports macOS wrote at or after t0 (epoch seconds)."""
+    try:
+        return sorted(p.name for p in GPU_EVENTS.glob("gpuEvent-*.ips") if p.stat().st_mtime >= t0)
+    except OSError:
+        return []
+
+
 def sh(*cmd):
     try:
         return subprocess.run(cmd, capture_output=True, text=True, timeout=10).stdout
@@ -814,6 +851,7 @@ def run(cfg, scored=True):
     e0 = env_state()
     if not e0["ac"]:
         sys.exit("on battery; refusing")
+    started = time.time()  # wall clock, for report times: the concurrency timer below reuses t0
     res = {"name": name, "cfg": {k: cfg[k] for k in cfg if k not in ("env_all",)}, "t": time.strftime("%F %T"),
            "env0": e0, "flags": [], "prov": provenance(cfg), "window": os.environ.get("BENCH_WINDOW"), "panel_effort": PANEL_EFFORT}
     with Sampler(cfg.get("sampler", True)) as mem:
@@ -821,6 +859,7 @@ def run(cfg, scored=True):
         wl = cfg.get("workloads", WORKLOADS)
         chat([{"role": "user", "content": "Say hello."}], 32, temperature=0, effort="none")
         (OUT / "outputs").mkdir(exist_ok=True)
+        io0 = (time.monotonic(), disk_bytes())  # after the boot, whose weight reads are the server's own
 
         def batch(key_, items):
             out = []
@@ -908,18 +947,16 @@ def run(cfg, scored=True):
                 res["depth"].append({"tokens": r["prompt_tokens"], "ttft": round(r["ttft"], 1), "cached": r["cached"],
                                      "decode": round(r["decode"] or 0, 1), "loop": looping(r["text"])})
                 log(name, "depth", res["depth"][-1])
+        io1 = (time.monotonic(), disk_bytes())
+        res["io_mb_s"] = round((io1[1] - io0[1]) / 1e6 / max(io1[0] - io0[0], 1e-9), 1) \
+            if None not in (io0[1], io1[1]) else None
         res["wired_after_gib"] = round(wired_gib(), 1)
         res["server"] = server_stats(boot_log())
         stop()
     res["mem_peak"] = mem.result()
     res["env1"] = env_state()
-    if not res["env1"]["ac"]:
-        res["flags"].append("ON_BATTERY")
-    if max(e0["video_cpu"], res["env1"]["video_cpu"]) > 5:
-        res["flags"].append("VIDEO_ENCODING")
-    if max(e0["backup_cpu"], res["env1"]["backup_cpu"]) > 20:
-        res["flags"].append("BACKUP_RUNNING")
-    res["flags"] = sorted(set(res["flags"]))
+    res["gpu_events"] = gpu_events_since(started)
+    res["flags"] = sorted(set(res["flags"]) | disturbed(e0, res["env1"], res["io_mb_s"], res["gpu_events"]))
     if scored:
         with open(LEDGER, "a") as f:
             f.write(json.dumps(res) + "\n")
