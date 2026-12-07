@@ -52,6 +52,26 @@ class Tradeoffs(unittest.TestCase):
         body = "## Tradeoffs\nNone\n\n## Verification\n- The KLD run is pending review elsewhere.\n## Why\n- Pending: x\n"
         self.assertEqual(sh("check-tradeoffs.sh", body).returncode, 0)
 
+    def test_every_way_to_write_the_label_is_checked(self):
+        for item in ("- [ ] Pending: zig build test", "1. PENDING: zig build test", "- *Pending*: zig build test",
+                     "Pending: zig build test", "- **Pending:**\n  - zig build test", "* _pending_ zig build test"):
+            body = f"## Tradeoffs\nNone\n\n### verification\n{item}\n"
+            r = sh("check-tradeoffs.sh", body)
+            self.assertEqual(r.returncode, 1, item)
+            self.assertIn("item: zig build test", r.stdout, item)
+            self.assertEqual(sh("check-tradeoffs.sh", body.replace("None", "zig build test")).returncode, 0, item)
+
+    def test_not_an_item(self):
+        """A word that starts with pending, and a Pending line in a code fence or a comment, are not items."""
+        body = ("## Tradeoffs\nNone\n\n## Verification\n- Pendingly odd\n```\n## x\n- Pending: fenced\n```\n"
+                "- <!-- Pending: commented -->\n")
+        self.assertEqual(sh("check-tradeoffs.sh", body).returncode, 0)
+
+    def test_an_item_with_no_text_fails(self):
+        r = sh("check-tradeoffs.sh", "## Tradeoffs\nNone\n\n## Verification\n- Pending\n")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("has no text", r.stdout)
+
     def test_crlf(self):
         self.assertEqual(sh("check-tradeoffs.sh", REPEATED.replace("\n", "\r\n")).returncode, 0)
 
@@ -64,6 +84,9 @@ class DecisionCard(unittest.TestCase):
                          "The window was noisy; the floor is not measured yet.\n"
                          "- Costs 2% on c4 (inferred from one panel).\n"
                          "- Pending: the gates on this tree, queued for the next window.\n")
+
+    def test_card_reads_whole_words(self):
+        self.assertIn("(none)", sh("decision-card.sh", "## Why\nDepending on spending floors.\n", "-").stdout)
 
     def test_card_without_either(self):
         self.assertEqual(sh("decision-card.sh", "## Why\nx\n", "-").stdout,
