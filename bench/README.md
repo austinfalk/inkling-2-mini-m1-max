@@ -403,7 +403,10 @@ cites are in `bench/out/2026-11-29/configs/`.
 
 ## A window
 
-`window.sh` checks every step, stops production, runs each step in turn, and
+`window.sh` refuses to start from a checkout under `/tmp` or `/private/tmp`
+(macOS clears them, with any results inside) and from a commit not on
+`origin/main` (a row's `prov.harness` must be one anyone can check out).
+It checks every step, stops production, runs each step in turn, and
 starts production again unless `--keep-down`. A step that fails stops the
 window: it logs `FAIL`, names the steps it did not run, and production comes
 back the same way. A step path resolves against the folder you call from,
@@ -412,7 +415,7 @@ the terminal:
 
 ```sh
 sh bench/window.sh --detach kv4 configs/control.json configs/kv4.json configs/control.json configs/kv4.json
-tail -f bench/out/logs/window-kv4.log
+tail -f "$(python3 bench/bench.py where)/logs/window-kv4.log"
 python3 bench/bench.py compare -4 -2 vs -3 -1
 ```
 
@@ -443,11 +446,36 @@ python3 bench/corpus.py
 ~/.mlx-serve/builds/venv-mlxlm/bin/pip install -r bench/requirements-mlxlm.txt
 ```
 
-`corpus.py` rebuilds the frozen texts in `bench/out/corpus/` from pinned git
+`corpus.py` rebuilds the frozen texts in `corpus/` of the results folder from pinned git
 revisions: `gate.txt` for the prompts, `grow.txt` (mlx-serve's own source)
 for `grow:`, and `kld/`. The mlx-lm environment runs the release in its own weights for
 `kldref`, which you run once in a window.
 
 `python3 bench/test_bench.py` tests the harness's pure parts without a
-server, and CI runs it. Results, logs, outputs and the corpus stay in
-untracked `bench/out/`. Never commit them ([where a result goes](../docs/improving.md#where-a-result-goes)).
+server, and CI runs it.
+
+## Where results live
+
+Results, logs, outputs and the corpus from every checkout go to one folder
+outside the repo: `$BENCH_OUT`, else `~/.mlx-serve/bench/inkling`
+(`python3 bench/bench.py where`). A worktree removed takes no ledger with
+it, and two checkouts write one ledger. Never commit results ([where a
+result goes](../docs/improving.md#where-a-result-goes)).
+
+Checkouts from before this kept results in their own `bench/out/`. While
+one does, `bench.py` refuses every command that reads the ledger or writes
+a result in the shared folder (a `BENCH_OUT` naming it included), except
+`stop`, `plan`, and `compare` and `noise` with `--ledger`. A `BENCH_OUT` of
+another folder runs. **Migrate once, when
+no window runs:**
+
+1. Wait for every running window to end (`~/.mlx-serve/window.lock` gone).
+2. In the main checkout, on a commit with this change:
+   `sh bench/migrate-out.sh`. It moves `bench/out` to the results folder
+   and leaves a link in its place, so every `bench/out/...` path in the docs
+   and ledgers still reads the same files. Run again, it changes nothing.
+3. A worktree that wrote results of its own (a window run from `/tmp`):
+   append its new ledger rows to the results folder's `ledger.jsonl` by hand,
+   copy its other files beside them, then remove the worktree.
+4. In any other checkout, `sh bench/migrate-out.sh` links `bench/out` to the
+   results folder.

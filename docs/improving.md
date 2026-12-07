@@ -52,6 +52,9 @@ again before you compare it with older numbers.
 
 ## Where a result goes
 
+`bench/out/` is a link to the one results folder outside the repo
+(`python3 bench/bench.py where`; [bench/README.md](../bench/README.md#where-results-live)).
+
 | Place | Holds | Tracked |
 |---|---|---|
 | `bench/out/ledger.jsonl` | One raw row for each speed run | No |

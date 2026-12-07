@@ -11,6 +11,7 @@
 #     the others use start_job and stop_job, which wait for the job to go
 #   - a script that starts or restarts mlx-serve takes gpu_lock first, so it
 #     cannot boot production under a bench window
+# In the index: no tracked symlink
 # With BASE, the files changed since BASE:
 #   - a change to the harness does not ride with a change to what it measures
 #     (patches/, bench/configs/, the LaunchAgent template)
@@ -45,6 +46,11 @@ for f in $(code -l -e 'MLX_SERVE_LABEL' -- 'scripts/*.sh' ':!scripts/lib.sh'); d
 	code -E -e 'start_job|launchctl +(kickstart|bootstrap)' -- "$f" | grep -q . || continue
 	code -E -e 'gpu_lock|mkdir[^#]*(window\.lock|LOCK)' -- "$f" | grep -q . || fail "$f: starts mlx-serve without gpu_lock"
 done
+
+# A link records a path on one machine (bench/out links to the results folder
+# once migrated): never track one.
+git ls-files -s | awk '$1 == "120000" { sub(/^[^\t]*\t/, ""); print }' \
+	| while IFS= read -r l; do fail "$l: a tracked symlink: untrack it"; done
 
 if [ $# -gt 0 ]; then
 	changed=$(git diff --name-only "$1"...HEAD) || exit 1

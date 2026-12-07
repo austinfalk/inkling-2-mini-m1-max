@@ -14,6 +14,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+RESULTS = tempfile.TemporaryDirectory()  # the results folder for this run and the bench.py it starts
+os.environ["BENCH_OUT"] = RESULTS.name
 import bench as b  # noqa: E402
 import corpus  # noqa: E402
 
@@ -231,6 +233,30 @@ class Steps(unittest.TestCase):
         self.assertTrue(ok("instrument:good.json") and ok("instrument:good.json:128"))
         self.assertFalse(ok("instrument:good.json:256"))  # at the echo prefill's cap: it would measure nothing
 
+    def test_unmigrated(self):
+        """A checkout whose own bench/out is a folder refuses what reads the shared ledger or writes a result there,
+        even when BENCH_OUT names that folder; a BENCH_OUT of its own, stop and --ledger reads always run."""
+        with tempfile.TemporaryDirectory() as t:
+            saved = b.LEGACY_OUT, b.OUT, b.SHARED_OUT
+            b.LEGACY_OUT, b.SHARED_OUT = Path(t) / "out", Path(t) / "shared"
+            b.OUT = b.SHARED_OUT
+            try:
+                self.assertIsNone(b.unmigrated("run", []))  # no bench/out of its own
+                b.LEGACY_OUT.mkdir()
+                self.assertIn("migrate-out.sh", b.unmigrated("run", []))
+                self.assertIn("migrate-out.sh", b.unmigrated("show", []))
+                self.assertIn("migrate-out.sh", b.unmigrated("compare", ["-1", "vs", "--ledger", "x", "-2"]))
+                for cmd, args in (("stop", []), ("plan", ["3%"]), ("compare", ["--ledger", "x", "1", "vs", "2"])):
+                    self.assertIsNone(b.unmigrated(cmd, args), cmd)
+                b.OUT = Path(t) / "own"
+                self.assertIsNone(b.unmigrated("run", []))
+                b.OUT = b.SHARED_OUT
+                (Path(t) / "link").symlink_to(t)
+                b.LEGACY_OUT = Path(t) / "link"
+                self.assertIsNone(b.unmigrated("run", []))
+            finally:
+                b.LEGACY_OUT, b.OUT, b.SHARED_OUT = saved
+
     def test_check_command(self):
         """`bench.py check` prints the resolved steps, or fails with every problem and prints none."""
         run = lambda *a: subprocess.run([sys.executable, str(HERE / "bench.py"), "check", "--from", str(self.d), *a],
@@ -351,8 +377,9 @@ class Lock(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.d = Path(self.tmp.name)
-        self.saved = {k: getattr(b, k) for k in ("LOCK", "PIDFILE", "OUT")}
+        self.saved = {k: getattr(b, k) for k in ("LOCK", "PIDFILE", "OUT", "LEGACY_OUT")}
         b.LOCK, b.PIDFILE, b.OUT = self.d / "window.lock", self.d / "server.pid", self.d
+        b.LEGACY_OUT = self.d / "checkout" / "bench" / "out"
         self.held = os.environ.pop("BENCH_LOCK_HELD", None)
 
     def tearDown(self):
@@ -383,6 +410,28 @@ class Lock(unittest.TestCase):
         b.stop()
         self.assertTrue(b.LOCK.is_dir())
 
+
+    def test_marker_names_the_checkout(self):
+        """Every checkout shares OUT's pidfile, so the marker also names the checkout, and the refusal names it."""
+        b.take_lock()
+        self.assertEqual(b.lock_marker(), (str(b.PIDFILE), os.getpid(), str(b.REPO)))
+        (b.LOCK / "bench.py").write_text(f"{b.PIDFILE}\n{os.getppid()}\n/another/checkout\n")
+        self.assertIn("in /another/checkout", b.held())
+        b.stop()
+        self.assertTrue(b.LOCK.is_dir())  # a live holder is never ours
+        (b.LOCK / "bench.py").unlink(); b.LOCK.rmdir()
+
+    def test_stop_finds_a_server_started_before_migration(self):
+        """In a checkout not yet migrated, stop() stops the server its bench/out records, and frees that lock."""
+        import subprocess as sp
+        p = sp.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
+        b.LEGACY_OUT.mkdir(parents=True)
+        (b.LEGACY_OUT / "server.pid").write_text(str(p.pid))
+        b.LOCK.mkdir(); (b.LOCK / "bench.py").write_text(str(b.LEGACY_OUT / "server.pid"))
+        b.stop()
+        self.assertIsNotNone(p.poll())
+        self.assertFalse((b.LEGACY_OUT / "server.pid").exists())
+        self.assertFalse(b.LOCK.exists())
 
     def test_held_lock_kills_nothing(self):
         """Another job's lock refuses before stop(), so the server this checkout started keeps running."""

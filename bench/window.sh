@@ -19,7 +19,11 @@
 #   sh bench/window.sh --detach kv4 warm:configs/control.json \
 #       configs/control.json configs/kv4.json configs/control.json configs/kv4.json
 #
-# The log is bench/out/logs/window-NAME.log. If the window dies with the
+# It runs only from a checkout outside /tmp, at a commit on origin/main, so
+# every row's harness is one anyone can check out again; results go to the
+# one results folder (python3 bench/bench.py where).
+#
+# The log is logs/window-NAME.log in the results folder. If the window dies with the
 # server stopped, start it again with: sh scripts/3-services.sh. A window
 # killed hard skips its restore: its step server keeps running and the lock
 # stays. Run python3 bench/bench.py stop in its checkout, check no window
@@ -27,7 +31,17 @@
 caller=$(pwd)
 cd "$(dirname "$0")" || exit 1
 H=$(pwd)
-mkdir -p out/logs
+case $(pwd -P)/ in
+	/tmp/* | /private/tmp/*)
+		echo "window not started: $H is under /tmp, which macOS clears. Run it from a lasting checkout."
+		exit 1
+		;;
+esac
+if ! git merge-base --is-ancestor HEAD origin/main 2>/dev/null; then
+	echo "window not started: the harness commit $(git rev-parse --short HEAD) is not on origin/main. Merge it first, or git fetch if it is."
+	exit 1
+fi
+out=$(python3 bench.py where) || exit 1
 
 detach=no
 keep_down=no
@@ -48,6 +62,7 @@ steps=$(python3 bench.py check --from "$caller" "$@") || {
 	echo "window $name not started: production still runs"
 	exit 1
 }
+mkdir -p "$out/logs"  # after check, which refuses a checkout whose own bench/out is not yet migrated
 nl='
 '
 set -f
@@ -59,7 +74,7 @@ set +f
 
 if [ $detach = yes ]; then
 	L=com.llmserver.bench-window
-	P=$H/out/logs/$L.plist
+	P=$out/logs/$L.plist
 	launchctl bootout "gui/$(id -u)/$L" 2>/dev/null
 	sleep 1
 	{
@@ -71,11 +86,13 @@ if [ $detach = yes ]; then
 		for a in "$@"; do printf '<string>%s</string>' "$a"; done
 		# Interactive, like production's LaunchAgent: launchd throttles other jobs.
 		printf '</array><key>WorkingDirectory</key><string>%s</string><key>RunAtLoad</key><true/><key>ProcessType</key><string>Interactive</string>' "$H"
-		printf '<key>EnvironmentVariables</key><dict><key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>'
-		printf '<key>StandardOutPath</key><string>%s/out/logs/window-%s.log</string><key>StandardErrorPath</key><string>%s/out/logs/window-%s.log</string>' "$H" "$name" "$H" "$name"
+		printf '<key>EnvironmentVariables</key><dict><key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>'
+		[ -z "${BENCH_OUT:-}" ] || printf '<key>BENCH_OUT</key><string>%s</string>' "$BENCH_OUT"
+		printf '</dict>'
+		printf '<key>StandardOutPath</key><string>%s/logs/window-%s.log</string><key>StandardErrorPath</key><string>%s/logs/window-%s.log</string>' "$out" "$name" "$out" "$name"
 		printf '</dict></plist>\n'
 	} >"$P"
-	launchctl bootstrap "gui/$(id -u)" "$P" && echo "started $name; log bench/out/logs/window-$name.log"
+	launchctl bootstrap "gui/$(id -u)" "$P" && echo "started $name; log $out/logs/window-$name.log"
 	exit
 fi
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Rebuild the frozen texts the harness reads, byte for byte, from pinned git revisions, into bench/out/corpus/.
+"""Rebuild the frozen texts the harness reads, byte for byte, from pinned git revisions, into
+corpus/ in the results folder (`python3 bench/bench.py where`).
 
 - gate.txt: this repo's own files at GATE_COMMIT, joined, repeated to 1.5 MB. The prompts for prefill, follow-ups,
   depth and the needles are cut from it.
@@ -11,6 +12,7 @@
   texts stay pinned while the repo moves on.
    python3 bench/corpus.py
 """
+import os
 import shutil
 import subprocess
 import tempfile
@@ -19,7 +21,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 SRC = Path("~/.mlx-serve/builds/src").expanduser()  # MLX_SERVE_SRC in scripts/lib.sh
-OUT = HERE / "out" / "corpus"
+OUT = Path(os.environ.get("BENCH_OUT") or "~/.mlx-serve/bench/inkling").expanduser() / "corpus"  # bench.py's OUT
 
 GATE_COMMIT = "754d87d"
 GATE_FILES = ["README.md", "docs/findings.md", "docs/clients.md", "scripts/1-install.sh", "scripts/2-tailscale.sh",
@@ -61,7 +63,7 @@ def main():
         for f in KLD_FILES:
             (kld / f).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(t / f, kld / f)
-    print(f"corpus in {OUT.relative_to(REPO)}")
+    print(f"corpus in {OUT}")
 
 
 if __name__ == "__main__":
