@@ -655,8 +655,13 @@ class Gates(unittest.TestCase):
                         self.assertIsNotNone(b.judge(r))
 
 
+# A row inside both NOISE_SERIES keys: the pack, a 26.11.4 engine, the minimal panel and the first window's harness.
+IN_SERIES = {"cfg": {"argv": ["mlx-serve", "--model", "models/Inkling-2-Mini-Uncensored-8bit"]},
+             "prov": {"engine": "26.11.4", "harness": "090883b3fb18"}, "panel_effort": "minimal"}
+
+
 def row(name, flags=(), load=1.5, **scores):
-    return {"name": name, "t": "-", "flags": list(flags), "env0": {"load1": load}, **scores}
+    return {"name": name, "t": "-", "flags": list(flags), "env0": {"load1": load}, **IN_SERIES, **scores}
 
 
 # Ledger B row 12's six thinkdef rates, the shape of a sampled workload.
@@ -693,15 +698,21 @@ class KeepRule(unittest.TestCase):
     def line(self, ctrl, cand, metric):
         return next(l for l in b.keep_rule(ctrl, cand)[0] if l.startswith(metric + " "))
 
-    def test_gain_on_both(self):
-        """h100 beat every control on both: each interval lies above 1, at 2.0% and 1.6% MDE. Only a declared
-        target's gain counts."""
+    def test_gain_counts_on_a_declared_target(self):
+        """h100 beat every control on both. t1's interval lies above 1 at its 1.6% MDE; greedy's 2.7% stays inside
+        its 3.3% MDE at 2 v 3. Only a declared target's gain counts."""
         both = ["greedy_med", "t1_med"]
-        self.assertEqual(self.verdicts(self.CTRL, self.H100, both), ({"greedy_med": "GAIN", "t1_med": "GAIN"}, "KEEP"))
+        self.assertEqual(self.verdicts(self.CTRL, self.H100, both), ({"greedy_med": "-", "t1_med": "GAIN"}, "KEEP"))
         lines, verdict = b.keep_rule(self.CTRL, self.H100)
         self.assertEqual(verdict, "NEUTRAL")
         self.assertIn("no targets declared: no gain can count", lines)
-        self.assertTrue(lines[0].endswith("(not a target)"))
+        self.assertTrue(self.line(self.CTRL, self.H100, "t1_med").endswith("(not a target)"))
+
+    def test_gain_on_both(self):
+        """A greedy gain of 5% clears its 3.3% MDE at 2 v 3 beside h100's t1 gain: both targets gain."""
+        cand = [row("x", greedy_med=55.6, t1_med=53.3), row("x", greedy_med=55.8, t1_med=53.5)]
+        self.assertEqual(self.verdicts(self.CTRL, cand, ["greedy_med", "t1_med"]),
+                         ({"greedy_med": "GAIN", "t1_med": "GAIN"}, "KEEP"))
 
     def test_loss_over_the_bar(self):
         """h090's sampled decode lost 3.9% of the median, over max(3%, its 1.6% MDE), and its interval reached
@@ -714,7 +725,7 @@ class KeepRule(unittest.TestCase):
 
     def test_trade(self):
         """A 5.1% loss passes 1.5 bars, so it counts on a metric that is not a target."""
-        cand = [row("x", greedy_med=54.4, t1_med=49.0), row("x", greedy_med=54.6, t1_med=49.5)]
+        cand = [row("x", greedy_med=55.6, t1_med=49.0), row("x", greedy_med=55.8, t1_med=49.5)]
         self.assertEqual(self.verdicts(self.CTRL, cand, ["greedy_med"])[1], "TRADE")
 
     def test_two_weak_losses_count(self):
@@ -725,8 +736,10 @@ class KeepRule(unittest.TestCase):
 
     def test_gain_with_a_lone_loss_asks_for_a_rerun(self):
         ctrl = [row("c", greedy_med=v, t1_med=w) for v, w in ((53.8, 52.3), (52.8, 51.9), (53.0, 51.0))]
-        cand = [row("x", greedy_med=v, t1_med=w) for v, w in ((54.4, 50.2), (54.5, 49.6))]
-        self.assertTrue(self.verdicts(ctrl, cand, ["greedy_med"])[1].startswith("CONFIRM: rerun t1_med"))
+        cand = [row("x", greedy_med=v, t1_med=w) for v, w in ((55.6, 50.2), (55.8, 49.6))]
+        v, verdict = self.verdicts(ctrl, cand, ["greedy_med"])
+        self.assertEqual((v["greedy_med"], v["t1_med"]), ("GAIN", "LOSS"))
+        self.assertTrue(verdict.startswith("CONFIRM: rerun t1_med"))
 
     def test_td_loss(self):
         """td-1.0's reasoning ran 6% under its controls. The old rule's 10% bar (the range of 13 panels) let it
@@ -754,7 +767,7 @@ class KeepRule(unittest.TestCase):
     def test_one_run_an_arm_decides_nothing(self):
         lines, verdict = b.keep_rule(self.CTRL, self.H100[:1], ["greedy_med"])
         self.assertTrue(all("too few runs" in l for l in lines))
-        self.assertIn("MDE 2.5% at 1 v 3; 3% needs 2 an arm", lines[0])
+        self.assertIn("MDE 4.2% at 1 v 3; 3% needs 3 an arm", lines[0])
         self.assertEqual(verdict, "NEUTRAL")
 
     def test_thinkdef_gain_at_two_runs_is_neutral(self):
@@ -777,7 +790,7 @@ class KeepRule(unittest.TestCase):
         self.assertIn("MDE 2.6% at 10 v 10", self.line(ctrl, cand, "thinkdef_med"))
 
     def test_targeted_mechanism(self):
-        """A 2.6% faster plain step clears its 1.0% MDE at 2 v 2: a gain only when the change targets it. A
+        """A 2.6% faster plain step clears its 1.4% MDE at 2 v 2: a gain only when the change targets it. A
         mechanism gain with a tok/s loss is a trade."""
         ctrl = [mech_row("c", 19.3), mech_row("c", 19.4)]
         cand = [mech_row("x", 18.8), mech_row("x", 18.9)]
@@ -835,13 +848,13 @@ class KeepRule(unittest.TestCase):
             self.assertIn("row 6 ctl-dec3 -: VOID, BACKUP_RUNNING", r.stdout)
             self.assertNotIn("seed:", r.stdout)
             self.assertIn("VERDICT CONFIRM: rerun t1_med", r.stdout)
-            aimed = [{**x, "cfg": {"targets": ["t1_med"]}} for x in self.H090]
+            aimed = [{**x, "cfg": {**x["cfg"], "targets": ["t1_med"]}} for x in self.H090]
             ledger.write_text(ledger.read_text() + "".join(json.dumps(x) + "\n" for x in aimed))
             r = run_compare(ledger, "1", "3", "5", "vs", "7", "8")
             self.assertIn("targets: t1_med", r.stdout)
             self.assertTrue(r.stdout.rstrip().endswith("VERDICT REJECT"), r.stdout)
             r = run_compare(ledger, "--effect", "1%", "1", "3", "vs", "h090")
-            self.assertIn("1% needs 10 an arm", r.stdout)
+            self.assertIn("1% needs 26 an arm", r.stdout)
             (Path(t) / "seedcheck-control.jsonl").write_text(
                 json.dumps({"gate": "seedcheck", "seed": 1234, "sha256": "x"}) + "\n" +
                 json.dumps({"gate": "seedcheck", "name": "control", "t": "2026-11-30 10:00:00", "verdict": "honoured"}) + "\n")
@@ -851,6 +864,8 @@ class KeepRule(unittest.TestCase):
         """Rows from before PANEL_EFFORT ran the low-effort workloads at `none`, which times other text on a build
         with upstream's #1400: across efforts compare drops those workloads' metrics and judges the rest."""
         ctrl = [{**x, "thinkdef_med": v} for x, v in zip(self.CTRL, (55.0, 55.5, 56.0))]
+        for x in ctrl:
+            del x["panel_effort"]
         new = [{**x, "panel_effort": b.PANEL_EFFORT, "thinkdef_med": v} for x, v in zip(self.H090, (55.2, 55.8))]
         with tempfile.TemporaryDirectory() as t:
             ledger = Path(t) / "ledger.jsonl"
@@ -861,22 +876,72 @@ class KeepRule(unittest.TestCase):
             self.assertIn("panel at none: ctl-dec3", r.stdout)
             self.assertRegex(r.stdout, r"greedy_med +- +not comparable: the arms asked it at different efforts")
             self.assertRegex(r.stdout, r"thinkdef_med +- +candidate 55.2-55.8")
-            lines, _ = b.keep_rule(ctrl, new, ["greedy_med", "thinkdef_med"], skip=b.AT_PANEL_EFFORT)
-            self.assertIn("targets not judged, the arms asked them at different efforts: greedy_med", lines)
+            lines, _ = b.keep_rule(ctrl, new, ["greedy_med", "thinkdef_med"], skip={"greedy_med": "not comparable"})
+            self.assertIn("targets not judged: greedy_med", lines)
             self.assertNotIn("not comparable", run_compare(ledger, "4", "vs", "5").stdout)
+            self.assertNotIn("OUT OF SERIES", run_compare(ledger, "4", "vs", "5").stdout)
+            self.assertRegex(run_compare(ledger, "1", "2", "vs", "3").stdout,
+                             r"greedy_med +- +NOISE OUT OF SERIES: ctl-dec3: panel effort none, not minimal")
             n = subprocess.run([sys.executable, str(HERE / "bench.py"), "noise", "--ledger", str(ledger), "1", "4"],
                                capture_output=True, text=True)
             self.assertNotEqual(n.returncode, 0)
             self.assertIn("different efforts", n.stderr)
+
+    def test_compare_refuses_rows_outside_the_noise_series(self):
+        """A metric's noise is judged only on rows of its series: another pack, an engine it was not measured on or a
+        harness before its window leave that metric without a verdict."""
+        other = [{**x, "prov": {"engine": "26.12.1", "harness": "090883b3fb18"}} for x in self.H090]
+        with tempfile.TemporaryDirectory() as t:
+            ledger = Path(t) / "ledger.jsonl"
+            ledger.write_text("".join(json.dumps(r) + "\n" for r in self.CTRL + other))
+            out = run_compare(ledger, "1", "2", "3", "vs", "h090").stdout
+            self.assertRegex(out, r"greedy_med +- +NOISE OUT OF SERIES: h090: engine 26.12.1, not 26.11.4 or 26.12.2; "
+                                  r"candidate 53.25 vs control 53 \(\+0.5%\)")
+            self.assertTrue(out.rstrip().endswith("VERDICT NONE: all 2 metrics left out, above"), out)
+            # one candidate run: too few runs judges nothing either
+            ledger.write_text("".join(json.dumps(r) + "\n" for r in self.CTRL + self.H090[:1]))
+            out = run_compare(ledger, "1", "2", "3", "vs", "h090").stdout
+            self.assertIn("too few runs", out)
+            self.assertTrue(out.rstrip().endswith("metrics left out, above"), out)
+        r = row("x")
+        self.assertIsNone(b.outside_series(r, b.SERIES_OF["greedy_med"]))
+        self.assertIn("pack Other", b.outside_series({**r, "cfg": {"argv": ["s", "--model", "m/Other"]}},
+                                                     b.SERIES_OF["think_med"]))
+        self.assertIn("harness 34e46b8", b.outside_series({**r, "prov": {"engine": "26.11.4", "harness": "34e46b8"}},
+                                                          b.SERIES_OF["greedy_med"]))  # #80, before #81
+        self.assertIsNone(b.outside_series({**r, "prov": {"engine": "26.11.4", "harness": "600c78a"}},
+                                           b.SERIES_OF["greedy_med"]))  # #82, after #81
+        self.assertIn("engine unknown", b.outside_series({**r, "prov": {}}, b.SERIES_OF["think_med"]))
+
+    def test_windows(self):
+        at = lambda t, **kw: {"t": t, **kw}
+        self.assertEqual(b.windows([at("2026-12-05 23:47:02"), at("2026-12-06 00:22:54")]), 1)
+        self.assertEqual(b.windows([at("2026-12-05 23:47:02"), at("2026-12-06 14:13:57")]), 2)
+        self.assertEqual(b.windows([at("-", window="a"), at("-", window="a"), at("-", window="b")]), 2)
+        with tempfile.TemporaryDirectory() as t:
+            ledger = Path(t) / "ledger.jsonl"
+            ledger.write_text("".join(json.dumps({**r, "t": "2026-12-06 10:00:00"}) + "\n" for r in self.CTRL))
+            n = subprocess.run([sys.executable, str(HERE / "bench.py"), "noise", "--ledger", str(ledger), "1", "2", "3"],
+                               capture_output=True, text=True)
+            self.assertIn("1 window: NOT ENOUGH for NOISE", n.stdout)
+
+    def test_engine_of(self):
+        with tempfile.TemporaryDirectory() as t:
+            p = Path(t) / "mlx-serve"
+            p.write_bytes(b"\0lib 1.2.3-x\0mlx-serve %s\x0026.12.2-dev-v26122i\0 (fast)\0")
+            self.assertEqual(b.engine_of(p), "26.12.2")
+            p.write_bytes(b"\x0026.11.4-inkling2-m1-0d116a86\0" b"26.12.2-stock\0")
+            self.assertIsNone(b.engine_of(p))  # two releases named: no answer
+            self.assertIsNone(b.engine_of(Path(t) / "absent"))
 
     def test_plan(self):
         r = subprocess.run([sys.executable, str(HERE / "bench.py"), "plan", "3%", "thinkdef", "edit_chars_med"],
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         need = {l.split()[0]: int(l.split()[2]) for l in r.stdout.splitlines()[1:-1]}
-        self.assertEqual(need, {"thinkdef_med": 8, "thinkdef_tot": 7, "edit_chars_med": 6})
+        self.assertEqual(need, {"thinkdef_med": 8, "thinkdef_tot": 7, "edit_chars_med": 2})
         self.assertIn("8 runs an arm", r.stdout)
-        self.assertEqual(b.runs_for("greedy_med", 0.03), b.MIN_RUNS)
+        self.assertEqual(b.runs_for("t1_med", 0.03), b.MIN_RUNS)
 
     def test_noise_of(self):
         rows_ = [row("c", greedy_med=v) for v in (52.0, 53.0, 54.0)]
@@ -890,25 +955,49 @@ class KeepRule(unittest.TestCase):
         """On ledger B's own rows, paired by prompt: td-1.0 loses to ctl-td, and two arms of the r1 code
         (f5-ctl, row 18 void for load) come out neutral."""
         ledger = Path(os.environ["BENCH_EVIDENCE"]) / "ledger.jsonl"
-        r = run_compare(ledger, "ctl-td", "vs", "td-1.0")
-        self.assertTrue(r.stdout.rstrip().endswith("VERDICT REJECT"), r.stdout)
-        self.assertIn("paired by prompt", r.stdout)
+        rows_ = [json.loads(l) for l in ledger.read_text().splitlines()]
+        pick = lambda name: [r for r in rows_ if r["name"] == name and not b.void(r)]
+        lines, verdict = b.keep_rule(pick("ctl-td"), pick("td-1.0"))
+        self.assertEqual(verdict, "REJECT")
+        self.assertTrue(any("paired by prompt" in l for l in lines))
+        lines, verdict = b.keep_rule([rows_[n - 1] for n in (15, 17, 19)], [rows_[n - 1] for n in (21, 23)])
+        self.assertEqual(verdict, "NEUTRAL")
         r = run_compare(ledger, "15", "17", "18", "19", "vs", "21", "23")
         self.assertIn("row 18 f5-ctl", r.stdout)
-        self.assertTrue(r.stdout.rstrip().endswith("VERDICT NEUTRAL"), r.stdout)
+        # Their binaries are gone and they predate prov.engine, so compare cannot place them in any noise series.
+        self.assertRegex(r.stdout, r"thinkdef_med +- +NOISE OUT OF SERIES: f5-ctl: engine unknown")
+        self.assertTrue(r.stdout.rstrip().endswith("metrics left out, above"), r.stdout)
 
     @unittest.skipUnless(os.environ.get("BENCH_EVIDENCE") and
                          (Path(os.environ.get("BENCH_EVIDENCE", "/")).parent / "ledger.jsonl").exists(),
                          "set BENCH_EVIDENCE to ledger B's folder, beside ledger A")
     def test_noise_from_the_ledgers(self):
-        """NOISE's tok/s rows are noise_of() over the 14 admitted r1 panels it cites."""
+        """NOISE is noise_of() over the rows it cites: AT_PANEL_EFFORT metrics and the plain step the larger of r5's
+        and v26122i's six panels at PANEL_EFFORT, the rest the 14 admitted r1 panels."""
         ev = Path(os.environ["BENCH_EVIDENCE"])
         pick = lambda path, ns: [json.loads(l) for i, l in enumerate(path.read_text().splitlines(), 1) if i in ns]
         rows_ = pick(ev.parent / "ledger.jsonl", {74, 75, 77, 79}) + \
             pick(ev / "ledger.jsonl", {12, 15, 17, 19, 21, 23, 24, 26, 27, 29})
-        self.assertFalse(any(b.void(r) for r in rows_))
-        got = {m: cv for m, (cv, n) in b.noise_of(rows_).items()}
-        self.assertEqual(got, {m: v for m, v in b.NOISE.items() if m not in b.MECHANISM})
+        r5 = pick(ev.parent / "ledger.jsonl", {204, 205, 209, 213, 214, 218})
+        v26122i = pick(ev.parent / "ledger.jsonl", {202, 206, 210, 212, 216, 217})
+        for rows in (rows_, r5, v26122i):
+            self.assertFalse(any(b.void(r) for r in rows))
+        # Each series' rows lie inside its key and span two windows. The minimal rows' binaries still match their
+        # sha256, so their engines are read; the r1 rows' binaries are gone, so only their pack can be checked.
+        for r in r5 + v26122i:
+            self.assertIsNone(b.outside_series(r, b.SERIES_OF["greedy_med"]), (r["name"], r["t"]))
+        for r in rows_:
+            self.assertIn("engine unknown", b.outside_series(r, b.SERIES_OF["think_med"]), (r["name"], r["t"]))
+        for rows in (r5, v26122i, rows_):
+            self.assertGreaterEqual(b.windows(rows), b.MIN_WINDOWS)
+        for name, rows in (("r5", r5), ("v26122i", v26122i)):
+            self.assertEqual({r["name"] for r in rows}, {name})
+            self.assertEqual({r.get("panel_effort") for r in rows}, {b.PANEL_EFFORT})
+        low = b.AT_PANEL_EFFORT | {"plain_step_ms"}
+        got = {m: cv for m, (cv, n) in b.noise_of(rows_).items() if m not in low}
+        two = [b.noise_of(r5), b.noise_of(v26122i)]
+        got.update({m: max(s[m][0] for s in two) for m in low})
+        self.assertEqual(got, b.NOISE)
 
 
 if __name__ == "__main__":

@@ -679,13 +679,27 @@ def sha256(path):
     return h.hexdigest()
 
 
+ENGINE_RE = re.compile(rb"(?<![0-9.])(2[0-9]\.(?:1[0-2]|[1-9])\.[0-9]+)-[A-Za-z0-9]")
+
+
+def engine_of(path):
+    """The mlx-serve release a binary was built from, as its version string inside it says (26.12.2 for
+    "26.12.2-dev-v26122i"), or None. Read from the file, never run."""
+    try:
+        found = set(ENGINE_RE.findall(Path(path).read_bytes()))
+    except OSError:
+        return None
+    return found.pop().decode() if len(found) == 1 else None
+
+
 def provenance(cfg):
-    """What produced a row: the binary and its libraries, the pack's config, and this harness's commit."""
+    """What produced a row: the binary, its release and its libraries, the pack's config, and this harness's
+    commit."""
     b = Path(cfg["argv"][0])
     lib = sorted((b.parent / "lib").glob("*")) if (b.parent / "lib").is_dir() else []
     pack = Path(flag(cfg, "--model")) / "config.json"
     git = lambda *a: subprocess.run(["git", "-C", str(REPO), *a], capture_output=True, text=True).stdout.strip()
-    return {"bin_sha256": sha256(b),
+    return {"bin_sha256": sha256(b), "engine": engine_of(b),
             "lib_sha256": hashlib.sha256("".join(f"{p.name} {sha256(p)}\n" for p in lib).encode()).hexdigest() if lib else None,
             "pack_config_sha256": sha256(pack) if pack.exists() else None,
             "harness": git("rev-parse", "HEAD")[:12], "harness_dirty": bool(git("status", "--porcelain", "--untracked-files=no"))}
@@ -797,7 +811,7 @@ def run(cfg, scored=True):
     if not e0["ac"]:
         sys.exit("on battery; refusing")
     res = {"name": name, "cfg": {k: cfg[k] for k in cfg if k not in ("env_all",)}, "t": time.strftime("%F %T"),
-           "env0": e0, "flags": [], "prov": provenance(cfg), "panel_effort": PANEL_EFFORT}
+           "env0": e0, "flags": [], "prov": provenance(cfg), "window": os.environ.get("BENCH_WINDOW"), "panel_effort": PANEL_EFFORT}
     with Sampler(cfg.get("sampler", True)) as mem:
         res["startup_s"] = round(serve(cfg), 1)
         wl = cfg.get("workloads", WORKLOADS)
@@ -943,15 +957,40 @@ TARGETS = [m for m, _ in METRICS if m not in INFO_ONLY]  # what a config may nam
 AT_PANEL_EFFORT = {"greedy_med", "t1_med", "t1_tot", "edit_chars_med", "c2_aggregate", "c4_aggregate", "follow_p3k_s",
                    "follow_p10k_s", "follow_p30k_s", "depth_0", "depth_1", "drafted_per_round", "copy_per_round",
                    "plain_share"}
-# Each metric's run-to-run noise: its standard deviation over its mean across the 14 admitted panels of the r1
-# code, ledger A rows 74, 75, 77 and 79 and ledger B rows 12, 15, 17, 19, 21, 23, 24, 26, 27 and 29 (`bench.py
-# noise` on those rows). The mechanism rows come from the same runs' server logs: those rows predate `server`.
-# Those panels asked the AT_PANEL_EFFORT workloads at `none`; their noise at PANEL_EFFORT is not measured yet.
-NOISE = {"greedy_med": 0.011, "t1_med": 0.009, "t1_tot": 0.020, "edit_chars_med": 0.025, "think_med": 0.050,
-         "think_tot": 0.026, "thinkdef_med": 0.029, "thinkdef_tot": 0.026, "c2_aggregate": 0.040,
-         "c4_aggregate": 0.037, "p3k_med": 0.045, "p10k_med": 0.037, "p30k_med": 0.021, "follow_p3k_s": 0.018,
-         "follow_p10k_s": 0.0, "follow_p30k_s": 0.010, "depth_0": 0.025, "depth_1": 0.015, "startup_s": 0.072,
-         "plain_step_ms": 0.005, "drafted_per_round": 0.034, "copy_per_round": 0.011, "plain_share": 0.047}
+# Each metric's run-to-run noise, keyed to the series it was measured on: its standard deviation over its mean across
+# panels of one setup (`bench.py noise` on the rows), pooled over at least two windows. compare judges a metric only
+# on rows inside its series' key (outside_series): the pack, the engine's release (prov.engine), the panel effort when
+# the key names one, and a harness that descends from the key's commit or is one the noise rows ran.
+NOISE_SERIES = [
+    # AT_PANEL_EFFORT metrics and the plain step: the larger of two setups' noise at PANEL_EFFORT, six panels each
+    # over two windows (2026-12-05/06 and 2026-12-06): r5 (26.11.4), ledger A rows 204, 205, 209, 213, 214 and 218,
+    # and the 26.12.2 build v26122i, rows 202, 206, 210, 212, 216 and 217. r5 reads less on greedy, t1_tot, c2, c4,
+    # the 10K and 30K follow-ups and the plain step, more on edits, depth and the drafted, copied and plain shares.
+    # 090883b3fb18 is #81's branch commit, which the first window ran; b12c1c2 is #81 on main.
+    {"key": {"models": ("Inkling-2-Mini-Uncensored-8bit",), "engines": ("26.11.4", "26.12.2"), "panel_effort": "minimal",
+             "harness": "b12c1c2", "harness_also": ("090883b3fb18",)},
+     "noise": {"greedy_med": 0.018, "t1_med": 0.009, "t1_tot": 0.026, "edit_chars_med": 0.009, "c2_aggregate": 0.020,
+               "c4_aggregate": 0.009, "follow_p3k_s": 0.019, "follow_p10k_s": 0.017, "follow_p30k_s": 0.011,
+               "depth_0": 0.039, "depth_1": 0.044, "plain_step_ms": 0.007, "drafted_per_round": 0.025,
+               "copy_per_round": 0.012, "plain_share": 0.048}},
+    # The rest: the 14 admitted panels of the r1 code on 26.11.4, ledger A rows 74, 75, 77 and 79 and ledger B rows
+    # 12, 15, 17, 19, 21, 23, 24, 26, 27 and 29, over three windows on 2026-11-29. They predate prov, so no harness
+    # is keyed, and these metrics do not depend on the panel effort. Ledger B's ran the pack from a folder named -df2.
+    {"key": {"models": ("Inkling-2-Mini-Uncensored-8bit", "Inkling-2-Mini-Uncensored-8bit-df2"), "engines": ("26.11.4",)},
+     "noise": {"think_med": 0.050, "think_tot": 0.026, "thinkdef_med": 0.029, "thinkdef_tot": 0.026, "p3k_med": 0.045,
+               "p10k_med": 0.037, "p30k_med": 0.021, "startup_s": 0.072}},
+]
+NOISE = {m: v for s in NOISE_SERIES for m, v in s["noise"].items()}
+SERIES_OF = {m: s["key"] for s in NOISE_SERIES for m in s["noise"]}
+WINDOW_GAP_H = 2  # rows more than this many hours apart ran in different windows, for rows with no `window`
+MIN_WINDOWS = 2  # a NOISE series pools at least this many windows: one window's spread misses its drift
+
+
+def windows(rows):
+    """How many windows rows ran in: their `window`, else runs of rows no more than WINDOW_GAP_H hours apart."""
+    named = {r["window"] for r in rows if r.get("window")}
+    ts = sorted(time.mktime(time.strptime(r["t"], "%Y-%m-%d %H:%M:%S")) for r in rows if not r.get("window"))
+    return len(named) + (len(ts) > 0) + sum(b - a > WINDOW_GAP_H * 3600 for a, b in zip(ts, ts[1:]))
 LOSS_BAR = 0.03
 Z = 2.0          # standard errors: the smallest change the rule resolves is Z * noise * sqrt(1/n1 + 1/n2)
 EFFECT = 0.03    # the change compare and plan size runs for, unless told another
@@ -1000,6 +1039,54 @@ def noise_of(rows):
             vals.setdefault(m, []).append(v)
     return {m: (round(statistics.stdev(v) / statistics.mean(v), 3), len(v)) for m, v in vals.items()
             if len(v) > 2 and statistics.mean(v)}
+
+
+ENGINES = {}  # (binary path, its sha256) -> engine_of, for rows from before prov.engine
+
+
+def row_engine(r):
+    """A row's mlx-serve release: prov.engine, else read from its binary while that file still has the sha256 the row
+    recorded. A row with no sha256 has no way to tell, so its engine is unknown."""
+    p = r.get("prov") or {}
+    if p.get("engine"):
+        return p["engine"]
+    argv = (r.get("cfg") or {}).get("argv") or [None]
+    path = argv[0]
+    if not path or not Path(path).is_file():
+        return None
+    key = (path, p.get("bin_sha256"))
+    if key not in ENGINES:
+        ENGINES[key] = engine_of(path) if p.get("bin_sha256") and p["bin_sha256"] == sha256(path) else None
+    return ENGINES[key]
+
+
+DESCENDS = {}
+
+
+def descends(commit, base):
+    """Whether harness commit descends from base in this checkout's history."""
+    if (commit, base) not in DESCENDS:
+        DESCENDS[commit, base] = subprocess.run(["git", "-C", str(REPO), "merge-base", "--is-ancestor", base, commit],
+                                                capture_output=True).returncode == 0
+    return DESCENDS[commit, base]
+
+
+def outside_series(r, key):
+    """Why row r lies outside a noise series' key, or None."""
+    argv = (r.get("cfg") or {}).get("argv") or []
+    model = Path(argv[argv.index("--model") + 1]).name if "--model" in argv[:-1] else None
+    if model not in key["models"]:
+        return f"pack {model}, not {' or '.join(key['models'])}"
+    e = row_engine(r)
+    if e not in key["engines"]:
+        return f"engine {e or 'unknown'}, not {' or '.join(key['engines'])}"
+    if "panel_effort" in key and r.get("panel_effort", "none") != key["panel_effort"]:
+        return f"panel effort {r.get('panel_effort', 'none')}, not {key['panel_effort']}"
+    if "harness" in key:
+        h = (r.get("prov") or {}).get("harness")
+        if not h or not (h in key.get("harness_also", ()) or descends(h, key["harness"])):
+            return f"harness {h or 'unrecorded'}, not from {key['harness']}"
+    return None
 
 
 def mde(m, n1, n2):
@@ -1066,7 +1153,7 @@ def void(row):
     return ", ".join(bad + ([f"started at load {load}"] if load > MAX_LOAD1 else [])) or None
 
 
-def keep_rule(ctrl, cand, targets=(), effect=EFFECT, skip=()):
+def keep_rule(ctrl, cand, targets=(), effect=EFFECT, skip=None):
     """The keep rule (bench/README.md, "The method") on two arms of ledger rows: one line a metric, and the
     verdict. MDE is the smallest change the runs resolve, Z * noise * sqrt(1/n1 + 1/n2). The interval is the
     bootstrap 95% interval of the ratio, widened to at least the ratio +- MDE.
@@ -1078,7 +1165,8 @@ def keep_rule(ctrl, cand, targets=(), effect=EFFECT, skip=()):
 
     Verdicts: KEEP (a gain, no loss), TRADE (both: ships only as an accepted trade written before the PR),
     REJECT (a loss, no gain), CONFIRM (a lone weak loss: rerun that workload with the runs named) or NEUTRAL.
-    A metric in skip gets a line and no verdict."""
+    A metric in skip, {metric: why}, gets that line and no verdict."""
+    skip = skip or {}
     rng = random.Random(0)
     lines, gains, shown = [], [], []  # shown: (metric, loss, strong) for each tok/s metric that shows a loss
     a, b = [scores(r) for r in ctrl], [scores(r) for r in cand]
@@ -1091,8 +1179,12 @@ def keep_rule(ctrl, cand, targets=(), effect=EFFECT, skip=()):
         size = (f"MDE {d:.1%} at {len(nr)} v {len(cr)}" if d is not None else "no noise row") + \
                (f"; {effect:.0%} needs {need} an arm" if need else "")
         tag = " (target)" if m in targets else ""
-        if m in skip:
-            lines.append(f"{m:18} -      not comparable: the arms asked it at different efforts{tag}")
+        if m in skip:  # no verdict, but the medians still show, so a large move is seen
+            cv, nv = [scores(r)[m] for r in cr], [scores(r)[m] for r in nr]
+            moved = (f"; candidate {statistics.median(nv):.4g} vs control {statistics.median(cv):.4g} "
+                     f"({statistics.median(nv) / statistics.median(cv) - 1:+.1%})"
+                     if cv and nv and statistics.median(cv) else "")
+            lines.append(f"{m:18} -      {skip[m]}{moved}{tag}")
             continue
         if m in MECHANISM and not same_workloads:
             lines.append(f"{m:18} -      not comparable: the arms ran different workloads")
@@ -1135,7 +1227,7 @@ def keep_rule(ctrl, cand, targets=(), effect=EFFECT, skip=()):
         lines.append("no targets declared: no gain can count")
     unjudged = [m for m in targets if m in skip]
     if unjudged:
-        lines.append(f"targets not judged, the arms asked them at different efforts: {', '.join(unjudged)}")
+        lines.append(f"targets not judged: {', '.join(unjudged)}")
     if losses:
         return lines, "TRADE" if gains else "REJECT"
     if lone:  # enough runs to resolve how far the loss passes LOSS_BAR, at least CONFIRM_MIN, and more than now
@@ -1218,9 +1310,13 @@ def compare(args):
     if args.count("vs") != 1:
         sys.exit(USAGE_COMPARE)
     (ctrl, cand), ledgers = select(args)
-    skip = set()
+    skip = {}
+    for m, key in SERIES_OF.items():
+        why = sorted({f"{r['name']}: {w}" for r in ctrl + cand for w in [outside_series(r, key)] if w})
+        if why:
+            skip[m] = "NOISE OUT OF SERIES: " + "; ".join(why)
     if mixed_efforts(ctrl + cand):
-        skip = AT_PANEL_EFFORT
+        skip.update({m: "not comparable: the arms asked it at different efforts" for m in AT_PANEL_EFFORT})
         print("the arms asked the low-effort workloads at different efforts, which time different text from "
               "mlx-serve 26.12.1 (#1400): their metrics are left out")
     targets = sorted({t for r in cand for t in (r.get("cfg") or {}).get("targets", [])})
@@ -1231,7 +1327,12 @@ def compare(args):
     note = seed_note({Path(l).parent for l in ledgers})
     if note:
         print(note)
-    print("VERDICT", verdict)
+    shown = [l for l in lines if l.split()[0] in NOISE]
+    left = sum(l.split()[0] in skip or l.split(None, 2)[2].startswith(("not comparable:", "too few runs")) for l in shown)
+    if left and left == len(shown):
+        print(f"VERDICT NONE: all {left} metrics left out, above")
+        return
+    print("VERDICT", verdict + (f" on the rest: {left} metrics not judged, above" if left else ""))
 
 
 PLAN_PREFIX = {"conc": ("c2_", "c4_"), "prefill": ("p3k_", "p10k_", "p30k_")}
@@ -1263,6 +1364,9 @@ def noise(args):
         sys.exit("the rows asked the low-effort workloads at different efforts: select rows of one effort")
     bins = sorted({Path(r["cfg"]["argv"][0]).parent.name for r in rows if (r.get("cfg") or {}).get("argv")})
     print(f"{len(rows)} rows; binaries: {', '.join(bins) or 'not recorded'}")
+    w = windows(rows)
+    print(f"{w} window{'s' * (w != 1)}" + ("" if w >= MIN_WINDOWS else
+          f": NOT ENOUGH for NOISE, which pools at least {MIN_WINDOWS} windows of one setup"))
     for m, (cv, n) in noise_of(rows).items():
         print(f"{m:18} {cv:.3f}  n={n}")
 

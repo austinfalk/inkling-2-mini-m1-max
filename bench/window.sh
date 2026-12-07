@@ -95,6 +95,7 @@ mkdir "$LOCK" 2>/dev/null || {
 	fi
 	exit 1
 }
+export BENCH_WINDOW="$name"  # each row records the window it ran in, so noise can count its windows
 export BENCH_LOCK_HELD=1  # bench.py's servers run under this window's lock
 restore() {
 	trap '' INT TERM HUP  # finish: an interrupted restore would leave production down and the lock held
