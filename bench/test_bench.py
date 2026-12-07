@@ -1038,6 +1038,8 @@ class KeepRule(unittest.TestCase):
                 (out / "kld" / f"x.{part}.json").write_text(json.dumps(capture([0.5, 0.5]) | {"docs": [
                     {**capture([0.5, 0.5])["docs"][0], "tokens": ["s", "u", "t"]}]}))
             self.assertIn("do not score the same text in the same tokens", self.kldcompare("x"))
+            (out / "kld" / "x.short.json").write_text("{\"docs\": [")  # a truncated capture
+            self.assertIn("cannot score x", self.kldcompare("x"))
 
     def instrument_fakes(self, ps):
         booted, asked = [], iter(range(100))

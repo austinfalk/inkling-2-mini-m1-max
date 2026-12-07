@@ -1334,9 +1334,10 @@ def compare(args):
     missing = sorted({w for e in {row_engine(r) for r in ctrl + cand}
                       for w in [instrument_note(e, Path(ledgers[0]).parent)] if w})
     engines = sorted({e for e in (row_engine(r) for r in ctrl + cand) if e})
-    print("\n".join([f"no verdict: {w}" for w in missing] +
-                    [instrument_line(Path(ledgers[0]).parent, e) for e in engines
-                     if not instrument_note(e, Path(ledgers[0]).parent)]))
+    notes = ([f"no verdict: {w}" for w in missing] +
+             [instrument_line(Path(ledgers[0]).parent, e) for e in engines if not instrument_note(e, Path(ledgers[0]).parent)])
+    if notes:
+        print("\n".join(notes))
     if missing:
         print("VERDICT NONE: a build has no instrument check")
         return
@@ -1862,8 +1863,8 @@ def kld_compare(name, base=None):
         return why
     try:
         lines = band_verdict(json.loads((OUT / "instrument" / f"{base}.json").read_text()), packs)
-    except SystemExit as e:  # captures of other text: a window's kld: step goes on
-        return str(e)
+    except (SystemExit, ValueError, KeyError) as e:  # captures of other text, or broken: a window's kld: step goes on
+        return f"cannot score {name}: {e}"
     print(instrument_line(OUT, base))
     print("\n".join(lines))
     return None
