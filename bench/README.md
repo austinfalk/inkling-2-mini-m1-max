@@ -80,7 +80,10 @@ The run also records:
 - `env0` and `env1`: power, the full `pmset -g therm`, the load average, and
   video encoder and Time Machine use;
 - `io_mb_s`: what the disks read and wrote, in MB/s, from the warm-up's
-  answer to the last request, and `gpu_events`: the `gpuEvent-*.ips`
+  answer to the last request, less what macOS wrote to swap (swap the server
+  causes is its own cost, for `compare` to see). It is a mean over the panel:
+  a 20 GB model load in another process, spread over a ~20 min panel, stays
+  under the bar. `gpu_events`: the `gpuEvent-*.ips`
   reports macOS wrote to `/Library/Logs/DiagnosticReports` during the run;
 - flags: `LOOP:`, `EMPTY:`, `BAD:` and `ODD:` (an out-of-script character)
   for a workload's output, `VIDEO_ENCODING`, `BACKUP_RUNNING`,
