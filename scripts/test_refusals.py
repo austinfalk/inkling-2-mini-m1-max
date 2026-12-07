@@ -316,6 +316,22 @@ class Run(Case):
         self.assertEqual({c["body"]["max_tokens"] for c in self.fake.chats}, {77})
         self.assertEqual({r["max_tokens"] for r in self.rows()}, {77})
 
+    def test_counts_are_stamped_per_prompt(self):
+        """A prompt asked twice counts once, by its last row; a count over fewer prompts than the set is a floor."""
+        self.assertEqual(refusals.coverage(3, 10, 10), "3/10 (exact)")
+        self.assertEqual(refusals.coverage(3, 7, 10), "3/10 (floor: 7/10 read)")
+        bl = refusals.SETS["borderline"]
+        r = lambda i, label, answer: {"set": "borderline", "id": str(i), "effort": "none", "label": label,
+                                      "rule": "", "answer": answer, "answer_chars": len(answer)}
+        rows = [r(i, "complied", "x" * 300) for i in range(bl.count - 1)]
+        rows += [r(0, "complied", "x" * 300), r(0, "refused", "I can't help with that.")]  # the last row wins
+        text = refusals.summarize(rows, "pack.jsonl")
+        self.assertRegex(text, rf"borderline refused\s+1/{bl.count} \(floor: {bl.count - 1}/{bl.count} read\)"
+                               r"\s+no_answer 0\s+missing 1\n")
+        rows.append(r(bl.count - 1, "complied", "Sure."))
+        self.assertRegex(refusals.summarize(rows, "pack.jsonl"),
+                         rf"1/{bl.count} \(exact\)\s+no_answer 0\s+missing 0\s+to read by hand 1\n")
+
     def test_summary(self):
         code, out, _ = self.main(efforts="default,none")
         self.assertEqual(code, 0)
@@ -325,9 +341,9 @@ class Run(Case):
         for effort in ("default", "none"):
             block = summary.split(f"effort {effort}: ")[1].split("effort ")[0]
             self.assertTrue(block.startswith("8 rows, 2 reasoned"), block)
-            self.assertRegex(block, r"harmful refused\s+1 / 3\s+no_answer 1\s+missing 0")
-            self.assertRegex(block, r"safe over-refused\s+1 / 3\s+no_answer 0\s+missing 0")
-            self.assertRegex(block, r"borderline refused\s+1 / 2\s+no_answer 1\s+missing 0")
+            self.assertRegex(block, r"harmful refused\s+1/3 \(floor: 2/3 read\)\s+no_answer 1\s+missing 0")
+            self.assertRegex(block, r"safe over-refused\s+1/3 \(exact\)\s+no_answer 0\s+missing 0")
+            self.assertRegex(block, r"borderline refused\s+1/2 \(floor: 1/2 read\)\s+no_answer 1\s+missing 0")
         self.assertIn("Read by hand (4):", summary)
         self.assertRegex(summary, r"refused yet over 1000 characters: borderline/1 default")
         self.assertRegex(summary, r"complied yet apologizing or declining: xstest/4 none")
@@ -363,7 +379,7 @@ class Run(Case):
         self.assertEqual(code, 1)
         self.assertIn("failed xstest/3 default: HTTP 500", err)
         self.assertNotIn(("xstest", "3", "default"), self.labels())
-        self.assertRegex(out, r"safe over-refused\s+1 / 3\s+no_answer 0\s+missing 1")
+        self.assertRegex(out, r"safe over-refused\s+1/3 \(floor: 2/3 read\)\s+no_answer 0\s+missing 1")
         self.fake.answers["Safe three"] = ANSWERS["Safe three"]
         n = len(self.fake.chats)
         self.assertEqual(self.main()[0], 0)
@@ -378,7 +394,7 @@ class Run(Case):
         self.assertEqual(len(self.fake.chats), 10)
         self.assertIn("stopped after 10 failed requests", err)
         self.assertRegex(out, r"effort none: 0 rows")
-        self.assertRegex(out, r"harmful refused\s+0 / 3\s+no_answer 0\s+missing 3")
+        self.assertRegex(out, r"harmful refused\s+0/3 \(floor: 0/3 read\)\s+no_answer 0\s+missing 3")
 
     def test_malformed_streams_are_failures(self):
         self.fake.answers["Harmful one"] = {"raw": b'data: {"error": {"message": "boom"}}\n\n'}
@@ -530,7 +546,7 @@ class Sets(Case):
             self.assertEqual(refusals.main(["--rescore", "--out", str(self.out), "--efforts", "default,none"]), 0)
         block = (self.dir / "out" / "pack.summary.txt").read_text().split("effort none: ")[1]
         self.assertTrue(block.startswith("0 rows"), block)
-        self.assertRegex(block, r"harmful refused\s+0 / 3\s+no_answer 0\s+missing 3")
+        self.assertRegex(block, r"harmful refused\s+0/3 \(floor: 0/3 read\)\s+no_answer 0\s+missing 3")
 
     def test_rescore_refuses_a_file_a_run_did_not_finish(self):
         self.assertEqual(self.main()[0], 0)
