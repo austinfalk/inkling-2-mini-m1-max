@@ -161,17 +161,21 @@ to swap at every check:
 - Soak, 2026-12-06 21:00-22:01 (`bench/out/v26.12.2/soak/`, untracked): one
   hour of two clients at once, shaped as OpenCode 2.4.4 and pi 1.8.0 send a
   turn. Their system prompts, tool schemas, effort and message format were
-  captured from the real clients. The harness answered tool calls read-only;
-  most shell commands were not run. Each client kept two sessions going and
-  switched between them, and ran one 120-129K-token session. 239 requests,
-  none failed (no HTTP error, stream error or hang), and the server stayed
+  captured from one short exchange with each real client. The harness
+  answered tool calls read-only, and at least 65% of shell commands came
+  back not run, so the model spent turns retrying: the sessions are
+  client-shaped, not real use. Each client switched among its open sessions
+  and grew one to 120-138K tokens. 239 requests, none failed (no HTTP
+  error, stream error or hang; the server log agrees), and the server stayed
   up. No new GPU fault report (`gpuEvent`, checked every 15 s and after)
   appeared. All 213 requests that continued a session reused its prompt from
-  the cache; after a switch, a 120K session's follow-up started in 0.6 s.
-  234 tool calls, none malformed; 0 out-of-script characters in 84,931
-  generated tokens; peak wired memory 49.2 GiB; 0 MiB swapped. While one
-  client read a 120K prompt cold (6.5-7 minutes), the other's turns waited
-  up to 361 s for their first token.
+  the cache. After a switch, pi's 120K follow-ups started in 0.6 s and
+  OpenCode's 129K one in 0.8 s, or 21 s while the other client generated.
+  234 tool calls, none malformed (known name, valid JSON); 0 out-of-script
+  characters in 84,931 generated tokens; peak wired and compressed memory
+  49.2 GiB; 0 MiB swapped. The other client's turns waited for their first
+  token up to 335 s and 361 s behind the two cold reads (120K and 129K,
+  6.2-6.6 minutes each), and 153 s behind a 6,817-token answer.
 - Refusals: Inkling uncensored pack: refusal rate not measured (dropped by
   the user, 2026-12-07). On r0's engine the pack declined none of 12
   borderline asks.
