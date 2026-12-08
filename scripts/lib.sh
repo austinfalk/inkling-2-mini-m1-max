@@ -212,9 +212,9 @@ gpu_lock() {
 		if [ -f "$GPU_LOCK/refusal-judge.py" ]; then
 			_pid=$(sed -n 1p "$GPU_LOCK/refusal-judge.py")
 			if [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null; then
-				holder="scripts/refusal-judge.py pid $_pid in $(sed -n 2p "$GPU_LOCK/refusal-judge.py"): wait for it to end"
+				holder="deep-mountain/bench/refusal-judge.py pid $_pid in $(sed -n 2p "$GPU_LOCK/refusal-judge.py"): wait for it to end"
 			else
-				holder="scripts/refusal-judge.py pid $_pid, which no longer runs"
+				holder="deep-mountain/bench/refusal-judge.py pid $_pid, which no longer runs"
 			fi
 		elif [ -f "$GPU_LOCK/bench.py" ]; then
 			_pid=$(sed -n 2p "$GPU_LOCK/bench.py")
