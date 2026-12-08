@@ -43,6 +43,11 @@ def argv_of(flags):
     return [x for f, v in flags.items() for x in ([f] if v is None else [f, v])]
 
 
+# The harness reads its settings only from model files it finds no problem in: with one, the tests that go through
+# it would fail on that alone, so they skip, and test_the_harness_reads_the_model names the problem.
+needs_harness = unittest.skipIf(b.PROBLEMS, "the harness found a problem in the model's files")
+
+
 def body(script, function):
     """A shell function's body in a script of this repo, each line's leading whitespace stripped."""
     lines = (REPO / script).read_text().splitlines()
@@ -55,9 +60,18 @@ class Recipe(unittest.TestCase):
         """recipe.json, the settings and the noise pass the harness's own checks."""
         self.assertEqual(b.PROBLEMS, [])
 
+    @needs_harness
     def test_every_metric_has_a_noise(self):
-        """compare judges a metric only with a noise for it: each metric the harness scores has one."""
-        self.assertEqual(sorted(m for s in b.NOISE_SERIES for m in s["noise"]), sorted(m for m, _ in b.METRICS))
+        """compare judges a metric only with a noise for it. Each noise metric is one the harness scores, and the
+        noise holds at least the metrics the harness scored at 2c88eb5. A harness that adds a metric does not fail
+        here: its noise comes after a window measures it."""
+        noise = {m for s in b.NOISE_SERIES for m in s["noise"]}
+        self.assertEqual(noise - {m for m, _ in b.METRICS}, set(), "noise for metrics the harness does not score")
+        self.assertEqual({
+            "greedy_med", "t1_med", "t1_tot", "edit_chars_med", "think_med", "think_tot", "thinkdef_med",
+            "thinkdef_tot", "c2_aggregate", "c4_aggregate", "p3k_med", "p10k_med", "p30k_med", "follow_p3k_s",
+            "follow_p10k_s", "follow_p30k_s", "depth_0", "depth_1", "startup_s", "plain_step_ms", "drafted_per_round",
+            "copy_per_round", "plain_share"} - noise, set(), "metrics with no noise")
 
     def test_old_rows_read_as_they_ran(self):
         """panel.legacy says how rows from older harnesses read. It never changes: a change relabels those rows."""
@@ -83,6 +97,7 @@ class Recipe(unittest.TestCase):
                                                       *argv_of(RECIPE["launch"]["args"])])
         self.assertEqual(pl["EnvironmentVariables"], RECIPE["launch"]["env"])
 
+    @needs_harness
     def test_control_is_production(self):
         """The tracked control serves the recipe's launch on 127.0.0.1:8001, its log file off."""
         c = b.load(HERE / "configs" / "control.json")
@@ -137,6 +152,7 @@ class Recipe(unittest.TestCase):
         self.assertEqual(v["MLX_SERVE_SRC"], os.path.expanduser(SETTINGS["src"]))
         self.assertEqual(v["GPU_LOCK"], str(b.LOCK))
 
+    @needs_harness
     def test_edit_targets(self):
         """Each edit names a file of this repo that holds the old name as the edit workload reads it (at the panel's
         edit commit, or as it stands when that is null), only ever as a whole name, and not the new one: the rename
