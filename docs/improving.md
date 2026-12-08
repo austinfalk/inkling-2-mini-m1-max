@@ -60,7 +60,7 @@ before you compare it with older numbers.
 
 ## Where a result goes
 
-Results go to the results home, `~/.mlx-serve/bench/inkling`, outside the
+Results go to the results home, `~/.deep-mountain/bench/inkling` (`~/.mlx-serve/bench/inkling` links to it once `sh deep-mountain/bench/migrate-home.sh` has run), outside the
 repo (`python3 deep-mountain/bench/bench.py where`;
 [where results live](../deep-mountain/bench/README.md#where-results-live)).
 An older checkout's `bench/out` is a link to it.
