@@ -62,9 +62,10 @@ class Recipe(unittest.TestCase):
 
     @needs_harness
     def test_every_metric_has_a_noise(self):
-        """compare judges a metric only with a noise for it. Each noise metric is one the harness scores, and the
-        noise holds at least the metrics the harness scored at 2c88eb5. A harness that adds a metric does not fail
-        here: its noise comes after a window measures it."""
+        """Each noise metric is one the harness scores, and the noise holds at least the metrics the harness scored
+        at 2c88eb5. A harness that adds a metric does not fail here: its noise comes after a window measures it.
+        Until then compare still judges a new tok/s metric, with LOSS_BAR as its bar, and gives a new mechanism
+        metric no verdict."""
         noise = {m for s in b.NOISE_SERIES for m in s["noise"]}
         self.assertEqual(noise - {m for m, _ in b.METRICS}, set(), "noise for metrics the harness does not score")
         self.assertEqual({
@@ -75,10 +76,12 @@ class Recipe(unittest.TestCase):
 
     def test_bench_holds_no_config_outside_configs(self):
         """A window resolves a step's config against bench/ as well as bench/configs/, and the scope rule watches
-        only bench/configs/: the only JSON tracked in bench/ itself is the settings and noise the recipe names."""
-        tracked = subprocess.run(["git", "-C", str(REPO), "ls-files", ":(glob)bench/*.json"], capture_output=True,
+        only bench/configs/: outside it, the only JSON tracked under bench/ is the settings and noise the recipe
+        names."""
+        tracked = subprocess.run(["git", "-C", str(REPO), "ls-files", ":(glob)bench/**/*.json"], capture_output=True,
                                  text=True, check=True).stdout.split()
-        self.assertEqual(sorted(tracked), sorted([RECIPE["bench"]["settings"], RECIPE["bench"]["noise"]]))
+        self.assertEqual(sorted(f for f in tracked if not f.startswith("bench/configs/")),
+                         sorted([RECIPE["bench"]["settings"], RECIPE["bench"]["noise"]]))
 
     def test_old_rows_read_as_they_ran(self):
         """panel.legacy says how rows from older harnesses read. It never changes: a change relabels those rows."""
