@@ -16,7 +16,8 @@ RECIPE = {"engine": {"name": "mlx-serve", "tag": "v1", "patches": []},
           "launch": {"args": {}, "env": {}}, "launch_sha256": "a" * 64,
           "bench": {"series": "s", "noise": "bench/noise.json", "settings": "bench/settings.json"}, "evidence": None}
 SETTINGS = {"model": "m", "port": 8002, "bin": "~/b/mlx-serve", "pack": "~/p", "src": "~/src", "reference": None,
-            "python": {"mlx": "~/v/bin/python"}, "panel": {"name": "p1", "efforts": {"think": "low"}},
+            "python": {"mlx": "~/v/bin/python"},
+            "panel": {"name": "p1", "efforts": {"think": "low"}, "edits": {"files": [["a.py", "old", "new"]]}},
             "watch": {"match": "fix", "hf": {"o/n": "d" * 40}}}
 NOISE = {"source": "rows", "series": [{"key": {"model": ["P"], "harness": ["aaaaaaaaaaaa"]},
                                        "noise": {"greedy_med": 0.007}, "windows": ["w1"]},
@@ -140,7 +141,7 @@ class Scope(unittest.TestCase):
 
     def test_settings_beside_a_move(self):
         """A key new at HEAD (a harness's opt-in setting) and where the files are pass; a changed or removed value
-        fails, even one that measures nothing (the port, the model)."""
+        fails, even one that measures nothing (the port, the model), and so does a list that grows or shrinks."""
         passes = [("a new key", lambda s: s.update(new_gate={"bound": 1})),
                   ("a new nested key", lambda s: s["panel"]["efforts"].update(depth="none"))]
         passes += [(key, lambda s, key=key, value=value: s.update({key: value})) for key, value in (
@@ -149,6 +150,8 @@ class Scope(unittest.TestCase):
         fails = [("a changed value", lambda s: s["panel"]["efforts"].update(think="high")),
                  ("a removed nested key", lambda s: s["panel"]["efforts"].pop("think")),
                  ("a removed key", lambda s: s.pop("panel")),
+                 ("a list grown", lambda s: s["panel"]["edits"]["files"].append(["b.py", "old", "new"])),
+                 ("a list shrunk", lambda s: s["panel"]["edits"]["files"].clear()),
                  ("the port", lambda s: s.update(port=8003)),
                  ("the model", lambda s: s.update(model="m2"))]
         for what, change in passes:
@@ -161,20 +164,23 @@ class Scope(unittest.TestCase):
                 self.assertMeasured(self.moved_with(lambda: self.edit("bench/settings.json", change)),
                                     "bench/settings.json")
 
+    def test_a_settings_list_that_gains_an_item_fails_beside_a_move(self):
+        """Settings may gain keys, but a list is a value: gates.graded with a third effort is a change."""
+        self.edit("bench/settings.json", lambda s: s.update(gates={"graded": ["none", "medium"]}))
+        self.assertMeasured(self.moved_with(lambda: self.edit("bench/settings.json",
+                                                              lambda s: s["gates"]["graded"].append("high"))),
+                            "bench/settings.json")
+
     def test_a_noise_change_fails_beside_a_move_but_the_new_pointer_appended_does_not(self):
         """A pointer move may append its own commit, 7 to 40 hex digits of it, to a series' harness: nothing else,
-        or it would widen the series to rows of another harness. A new metric passes; a changed or removed one, or
-        the source text, fails."""
+        or it would widen the series to rows of another harness. Any other change fails: a new, changed or removed
+        metric, a new key dimension, or the source text."""
         harness = lambda n: n["series"][0]["key"]["harness"]
         for commit in (NEW[:7], NEW[:12], NEW):
             with self.subTest(append=commit):
                 self.fresh()
                 self.assertPasses(self.moved_with(lambda: self.edit("bench/noise.json",
                                                                     lambda n: harness(n).append(commit))))
-        with self.subTest(change="a new metric"):
-            self.fresh()
-            self.assertPasses(self.moved_with(lambda: self.edit("bench/noise.json",
-                                                                lambda n: n["series"][1]["noise"].update(t1_tot=0.01))))
         with self.subTest(change="an empty harness removed"):
             self.fresh()
             self.edit("bench/noise.json", lambda n: harness(n).clear())
@@ -182,7 +188,13 @@ class Scope(unittest.TestCase):
                                                                   lambda n: n["series"][0]["key"].pop("harness"))),
                                 "bench/noise.json")
         for what, change in (("a value", lambda n: n["series"][0]["noise"].update(greedy_med=0.006)),
+                             ("a new metric", lambda n: n["series"][1]["noise"].update(t1_tot=0.01)),
                              ("a removed metric", lambda n: n["series"][1]["noise"].pop("t1_med")),
+                             ("a new key dimension", lambda n: n["series"][0]["key"].update(harness_also=[NEW[:12]])),
+                             ("reordered series", lambda n: n["series"].reverse()),
+                             ("a keyless series that gains the new pointer", lambda n: n["series"][1]["key"].update(
+                                 harness=[NEW[:7]])),
+                             ("a key that gains an effort", lambda n: n["series"][1]["key"].update(effort=["low"])),
                              ("the source text", lambda n: n.update(source="other rows")),
                              ("an unrelated commit appended", lambda n: harness(n).append("0000000")),
                              ("6 digits of the new pointer appended", lambda n: harness(n).append(NEW[:6])),
