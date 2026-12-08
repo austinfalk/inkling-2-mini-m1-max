@@ -24,7 +24,11 @@ Stop at the first step a candidate fails.
    lock and refuses while one runs. Evidence: the config in `configs/` in
    the results home.
 3. **Measure it in a window** by [the method](../deep-mountain/bench/README.md#the-method).
-   For a new pack, run `kld:` first. Declare the workload or mechanism
+   Each build folder, production's and the candidate's, needs its own
+   [instrument check](../deep-mountain/bench/README.md#the-instrument-check):
+   run `instrument:` on its config once, in a window. Until it has one,
+   `compare` ends `VERDICT NONE` and the gates print `NO VERDICT` for that
+   build. For a new pack, run `kld:` first. Declare the workload or mechanism
    metric the change is for in the config's `targets`, write down the effect
    you expect, and get the runs an arm from `bench.py plan EFFECT WORKLOAD`:
    8 for 3% on `thinkdef`, 2 for the plain step. Then run the current setup
@@ -77,32 +81,33 @@ their `argv` holds home directory paths.
 
 ## Checking the sources
 
-Run `sh deep-mountain/bench/watch.sh` from the repository's folder. It prints each source
-below against [the pins](production.md#pins) and marks a new revision `NEW`,
-from these calls:
+Run `sh deep-mountain/bench/watch.sh` from the repository's folder. It
+reads its pins from `recipe.json` and `bench/settings.json`, prints each
+source below against [the pins](production.md#pins), and marks a new
+revision `NEW`:
 
-```sh
-. scripts/pins.sh
-for r in thinkingmachines/Inkling-2-Mini incoai/Inkling-2-Mini-DFlash2 AtomicChat/Inkling-2-Mini-Uncensored-GGUF; do
-	curl -s "https://huggingface.co/api/models/$r" | jq -r '"\(.id) \(.sha) \(.lastModified)"'
-done
-gh release list -R ddalcu/mlx-serve -L 3
-gh api "repos/ddalcu/mlx-serve/compare/$MLX_SERVE_COMMIT...main" --jq '.commits[] | "\(.sha[:8]) \(.commit.message | split("\n")[0])"' | grep -i -E 'fix|inkling|sampl|m1|spec'
-gh api repos/namp/mlx-serve-inkling2-m1/commits --jq '.[:3][] | "\(.sha[:8]) \(.commit.committer.date) \(.commit.message | split("\n")[0])"'
-for r in paperniuk/splash incoai/splash; do gh release list -R "$r" -L 2; done
-```
+- each Hugging Face repo in the recipe's `weights`: the release
+  `thinkingmachines/Inkling-2-Mini`, the adapter
+  `AtomicChat/Inkling-2-Mini-Uncensored-GGUF` and the drafter
+  `incoai/Inkling-2-Mini-DFlash2`
+- mlx-serve's latest release, against the recipe's `engine.tag`
+- `namp/mlx-serve-inkling2-m1`'s newest commit, against settings'
+  `watch.commits`
+- the latest releases of `paperniuk/splash` and `incoai/splash`, which have
+  no pin
+- mlx-serve's commits on `main` since `engine.commit` whose subject matches
+  settings' `watch.match`
 
-A new AtomicChat commit counts only if the LoRA file changed, so `watch.sh`
-also compares `config/adapter-source.sha256` with the `lfs.oid` that
-`https://huggingface.co/api/models/AtomicChat/Inkling-2-Mini-Uncensored-GGUF/tree/main`
-lists for `Inkling-2-Mini-Uncensored-LoRA.gguf`. A new revision of the
-release or the drafter counts only if a file that `1-install.sh` downloads
-changed: the source's `its files` line counts the files in
-`config/model-source.sha256` or `config/draft-source.sha256` whose blob
-differs between the pin and `main`. An upstream fix to Inkling, sampling or
-M1 after the pin goes into the `NEXT.md` queue before a release ships it.
-Any MLX pack of Inkling 2 Mini is a conversion of the release, so build it
-here from the release and compare.
+A new revision of a Hugging Face repo counts only if a file that
+`1-install.sh` downloads changed. The repo's `its files` line counts the
+files in its manifest (`config/model-source.sha256`,
+`config/adapter-source.sha256` or `config/draft-source.sha256`) whose blob
+differs between the pin and `main`. The adapter's manifest lists one file,
+the LoRA, so a new AtomicChat commit counts only if
+`Inkling-2-Mini-Uncensored-LoRA.gguf` changed. An upstream fix to Inkling,
+sampling or M1 after the pin goes into the `NEXT.md` queue before a release
+ships it. Any MLX pack of Inkling 2 Mini is a conversion of the release, so
+build it here from the release and compare.
 
 ## A pin bump
 

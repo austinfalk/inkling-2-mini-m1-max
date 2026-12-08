@@ -1,5 +1,5 @@
 {
-  "source": "Moved from bench/bench.py's NOISE_SERIES, unchanged; a key's models are its model, its engines its release, its panel_effort its effort",
+  "source": "Moved from bench/bench.py's NOISE_SERIES. Series 0's harness list gained 2c88eb5; the rest is unchanged. A key's models are its model, its engines its release, its panel_effort its effort",
   "series": [
     {
       "key": {
