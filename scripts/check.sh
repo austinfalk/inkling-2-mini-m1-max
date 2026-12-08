@@ -21,4 +21,9 @@ esac
 	echo 'FAIL: deep-mountain/ is not checked out: run git submodule update --init'
 	exit 1
 }
+# Local edits or new files in the submodule would run checks no commit holds.
+if ! git -C deep-mountain diff --quiet HEAD || [ -n "$(git -C deep-mountain ls-files --others --exclude-standard)" ]; then
+	echo 'FAIL: deep-mountain has local changes, so its checks are not the recorded ones: commit them in deep-mountain, or set them aside with git -C deep-mountain stash -u'
+	exit 1
+fi
 exec sh deep-mountain/scripts/check.sh "$@"
