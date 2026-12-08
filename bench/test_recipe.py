@@ -73,6 +73,13 @@ class Recipe(unittest.TestCase):
             "follow_p10k_s", "follow_p30k_s", "depth_0", "depth_1", "startup_s", "plain_step_ms", "drafted_per_round",
             "copy_per_round", "plain_share"} - noise, set(), "metrics with no noise")
 
+    def test_bench_holds_no_config_outside_configs(self):
+        """A window resolves a step's config against bench/ as well as bench/configs/, and the scope rule watches
+        only bench/configs/: the only JSON tracked in bench/ itself is the settings and noise the recipe names."""
+        tracked = subprocess.run(["git", "-C", str(REPO), "ls-files", ":(glob)bench/*.json"], capture_output=True,
+                                 text=True, check=True).stdout.split()
+        self.assertEqual(sorted(tracked), sorted([RECIPE["bench"]["settings"], RECIPE["bench"]["noise"]]))
+
     def test_old_rows_read_as_they_ran(self):
         """panel.legacy says how rows from older harnesses read. It never changes: a change relabels those rows."""
         self.assertEqual(SETTINGS["panel"]["legacy"], {
