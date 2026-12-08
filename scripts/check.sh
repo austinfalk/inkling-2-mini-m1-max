@@ -4,28 +4,26 @@
 #
 #     sh scripts/check.sh [BASE]
 #
-# With BASE (origin/main for a branch), it also checks the branch's commit messages
-# and the files it changes against BASE.
-set -u
+# deep-mountain's scripts/check.sh does the work: shellcheck, every tracked
+# test_*.py, the public scan, the recipe check and this repo's own
+# scripts/check-*.sh (check-patch.sh, check-rules.sh). With BASE (origin/main
+# for a branch), it also checks the branch's commit messages and the files it
+# changes against BASE.
 cd "$(git rev-parse --show-toplevel)" || exit 1
-rc=0
-run() { "$@" || { printf 'FAIL: %s\n' "$*"; rc=1; }; }
-# The scans read tracked files only, so an untracked new file passes here and fails in CI.
-new=$(git ls-files --others --exclude-standard)
-if [ -n "$new" ]; then
-	printf 'FAIL: untracked, so not scanned: %s. git add them first.\n' "$(echo "$new" | tr '\n' ' ')"
-	rc=1
+# The checks are deep-mountain's at the commit this repo records: a submodule
+# at another commit or in a conflict would run another's, and one not checked
+# out (status -) has no files.
+case $(git submodule status deep-mountain 2>/dev/null) in
++*) echo 'FAIL: deep-mountain is checked out at another commit than this repo records: git submodule update, or git add deep-mountain to record the one it is at'; exit 1 ;;
+U*) echo 'FAIL: deep-mountain has a merge conflict: settle the pointer, then git submodule update'; exit 1 ;;
+esac
+[ -f deep-mountain/scripts/check.sh ] || {
+	echo 'FAIL: deep-mountain/ is not checked out: run git submodule update --init'
+	exit 1
+}
+# Local edits or new files in the submodule would run checks no commit holds.
+if ! git -C deep-mountain diff --quiet HEAD || [ -n "$(git -C deep-mountain ls-files --others --exclude-standard)" ]; then
+	echo 'FAIL: deep-mountain has local changes, so its checks are not the recorded ones: commit them in deep-mountain, or set them aside with git -C deep-mountain stash -u'
+	exit 1
 fi
-run shellcheck -x -s sh scripts/*.sh config/*.sh bench/*.sh
-run python3 bench/test_bench.py
-run python3 scripts/test_refusals.py
-run python3 scripts/test_refusal_judge.py
-run python3 scripts/test_decision_card.py
-run python3 scripts/test_default_model.py
-run sh scripts/check-patch.sh
-run sh scripts/check-public.sh
-run sh scripts/check-rules.sh "$@"
-if [ $# -gt 0 ]; then
-	git log --format=%B "$1"..HEAD | sh scripts/check-public.sh --stdin || { echo 'FAIL: commit messages'; rc=1; }
-fi
-exit $rc
+exec sh deep-mountain/scripts/check.sh "$@"

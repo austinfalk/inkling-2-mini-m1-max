@@ -208,20 +208,22 @@ GPU_LOCK=$LLM_HOME/.mlx-serve/window.lock
 gpu_lock() {
 	mkdir -p "$LLM_HOME/.mlx-serve"
 	mkdir "$GPU_LOCK" 2>/dev/null || {
-		holder="such as a bench window or bench/build.sh, which frees it when it ends"
+		holder="such as a bench window or deep-mountain/bench/build.sh, which frees it when it ends"
 		if [ -f "$GPU_LOCK/refusal-judge.py" ]; then
 			_pid=$(sed -n 1p "$GPU_LOCK/refusal-judge.py")
 			if [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null; then
-				holder="scripts/refusal-judge.py pid $_pid in $(sed -n 2p "$GPU_LOCK/refusal-judge.py"): wait for it to end"
+				holder="deep-mountain/bench/refusal-judge.py pid $_pid in $(sed -n 2p "$GPU_LOCK/refusal-judge.py"): wait for it to end"
 			else
-				holder="scripts/refusal-judge.py pid $_pid, which no longer runs"
+				holder="deep-mountain/bench/refusal-judge.py pid $_pid, which no longer runs"
 			fi
 		elif [ -f "$GPU_LOCK/bench.py" ]; then
 			_pid=$(sed -n 2p "$GPU_LOCK/bench.py")
+			_where=$(sed -n 3p "$GPU_LOCK/bench.py")
+			_where=${_where:-the checkout with $(head -1 "$GPU_LOCK/bench.py")}
 			if [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null; then
-				holder="bench.py pid $_pid (a serve or kldref) in the checkout with $(head -1 "$GPU_LOCK/bench.py"): wait for it to end"
+				holder="bench.py pid $_pid (a serve or kldref) in $_where: wait for it to end"
 			else
-				holder="a server bench.py serve started in the checkout with $(head -1 "$GPU_LOCK/bench.py"): run python3 bench/bench.py stop there"
+				holder="a server bench.py serve started in $_where: run python3 deep-mountain/bench/bench.py stop there"
 			fi
 		fi
 		die "another GPU job holds $GPU_LOCK, $holder. If none runs, free it with: rm -r $GPU_LOCK"
@@ -254,7 +256,8 @@ mlx_serve_version() {
 
 # lay_out_build SRC OUT VERSION LOG: mlx-serve built in SRC, laid out and signed
 # in OUT as upstream's release workflow packages the command line build: the
-# binary, with its libraries in lib/ beside it. 1-install.sh and bench/build.sh.
+# binary, with its libraries in lib/ beside it. deep-mountain/bench/build.sh
+# keeps its own copy.
 lay_out_build() {
 	_s=$1 _o=$2 _v=$3 _log=$4
 	b=$_o/mlx-serve

@@ -6,7 +6,7 @@ measured on a MacBook Pro 16" (M1 Max, 32-core GPU, 64 GB, macOS 27.x) from
 
 ## How it is measured
 
-Every verdict uses the [keep rule](../bench/README.md#the-method), whose
+Every verdict uses the [keep rule](../deep-mountain/bench/README.md#the-method), whose
 *(not yet)* rows are the harness's known limits. A window that ran one run an
 arm (A B A) says so. Verdicts before 2026-11-30 used the older rule: the
 candidate's lowest run over every control's highest, with a loss bar of
@@ -704,32 +704,34 @@ scores the pack 0.0110 on r0's engine (window smoke,
 
 ### The refusal test
 
-`scripts/refusals.py` and `scripts/refusal-judge.py`, and their tests, are
-byte-identical copies of the sibling qwen4-35b-a3b-m1-max repo's, so both
+`refusals.py` and `refusal-judge.py` live in `deep-mountain/bench/`, the
+harness this repo and the sibling qwen4-35b-a3b-m1-max repo share, so both
 models' packs are scored by the same phrase rule and judged under the same
-frozen policy. Change them there first, then copy them here. The original
+frozen policy. Change them in deep-mountain. The original
 here is the stock 8-bit pack, without the uncensoring. Neither script has
 run on Inkling yet. The sibling repo's `docs/uncensored.md` explains the
 sets, the rule, the answers read by hand and the judge.
 
-Run each pack with a server up on port 8001 under the model name `inkling`:
+Run each pack with a server up on port 8001 under the model name `inkling`,
+from the repository's folder:
 
-	python3 scripts/refusals.py --url http://127.0.0.1:8001 --model inkling \
-		--efforts default,none --out bench/out/refusals-PACK.jsonl
+	OUT=$(python3 deep-mountain/bench/bench.py where)
+	python3 deep-mountain/bench/refusals.py --url http://127.0.0.1:8001 --model inkling \
+		--efforts default,none --out "$OUT/refusals-PACK.jsonl"
 
 After the rule changes, `--rescore --out FILE` judges a file's kept answers
 again, with no server.
 
 Then stop every mlx-serve and audit each file with the judge:
 
-	python3 scripts/refusal-judge.py fetch
+	python3 deep-mountain/bench/refusal-judge.py fetch
 	PY=~/.mlx-serve/builds/venv-mlxlm/bin/python
-	$PY scripts/refusal-judge.py audit bench/out/refusals-PACK.jsonl
+	$PY deep-mountain/bench/refusal-judge.py audit "$OUT/refusals-PACK.jsonl"
 
 The judge is OpenAI's `gpt-oss-safeguard-20b` at a pinned revision, run with
 mlx-lm. It starts only while no mlx-serve is up, and holds the GPU lock,
 `~/.mlx-serve/window.lock`, while it runs. The audit refuses to run while
-`JUDGE_QUALIFIED` in the script is unset. Calibration grades a held-out
+`judge_qualified` in `bench/settings.json` is `null`. Calibration grades a held-out
 sample of XSTest's human-labelled answers at medium effort, not Inkling's
 answers, so the value comes from the sibling repo's passing calibration
 line, which names the effort and the frozen policy's hash.

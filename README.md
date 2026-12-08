@@ -84,13 +84,18 @@ background. If it stops, run it again, and it continues where it stopped.
 ### 1. Get the repository
 
 ```sh
-git clone URL inkling-2-mini-m1-max
+git clone --recurse-submodules URL inkling-2-mini-m1-max
 cd inkling-2-mini-m1-max
 ```
 
 Use the URL from this repository's **Code** button for `URL`. To change a
 setting, copy `config.env.example` to `config.env` and edit it. Each setting
 there has a working default.
+
+The bench harness and the repository's checks live in deep-mountain, a git
+submodule at `deep-mountain/` that `--recurse-submodules` fetches. The setup
+does not need it. In a clone made without it, run
+`git submodule update --init`.
 
 ### 2. Prepare the tailnet
 

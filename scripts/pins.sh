@@ -16,8 +16,9 @@ MLX_SERVE_COMMIT=c05df81c58d671a718e067b63ebba7e2d2f86f6d
 # to src/ at NAMP_PATCH_COMMIT below, his rebase onto 26.11.4, which this repo
 # carried onto this tag (docs/findings.md, "namp's patch").
 # patches/inkling2-m1-speed.patch is this repo's change on top of it
-# (docs/findings.md, "This repo's patch"). bench/watch.sh compares namp's
-# newest commit with NAMP_PATCH_COMMIT.
+# (docs/findings.md, "This repo's patch"). deep-mountain/bench/watch.sh
+# compares namp's newest commit with NAMP_PATCH_COMMIT, which
+# bench/settings.json's watch.commits repeats (bench/test_recipe.py).
 NAMP_PATCH_COMMIT=de6fddb2671458a8818fb4ae3b4862e08b4ad9d0
 
 # Zig, which upstream's scripts/fetch-zig.sh downloads without a checksum.

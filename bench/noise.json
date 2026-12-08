@@ -1,0 +1,77 @@
+{
+  "source": "Moved from bench/bench.py's NOISE_SERIES. Series 0's harness list gained 2c88eb5; the rest is unchanged. A key's models are its model, its engines its release, its panel_effort its effort",
+  "series": [
+    {
+      "key": {
+        "model": [
+          "Inkling-2-Mini-Uncensored-8bit"
+        ],
+        "release": [
+          "26.11.4",
+          "26.12.2"
+        ],
+        "effort": [
+          "minimal"
+        ],
+        "harness": [
+          "b12c1c2",
+          "2c88eb5"
+        ],
+        "harness_also": [
+          "090883b3fb18"
+        ]
+      },
+      "noise": {
+        "greedy_med": 0.018,
+        "t1_med": 0.009,
+        "t1_tot": 0.026,
+        "edit_chars_med": 0.009,
+        "c2_aggregate": 0.02,
+        "c4_aggregate": 0.009,
+        "follow_p3k_s": 0.019,
+        "follow_p10k_s": 0.017,
+        "follow_p30k_s": 0.011,
+        "depth_0": 0.039,
+        "depth_1": 0.044,
+        "plain_step_ms": 0.007,
+        "drafted_per_round": 0.025,
+        "copy_per_round": 0.012,
+        "plain_share": 0.048
+      },
+      "windows": [
+        "2026-12-05T23:47",
+        "2026-12-06T14:13"
+      ],
+      "source": "The larger of two setups' noise at the panel's low effort, six panels each over two windows (2026-12-05/06 and 2026-12-06): r5 (26.11.4), ledger A rows 204, 205, 209, 213, 214 and 218, and the 26.12.2 build v26122i, rows 202, 206, 210, 212, 216 and 217. r5 reads less on greedy, t1_tot, c2, c4, the 10K and 30K follow-ups and the plain step, more on edits, depth and the drafted, copied and plain shares. 090883b3fb18 is #81's branch commit, which the first window ran; b12c1c2 is #81 on main. 2c88eb5 is deep-mountain's harness as merged (deep-mountain #2), which runs the same panel: its rows take this noise unmeasured, until a window measures its own.",
+      "confound": null
+    },
+    {
+      "key": {
+        "model": [
+          "Inkling-2-Mini-Uncensored-8bit",
+          "Inkling-2-Mini-Uncensored-8bit-df2"
+        ],
+        "release": [
+          "26.11.4"
+        ]
+      },
+      "noise": {
+        "think_med": 0.05,
+        "think_tot": 0.026,
+        "thinkdef_med": 0.029,
+        "thinkdef_tot": 0.026,
+        "p3k_med": 0.045,
+        "p10k_med": 0.037,
+        "p30k_med": 0.021,
+        "startup_s": 0.072
+      },
+      "windows": [
+        "2026-11-29T00:52",
+        "2026-11-29T10:29",
+        "2026-11-29T14:11"
+      ],
+      "source": "The 14 admitted panels of the r1 code on 26.11.4, ledger A rows 74, 75, 77 and 79 and ledger B rows 12, 15, 17, 19, 21, 23, 24, 26, 27 and 29, over three windows on 2026-11-29. They predate prov, so no harness is keyed, and these metrics do not depend on the panel effort. Ledger B's ran the pack from a folder named -df2.",
+      "confound": null
+    }
+  ]
+}
