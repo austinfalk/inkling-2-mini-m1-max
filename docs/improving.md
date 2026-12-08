@@ -1,27 +1,29 @@
 # Improving the setup
 
 How a candidate goes from an idea to a release: a new mlx-serve tag, a patch
-change, a flag, a pack or a draft model. The harness is in
-[bench/README.md](../bench/README.md). Do a step marked *(not yet)* by hand.
+change, a flag, a pack or a draft model. The harness is deep-mountain's,
+the submodule at `deep-mountain/`, and its guide is
+[deep-mountain/bench/README.md](../deep-mountain/bench/README.md). Run its
+commands from the repository's folder. Do a step marked *(not yet)* by hand.
 
 ## The candidate loop
 
 Stop at the first step a candidate fails.
 
 1. **Pick a candidate.** Take a new upstream revision from [checking the
-   sources](#checking-the-sources) (`sh bench/watch.sh`), or the top
+   sources](#checking-the-sources) (`sh deep-mountain/bench/watch.sh`), or the top
    item in [open levers](production.md#open-levers). Rerun an entry of [tried
    and rejected](findings.md#tried-and-rejected) only when its "Reopen if"
    condition holds. Evidence: the queue in `NEXT.md`.
 2. **Build it beside production.** Build a code change with
-   `sh bench/build.sh NAME change.diff`, and a new tag with
-   `sh bench/build.sh --tag TAG COMMIT NAME [DIFF...]` (`--stock` for
+   `sh deep-mountain/bench/build.sh NAME change.diff`, and a new tag with
+   `sh deep-mountain/bench/build.sh --tag TAG COMMIT NAME [DIFF...]` (`--stock` for
    upstream as released) before [a pin bump](#a-pin-bump). Put a new pack
    under `~/.mlx-serve/models/local/`. Write a config that names what
    changes. Never download while a window runs; `build.sh` holds the GPU
-   lock and refuses while one runs. Evidence: the config in
-   `bench/out/configs/`.
-3. **Measure it in a window** by [the method](../bench/README.md#the-method).
+   lock and refuses while one runs. Evidence: the config in `configs/` in
+   the results home.
+3. **Measure it in a window** by [the method](../deep-mountain/bench/README.md#the-method).
    For a new pack, run `kld:` first. Declare the workload or mechanism
    metric the change is for in the config's `targets`, write down the effect
    you expect, and get the runs an arm from `bench.py plan EFFECT WORKLOAD`:
@@ -29,8 +31,8 @@ Stop at the first step a candidate fails.
    and the candidate in turn that many times (`window.sh` adds the unscored
    warm-up), then `gates:` on the candidate, and `refuse:` for a new pack.
    Read the verdict of `bench.py compare` and each gate's `PASS` or `FAIL`
-   line. Evidence: rows in `bench/out/ledger.jsonl` and a line for each window
-   in `bench/out/PLAN.md`, with each gate's result.
+   line. Evidence: rows in `ledger.jsonl` and a line for each window in
+   `PLAN.md`, both in the results home, with each gate's result.
 4. **Open a PR.** Write or update the decision's section in
    [findings](findings.md), with ranges, the run count and a verdict line
    (Kept, Rejected, Accepted trade or Not adopted). An adoption also updates
@@ -47,19 +49,23 @@ Stop at the first step a candidate fails.
    production panel and record it in `NEXT.md` as the new baseline.
 6. **Cut the release** by [cutting a release](#cutting-a-release).
 
-A harness change lands in its own PR. After it merges, run the current setup
-again before you compare it with older numbers.
+A harness change lands in deep-mountain. Moving the `deep-mountain` pointer
+here is its own PR: `scripts/check-rules.sh` fails one that also changes
+what the harness measures. After it merges, run the current setup again
+before you compare it with older numbers.
 
 ## Where a result goes
 
-`bench/out/` is a link to the one results folder outside the repo
-(`python3 bench/bench.py where`; [bench/README.md](../bench/README.md#where-results-live)).
+Results go to the results home, `~/.mlx-serve/bench/inkling`, outside the
+repo (`python3 deep-mountain/bench/bench.py where`;
+[where results live](../deep-mountain/bench/README.md#where-results-live)).
+An older checkout's `bench/out` is a link to it.
 
 | Place | Holds | Tracked |
 |---|---|---|
-| `bench/out/ledger.jsonl` | One raw row for each speed run | No |
-| `bench/out/gates-NAME.jsonl`, `odd-NAME.jsonl`, `grow-NAME.jsonl`, `refuse-NAME.jsonl`, `kld/` | Gate, growth, refusal and KLD output, each gate row with its verdict | No |
-| `bench/out/PLAN.md` | A timestamped log: each window, its steps, each gate's result, and why | No |
+| `ledger.jsonl` in the results home | One raw row for each speed run | No |
+| `gates-NAME.jsonl`, `odd-NAME.jsonl`, `grow-NAME.jsonl`, `refuse-NAME.jsonl`, `kld/` in the results home | Gate, growth, refusal and KLD output, each gate row with its verdict | No |
+| `PLAN.md` in the results home | A timestamped log: each window, its steps, each gate's result, and why | No |
 | `NEXT.md` | This machine's state, the baseline panel and the queue | No |
 | `docs/findings.md` | Each decision with ranges, run counts and a verdict | Yes |
 | `docs/production.md` | What production runs now. Rewritten in place each release | Yes |
@@ -71,7 +77,7 @@ their `argv` holds home directory paths.
 
 ## Checking the sources
 
-Run `sh bench/watch.sh` from the repository's folder. It prints each source
+Run `sh deep-mountain/bench/watch.sh` from the repository's folder. It prints each source
 below against [the pins](production.md#pins) and marks a new revision `NEW`,
 from these calls:
 

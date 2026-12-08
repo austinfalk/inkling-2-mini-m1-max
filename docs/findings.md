@@ -6,7 +6,7 @@ measured on a MacBook Pro 16" (M1 Max, 32-core GPU, 64 GB, macOS 27.x) from
 
 ## How it is measured
 
-Every verdict uses the [keep rule](../bench/README.md#the-method), whose
+Every verdict uses the [keep rule](../deep-mountain/bench/README.md#the-method), whose
 *(not yet)* rows are the harness's known limits. A window that ran one run an
 arm (A B A) says so. Verdicts before 2026-11-30 used the older rule: the
 candidate's lowest run over every control's highest, with a loss bar of

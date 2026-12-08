@@ -13,10 +13,12 @@
 #     cannot boot production under a bench window
 # In the index: no tracked symlink
 # With BASE, the files changed since BASE:
-#   - a change to the harness does not ride with a change to what it measures
-#     (patches/, bench/configs/, the LaunchAgent template)
+#   - a move of the deep-mountain pointer, the harness, does not ride with a
+#     change to what it measures (patches/, bench/configs/, the LaunchAgent
+#     template, recipe.json's engine, weights and launch)
 #
-# POSIX sh, and it sources nothing, so it also runs on Linux.
+# POSIX sh, and it sources nothing, so it also runs on Linux. It reads
+# recipe.json with python3.
 set -u
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
@@ -53,11 +55,17 @@ git ls-files -s | awk '$1 == "120000" { sub(/^[^\t]*\t/, ""); print }' \
 	| while IFS= read -r l; do fail "$l: a tracked symlink: untrack it"; done
 
 if [ $# -gt 0 ]; then
-	changed=$(git diff --name-only "$1"...HEAD) || exit 1
-	harness=$(printf '%s\n' "$changed" | grep -E '^bench/((bench|corpus|test_bench|mlxlm_collect)\.py|(window|build)\.sh)$')
+	base=$(git merge-base "$1" HEAD) || exit 1
+	changed=$(git diff --name-only "$base" HEAD) || exit 1
+	harness=$(printf '%s\n' "$changed" | grep -x 'deep-mountain')
 	measured=$(printf '%s\n' "$changed" | grep -E '^(patches/|bench/configs/|config/com\.llmserver\.mlx-serve\.plist$)')
+	# launch_sha256 hashes the recipe's engine, weights and launch, and
+	# check-recipe.py holds it to them. A recipe new since BASE changes nothing.
+	launch() { git show "$1:recipe.json" 2>/dev/null | python3 -c 'import json, sys; print(json.load(sys.stdin)["launch_sha256"])' 2>/dev/null; }
+	was=$(launch "$base")
+	[ -z "$was" ] || [ "$was" = "$(launch HEAD)" ] || measured=$(printf '%s\n%s' "$measured" "recipe.json (engine, weights or launch)")
 	if [ -n "$harness" ] && [ -n "$measured" ]; then
-		fail "the harness ($(echo "$harness" | tr '\n' ' ')) changes with what it measures ($(echo "$measured" | tr '\n' ' ')): open them as two PRs"
+		fail "the deep-mountain pointer moves with what it measures ($(echo "$measured" | grep . | tr '\n' ' ')): open them as two PRs"
 	fi
 fi
 

@@ -122,7 +122,7 @@ were upstream's #1400, which answers there without reasoning; neither held
 at `minimal`.
 From r0 to r5, greedy decode went from 51.5-53.8 tok/s to 54.5-55.3 and
 edits from 255-291 chars/s to 352-364 ([CHANGELOG.md](../CHANGELOG.md)).
-The [keep rule](../bench/README.md#the-method) judges each metric against its
+The [keep rule](../deep-mountain/bench/README.md#the-method) judges each metric against its
 run-to-run noise.
 
 ## Gates and quality
@@ -155,7 +155,7 @@ to swap at every check:
   three earlier 26.11.4 builds at every position, so the same-build floor
   on these texts is zero (inferred from that and from the plain path
   repeating exactly across starts). The texts are frozen at
-  fixed revisions (`bench/corpus.py`), not taken from the mlx-serve pin, and
+  fixed revisions (`deep-mountain/bench/corpus.py`), not taken from the mlx-serve pin, and
   score the same token ids as the release's reference
   ([The pack](findings.md#the-pack)).
 - Soak, 2026-12-06 21:00-22:01 (`bench/out/v26.12.2/soak/`, untracked): one

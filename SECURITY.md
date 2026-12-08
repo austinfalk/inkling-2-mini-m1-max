@@ -13,8 +13,7 @@ Report it privately on this repository's **Security** tab, with
 - The scripts in `scripts/`, and both patches in `patches/`.
 - The configuration they install from `config/`: the firewall rules, the SSH
   settings, the LaunchAgent, and the tailnet policy.
-- The harness in `bench/`, which passes the API key to the candidate server
-  and writes a LaunchAgent plist under `bench/out/logs/`.
+- The bench settings and configs in `bench/`.
 - The docs' instructions about the API key, for example a step that would
   expose it.
 
@@ -22,6 +21,9 @@ Report it privately on this repository's **Security** tab, with
 
 Report these to their own projects:
 
+- The bench harness, which passes the API key to the candidate server and
+  writes a LaunchAgent plist in its results folder: deep-mountain, the
+  submodule at `deep-mountain/`.
 - mlx-serve: [ddalcu/mlx-serve](https://github.com/ddalcu/mlx-serve). A flaw
   in either patch is in scope, so report it here. A flaw in
   `patches/inkling2-m1.patch` may also belong to
