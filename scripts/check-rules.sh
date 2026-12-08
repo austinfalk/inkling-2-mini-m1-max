@@ -13,21 +13,25 @@
 #     cannot boot production under a bench window
 # In the index: no tracked symlink
 # With BASE, the harness PR scope: a branch that moves the deep-mountain
-# pointer, the harness, changes nothing the harness measures, so a new number
-# after the move has one cause. Against the merge base with BASE, it measures:
-#   - patches/, bench/configs/ and the LaunchAgent template
-#   - recipe.json's engine, weights and launch, compared as values
-#   - the settings file that recipe.json's bench.settings names, less the pins
-#     and paths (bin, pack, src, reference, python, watch): those follow a pin
-#     bump, whose own measured files show the change
-#   - the noise file that bench.noise names, less commits appended to a
-#     series' key.harness, which admit the new harness's rows to that noise
-# The pointer is the gitlink, read with rev-parse, since git diff obeys
-# submodule.*.ignore and diff.ignoreSubmodules. A BASE with no pointer is the
-# PR that adds it, which the rule leaves alone.
+# pointer (the harness) does not also change what the harness measures, so a
+# verdict that moves between two rows has one cause. The branch is read from
+# its merge-base with BASE, so what main gained since the fork is not its.
+# What the harness measures is any of:
+#   - a change under patches/ or bench/configs/, or to the LaunchAgent
+#     template
+#   - recipe.json's engine, weights or launch, which launch_sha256 hashes,
+#     compared by value as canonical JSON, so a reformat is no change
+#   - the settings file recipe.json's bench.settings names, by value, but for
+#     bin, pack, src, reference, python and watch: where the files are and
+#     which upstream revisions to watch, not what a run does
+#   - the noise file bench.noise names, in anything but harness commits
+#     appended to a series' key.harness, which a pointer move adds for itself
+# The pointer is compared as the gitlink each commit records (rev-parse), not
+# by git diff, which submodule.*.ignore and diff.ignoreSubmodules can silence.
+# The PR that adds the pointer (none at the merge-base) is exempt. python3
+# reads the JSON; without it the rule fails.
 #
-# POSIX sh, and it sources nothing, so it also runs on Linux. The scope rule
-# reads the JSON with python3, and fails when python3 does.
+# POSIX sh, and it sources nothing, so it also runs on Linux.
 set -u
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
@@ -63,66 +67,75 @@ done
 git ls-files -s | awk '$1 == "120000" { sub(/^[^\t]*\t/, ""); print }' \
 	| while IFS= read -r l; do fail "$l: a tracked symlink: untrack it"; done
 
-# measured_json BASE: a line for each JSON part of the scope rule that differs
-# between BASE and HEAD.
-measured_json() {
-	python3 - "$1" <<'EOF'
+# measured BASE: what the commits since BASE change of what the harness
+# measures, as a comma-separated list; on a file it cannot read, why, and fails.
+measured() {
+	python3 - "$1" <<'PY'
 import json, subprocess, sys
 
-REVS = (sys.argv[1], "HEAD")
-PINS = ("bin", "pack", "src", "reference", "python", "watch")
+base = sys.argv[1]
+canon = lambda v: json.dumps(v, sort_keys=True, separators=(",", ":"))
+PLACES = ("bin", "pack", "src", "reference", "python", "watch")  # settings keys that say where, not what runs
+LAUNCH_AGENT = "config/com.llmserver.mlx-serve.plist"  # the template production's LaunchAgent is made from
 
 
-def git(*args):
-    return subprocess.run(["git", *args], stdout=subprocess.PIPE, text=True, check=True).stdout
+def at(rev, path):
+    """The object id of path in rev (a blob, a tree or a gitlink), or None."""
+    r = subprocess.run(["git", "rev-parse", "-q", "--verify", f"{rev}:{path}"], capture_output=True, text=True)
+    return r.stdout.strip() or None
 
 
-def show(rev, path):
-    """The JSON file at rev:path, or None when rev has none."""
-    entry = git("ls-tree", rev, "--", path).split() if path else []
-    return json.loads(git("cat-file", "blob", entry[2])) if entry else None
+def json_at(rev, path):
+    """The JSON file at path in rev, or None when rev has none."""
+    if not isinstance(path, str) or not at(rev, path):
+        return None
+    return json.loads(subprocess.run(["git", "cat-file", "blob", f"{rev}:{path}"], capture_output=True, text=True,
+                                     check=True).stdout)
 
 
-def canon(v):
-    return json.dumps(v, sort_keys=True, separators=(",", ":"))
-
-
-def named(key):
-    """The file recipe.json's bench.KEY names: its name, and its JSON at BASE and at HEAD."""
-    names = [((r or {}).get("bench") or {}).get(key) for r in recipes]
-    return names[1] or names[0], [show(rev, n) for rev, n in zip(REVS, names)]
-
-
-recipes = [show(rev, "recipe.json") for rev in REVS]
-if len({canon([(r or {}).get(k) for k in ("engine", "weights", "launch")]) for r in recipes}) > 1:
-    print("recipe.json's engine, weights or launch")
-name, settings = named("settings")
-if len({canon({k: v for k, v in (s or {}).items() if k not in PINS}) for s in settings}) > 1:
-    print(f"{name} beyond its pins and paths")
-name, (was, now) = named("noise")
-for old, new in zip((was or {}).get("series", []), (now or {}).get("series", [])):
-    h0, h1 = old["key"].get("harness"), new["key"].get("harness")
-    if isinstance(h0, list) and isinstance(h1, list) and h1[:len(h0)] == h0:
-        new["key"]["harness"] = h0
-if canon(was) != canon(now):
-    print(f"{name} beyond commits appended to a series' key.harness")
-EOF
+try:
+    revs = (base, "HEAD")
+    out = [f"{d}/" for d in ("patches", "bench/configs") if at(base, d) != at("HEAD", d)]
+    if at(base, LAUNCH_AGENT) != at("HEAD", LAUNCH_AGENT):
+        out.append(LAUNCH_AGENT)
+    recipe = [json_at(r, "recipe.json") or {} for r in revs]
+    if any(canon(recipe[0].get(k)) != canon(recipe[1].get(k)) for k in ("engine", "weights", "launch")):
+        out.append("recipe.json's engine, weights or launch")
+    named = [[(rc.get("bench") or {}).get(k) for rc in recipe] for k in ("settings", "noise")]
+    (s_old, s_new), (n_old, n_new) = ([json_at(r, p) for r, p in zip(revs, paths)] for paths in named)
+    strip = lambda s: {k: v for k, v in s.items() if k not in PLACES} if isinstance(s, dict) else s
+    if canon(strip(s_old)) != canon(strip(s_new)):
+        out.append(named[0][1] or named[0][0])
+    for o, n in zip((n_old or {}).get("series", []), (n_new or {}).get("series", [])):
+        h, g = o["key"].get("harness", []), n["key"].get("harness", [])
+        if g[:len(h)] == h and all(isinstance(x, str) for x in g[len(h):]):
+            n["key"]["harness"] = h
+    if canon(n_old) != canon(n_new):
+        out.append(named[1][1] or named[1][0])
+except Exception as e:  # a file that does not read as the rule expects fails the rule, never passes it
+    print(f"cannot compare what the harness measures: {type(e).__name__}: {e}")
+    sys.exit(1)
+print(", ".join(out))
+PY
 }
 
+scope=
 if [ $# -gt 0 ]; then
-	if ! git rev-parse -q --verify "$1^{commit}" >/dev/null; then
-		fail "BASE $1 is not a commit"
-	elif ! base=$(git merge-base "$1" HEAD); then
-		fail "BASE $1 and HEAD have no merge base"
-	elif was=$(git rev-parse -q --verify "$base:deep-mountain") &&
-		[ "$was" != "$(git rev-parse -q --verify HEAD:deep-mountain)" ]; then
-		paths=$(git diff-tree -r --name-only "$base" HEAD -- patches bench/configs config/com.llmserver.mlx-serve.plist) ||
-			fail "git diff-tree could not list the files changed since $base"
-		json=$(measured_json "$base") ||
-			fail "python3 exited $? comparing recipe.json, its settings and its noise with BASE: the scope rule needs it"
-		measured=$(printf '%s\n%s\n' "$paths" "$json" | awk 'NF { printf "%s%s", s, $0; s = ", " }')
-		[ -z "$measured" ] ||
-			fail "the deep-mountain pointer moves with what it measures ($measured): open them as two PRs"
+	if ! command -v python3 >/dev/null 2>&1; then
+		fail 'harness PR scope: python3 is missing, and the rule reads JSON with it'
+	elif ! git rev-parse -q --verify "$1^{commit}" >/dev/null 2>&1; then
+		fail "harness PR scope: BASE $1 is not a commit"
+	elif ! base=$(git merge-base "$1" HEAD 2>/dev/null); then
+		fail "harness PR scope: $1 and HEAD have no merge-base"
+	elif old=$(git rev-parse -q --verify "$base:deep-mountain"); then
+		scope=', harness PR scope'
+		if [ "$old" != "$(git rev-parse -q --verify HEAD:deep-mountain)" ]; then
+			if ! what=$(measured "$base"); then
+				fail "harness PR scope: $what"
+			elif [ -n "$what" ]; then
+				fail "the harness (the deep-mountain pointer) moves with what it measures ($what): open them as two PRs"
+			fi
+		fi
 	fi
 fi
 
@@ -130,4 +143,4 @@ if [ -s "$out" ]; then
 	cat "$out"
 	exit 1
 fi
-printf 'ok   rules: key handling, launchd helpers, GPU lock%s\n' "${1:+, harness PR scope}"
+printf 'ok   rules: key handling, launchd helpers, GPU lock%s\n' "$scope"

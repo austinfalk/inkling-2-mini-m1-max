@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""check-rules.sh's PR scope rule: a branch that moves the deep-mountain pointer, the harness, fails when it also
-changes what the harness measures, and passes otherwise. Each test builds a scratch git repo holding check-rules.sh
-and a small model (recipe.json, its bench settings and noise, a patch), commits a base and a branch on it, and runs
-the script against the base. Standard library and git only.
+"""check-rules.sh's scope rule: a branch that moves the deep-mountain pointer (the harness) does not also change what
+the harness measures. Each case commits a branch in a scratch repo that holds the rule's script, a recipe.json, its
+settings and noise files, a config and a LaunchAgent template, and runs the script against its base. Standard library
+and git only:
 
   python3 scripts/test_check_rules.py
 """
@@ -10,195 +10,239 @@ import json, os, shutil, subprocess, tempfile, unittest
 from pathlib import Path
 
 RULES = Path(__file__).resolve().parent / "check-rules.sh"
-DM_A, DM_B = "a" * 40, "b" * 40  # two deep-mountain commits: a gitlink needs no object behind it
-OK = "ok   rules: key handling, launchd helpers, GPU lock, harness PR scope\n"
-RECIPE = {"engine": {"tag": "v1", "patches": [{"path": "patches/a.patch"}]}, "weights": {"pack": {"id": "p"}},
-          "launch": {"args": {"--ctx-size": "4096"}, "env": {}}, "launch_sha256": "1" * 64,
-          "bench": {"series": "m", "noise": "bench/noise.json", "settings": "bench/settings.json"},
-          "evidence": {"release": "r6"}}
-SETTINGS = {"model": "m", "port": 8001, "bin": "~/builds/1-aaaaaaaa/mlx-serve", "pack": "~/models/p", "src": "~/src",
-            "reference": None, "python": {"tokenizer": "~/venv/bin/python"},
-            "panel": {"name": "p-1", "edits": {"commit": None}}, "watch": {"match": "fix"}}
-NOISE = {"source": "s", "series": [{"key": {"model": ["p"], "harness": ["c1"]}, "noise": {"greedy_med": 0.018},
-                                    "windows": ["w1", "w2"], "source": "s", "confound": None}]}
+OLD, NEW = "1" * 40, "2" * 40  # two deep-mountain commits, as the gitlink records them
+RECIPE = {"engine": {"name": "mlx-serve", "tag": "v1", "patches": []},
+          "weights": {"pack": {"id": "P", "manifest_sha256": "c" * 64}},
+          "launch": {"args": {}, "env": {}}, "launch_sha256": "a" * 64,
+          "bench": {"series": "s", "noise": "bench/noise.json", "settings": "bench/settings.json"}, "evidence": None}
+SETTINGS = {"model": "m", "port": 8002, "bin": "~/b/mlx-serve", "pack": "~/p", "src": "~/src", "reference": None,
+            "python": {"mlx": "~/v/bin/python"}, "panel": {"name": "p1", "efforts": {"think": "low"}},
+            "watch": {"match": "fix", "hf": {"o/n": "d" * 40}}}
+NOISE = {"source": "rows", "series": [{"key": {"model": ["P"], "harness": ["aaaaaaaaaaaa"]},
+                                       "noise": {"greedy_med": 0.007}, "windows": ["w1"]}]}
 
 
 class Scope(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.repo = Path(self.tmp.name)
-        self.git("init", "-q", "-b", "main")
-        (self.repo / "scripts").mkdir()
-        shutil.copy(RULES, self.repo / "scripts" / "check-rules.sh")
-        self.git("add", "scripts")
-        self.write("patches/a.patch", "a\n")
-        self.json("recipe.json", RECIPE)
-        self.json("bench/settings.json", SETTINGS)
-        self.json("bench/noise.json", NOISE)
-        self.pointer(DM_A)
+        self.fresh()
 
-    def tearDown(self):
-        self.tmp.cleanup()
+    def fresh(self, gitmodules=""):
+        """A new scratch repo, uncommitted: the rule's script, the control, a recipe with its settings and noise, the
+        LaunchAgent template, and .gitmodules with the given lines added to its entry."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name)
+        self.git("init", "-q", "-b", "main")
+        self.write("scripts/check-rules.sh", RULES.read_text())
+        self.write(".gitmodules", '[submodule "deep-mountain"]\n\tpath = deep-mountain\n'
+                                  f"\turl = https://example.invalid/dm.git\n{gitmodules}")
+        self.write("bench/configs/control.json", "{}\n")
+        self.write("config/com.llmserver.mlx-serve.plist", "<plist/>\n")
+        for path, obj in (("recipe.json", RECIPE), ("bench/settings.json", SETTINGS), ("bench/noise.json", NOISE)):
+            self.json(path, obj)
 
     def git(self, *args):
-        subprocess.run(["git", "-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
-                       check=True, capture_output=True)
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=self.repo,
+                              check=True, capture_output=True, text=True)
 
     def write(self, path, text):
-        (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
-        (self.repo / path).write_text(text)
-        self.git("add", path)
+        p = self.repo / path
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
 
-    def json(self, path, value, indent=2):
-        self.write(path, json.dumps(value, indent=indent))
+    def json(self, path, obj, minified=False):
+        self.write(path, json.dumps(obj, sort_keys=True, separators=(",", ":")) if minified
+                   else json.dumps(obj, indent=2) + "\n")
 
     def edit(self, path, change):
-        """Rewrite a JSON file with change(value) applied in place."""
-        value = json.loads((self.repo / path).read_text())
-        change(value)
-        self.json(path, value)
+        """Rewrites a JSON file of the scratch repo with change(obj) applied to it in place."""
+        obj = json.loads((self.repo / path).read_text())
+        change(obj)
+        self.json(path, obj)
 
-    def pointer(self, sha):
-        self.git("update-index", "--add", "--cacheinfo", f"160000,{sha},deep-mountain")
+    def commit(self, pointer=None):
+        """Commits the files, and the deep-mountain gitlink at pointer when given."""
+        self.git("add", "-A", "--", ".", ":!deep-mountain")
+        if pointer:
+            self.git("update-index", "--add", "--cacheinfo", f"160000,{pointer},deep-mountain")
+        self.git("commit", "-q", "--allow-empty", "-m", "c")
 
-    def branch(self):
-        """Commit the base on main and start a branch from it."""
-        self.git("commit", "-q", "-m", "base")
-        self.git("switch", "-q", "-c", "branch")
+    def branch(self, base_pointer):
+        """The base commit on main, with the pointer when given, and a branch from it."""
+        self.commit(base_pointer)
+        self.git("checkout", "-q", "-b", "pr")
 
-    def rules(self, *changes, base="main", path=None):
-        """Commit the branch's changes and run the rules against base, with path first on PATH: (exit code, out)."""
-        for change in changes:
-            change()
-        self.git("commit", "-q", "--allow-empty", "-m", "branch")
-        env = dict(os.environ, PATH=f"{path}:{os.environ['PATH']}") if path else None
-        r = subprocess.run(["sh", "scripts/check-rules.sh", base], cwd=self.repo, capture_output=True, text=True,
-                           env=env)
-        return r.returncode, r.stdout
+    def rules(self, base="main", env=None):
+        r = subprocess.run([shutil.which("sh"), "scripts/check-rules.sh", base], cwd=self.repo, capture_output=True,
+                           text=True, env=env)
+        return r.returncode, r.stdout + r.stderr
 
-    def move(self):
-        self.pointer(DM_B)
+    def moved_with(self, change):
+        """rules() on a branch that moves the pointer and makes change() to the scratch repo's files."""
+        self.branch(OLD)
+        change()
+        self.commit(NEW)
+        return self.rules()
 
-    def assertFails(self, result, *texts):
-        code, out = result
-        self.assertEqual(code, 1, out)
-        for text in texts:
-            self.assertIn(text, out)
+    def assertPasses(self, result):
+        rc, out = result
+        self.assertEqual(rc, 0, out)
+        self.assertIn("harness PR scope", out)
 
-    def test_a_pointer_move_alone_passes(self):
-        self.branch()
-        self.assertEqual(self.rules(self.move), (0, OK))
+    def assertMeasured(self, result, what):
+        rc, out = result
+        self.assertEqual(rc, 1, out)
+        self.assertIn(f"deep-mountain pointer) moves with what it measures ({what}):", out)
 
-    def test_a_pointer_move_with_a_patch_fails(self):
-        self.branch()
-        self.assertFails(self.rules(self.move, lambda: self.write("patches/a.patch", "b\n")),
-                         "pointer moves with what it measures (patches/a.patch): open them as two PRs")
+    def test_the_pr_that_adds_the_submodule_is_exempt(self):
+        self.branch(None)
+        self.write("bench/configs/control.json", '{"set": {"--kv-quant": "8"}}\n')
+        self.edit("recipe.json", lambda r: r["launch"]["args"].update({"--kv-quant": "8"}))
+        self.commit(NEW)
+        rc, out = self.rules()
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("harness PR scope", out)
 
-    def test_submodule_ignore_settings_do_not_hide_the_pointer(self):
-        """git diff leaves the pointer out under ignore = all and diff.ignoreSubmodules; the rule still sees it."""
-        self.write(".gitmodules", '[submodule "deep-mountain"]\n\tpath = deep-mountain\n\turl = ../dm.git\n'
-                                  "\tignore = all\n")
-        self.git("config", "diff.ignoreSubmodules", "all")
-        self.branch()
-        self.assertFails(self.rules(self.move, lambda: self.write("patches/a.patch", "b\n")), "patches/a.patch")
-
-    def test_a_pointer_move_with_a_config_fails(self):
-        self.branch()
-        self.assertFails(self.rules(self.move, lambda: self.write("bench/configs/c.json", "{}\n")),
-                         "bench/configs/c.json")
+    def test_a_pointer_move_with_a_config_or_patch_fails(self):
+        for path in ("bench/configs/control.json", "bench/configs/kv8.json", "patches/fix.patch"):
+            with self.subTest(path=path):
+                self.fresh()
+                self.assertMeasured(self.moved_with(lambda: self.write(path, '{"set": {"--kv-quant": "8"}}\n')),
+                                    path.rsplit("/", 1)[0] + "/")
 
     def test_a_pointer_move_with_the_launch_agent_template_fails(self):
-        self.write("config/com.llmserver.mlx-serve.plist", "<plist/>\n")
-        self.branch()
-        self.assertFails(self.rules(self.move, lambda: self.write("config/com.llmserver.mlx-serve.plist", "<x/>\n")),
-                         "config/com.llmserver.mlx-serve.plist")
+        self.assertMeasured(self.moved_with(lambda: self.write("config/com.llmserver.mlx-serve.plist", "<x/>\n")),
+                            "config/com.llmserver.mlx-serve.plist")
 
     def test_a_pointer_move_with_a_new_engine_weights_or_launch_fails(self):
-        """Their values count, whatever launch_sha256 says."""
-        self.branch()
-        for part, value in (("engine", {"tag": "v2"}), ("weights", {"pack": {"id": "q"}}),
-                            ("launch", {"args": {"--ctx-size": "8192"}, "env": {}})):
+        """By value, with launch_sha256 left as it was."""
+        for part, change in (("engine", lambda e: e.update(tag="v2")), ("weights", lambda w: w["pack"].update(id="Q")),
+                             ("launch", lambda l: l["env"].update(MLX_SERVE_X="1"))):
             with self.subTest(part=part):
-                self.git("switch", "-q", "-C", "branch", "main")
-                self.assertFails(self.rules(self.move, lambda: self.edit(
-                    "recipe.json", lambda r: r.update({part: value}))), "recipe.json")
+                self.fresh()
+                self.assertMeasured(self.moved_with(lambda: self.edit("recipe.json", lambda r: change(r[part]))),
+                                    "recipe.json's engine, weights or launch")
 
-    def test_a_pointer_move_with_a_minified_recipe_passes(self):
-        """The same values in another layout, with a stale launch_sha256 and new evidence, change nothing measured."""
-        self.branch()
-        self.assertEqual(self.rules(self.move, lambda: self.json(
-            "recipe.json", dict(RECIPE, launch_sha256="2" * 64, evidence={"release": "r7"}), indent=None)), (0, OK))
+    def test_the_recipe_outside_its_launch_may_change_beside_a_move(self):
+        self.assertPasses(self.moved_with(lambda: self.edit("recipe.json", lambda r: r.update(evidence={"r": 1}))))
 
-    def test_a_pointer_move_with_a_settings_panel_change_fails(self):
-        self.branch()
-        self.assertFails(self.rules(self.move, lambda: self.edit(
-            "bench/settings.json", lambda s: s["panel"]["edits"].update(commit="355ab4e"))), "bench/settings.json")
+    def test_reformatted_files_with_the_same_values_pass_beside_a_move(self):
+        """Minified, keys sorted: no value changes."""
+        def minify():
+            for path, obj in (("recipe.json", RECIPE), ("bench/settings.json", SETTINGS), ("bench/noise.json", NOISE)):
+                self.json(path, obj, minified=True)
+        self.assertPasses(self.moved_with(minify))
 
-    def test_a_pointer_move_with_new_pins_and_paths_passes(self):
-        def repin(s):
-            s.update(bin="~/builds/2-bbbbbbbb/mlx-serve", pack="~/models/q", src="~/src2", reference="~/ref",
-                     python={"tokenizer": "~/venv2/bin/python"}, watch={"match": "m1"})
-        self.branch()
-        self.assertEqual(self.rules(self.move, lambda: self.edit("bench/settings.json", repin)), (0, OK))
+    def test_a_settings_change_fails_beside_a_move_but_where_files_are_does_not(self):
+        self.assertMeasured(self.moved_with(lambda: self.edit("bench/settings.json",
+                                                              lambda s: s["panel"]["efforts"].update(think="high"))),
+                            "bench/settings.json")
+        for key, value in (("bin", "~/b2/mlx-serve"), ("pack", "~/p2"), ("src", "~/src2"), ("reference", "~/r"),
+                           ("python", {"mlx": "~/v2/bin/python"}), ("watch", {"match": "fix", "hf": {}})):
+            with self.subTest(key=key):
+                self.fresh()
+                self.assertPasses(self.moved_with(lambda: self.edit("bench/settings.json",
+                                                                    lambda s: s.update({key: value}))))
+
+    def test_a_noise_change_fails_beside_a_move_but_an_appended_harness_does_not(self):
+        harness = lambda n: n["series"][0]["key"]["harness"]
+        self.assertPasses(self.moved_with(lambda: self.edit("bench/noise.json",
+                                                            lambda n: harness(n).append("bbbbbbbbbbbb"))))
+        for what, change in (("a value", lambda n: n["series"][0]["noise"].update(greedy_med=0.006)),
+                             ("a replaced harness", lambda n: harness(n).__setitem__(0, "bbbbbbbbbbbb")),
+                             ("a dropped harness", lambda n: harness(n).clear()),
+                             ("a new series", lambda n: n["series"].append({"key": {}, "noise": {"t1_med": 0.01}}))):
+            with self.subTest(change=what):
+                self.fresh()
+                self.assertMeasured(self.moved_with(lambda: self.edit("bench/noise.json", change)), "bench/noise.json")
+
+    def test_a_file_it_cannot_read_fails_beside_a_move(self):
+        rc, out = self.moved_with(lambda: self.write("bench/noise.json", "{"))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("FAIL harness PR scope: cannot compare what the harness measures: JSONDecodeError", out)
+
+    def test_ignored_submodules_still_show_the_move(self):
+        """submodule.*.ignore in .gitmodules and diff.ignoreSubmodules hide a gitlink from git diff, not from the rule."""
+        for gitmodules, config in (("\tignore = all\n", False), ("", True), ("\tignore = all\n", True)):
+            with self.subTest(gitmodules=gitmodules.strip(), config=config):
+                self.fresh(gitmodules)
+                if config:
+                    self.git("config", "diff.ignoreSubmodules", "all")
+                self.assertMeasured(self.moved_with(lambda: self.write("patches/fix.patch", "x\n")), "patches/")
+
+    def test_what_main_gained_after_the_fork_is_not_the_branch(self):
+        """The branch is judged from its merge-base, not from main as it stands."""
+        for main_change, pr_change, pointers in (
+                ("bench/configs/control.json", None, (OLD, NEW)),  # main changed a config; the branch moves the pointer
+                (None, "bench/configs/control.json", (NEW, OLD))):  # main moved the pointer; the branch changes a config
+            with self.subTest(main=main_change, pr=pr_change):
+                self.fresh()
+                self.branch(OLD)
+                self.git("checkout", "-q", "main")
+                if main_change:
+                    self.write(main_change, '{"set": 1}\n')
+                self.commit(pointers[0])
+                self.git("checkout", "-q", "pr")
+                if pr_change:
+                    self.write(pr_change, '{"set": 2}\n')
+                self.commit(pointers[1])
+                self.assertPasses(self.rules())
+
+    def test_what_it_measures_may_change_without_a_move(self):
+        self.branch(OLD)
+        self.write("bench/configs/control.json", '{"set": {"--kv-quant": "8"}}\n')
+        self.edit("recipe.json", lambda r: r["launch"]["args"].update({"--kv-quant": "8"}))
+        self.commit(OLD)
+        self.assertPasses(self.rules())
 
     def test_a_pin_bump_passes(self):
-        """A new tag and patch, and the bin they build, under the same pointer."""
-        def bump():
-            self.write("patches/a.patch", "b\n")
-            self.edit("recipe.json", lambda r: r["engine"].update(tag="v2"))
-            self.edit("bench/settings.json", lambda s: s.update(bin="~/builds/2-bbbbbbbb/mlx-serve"))
-        self.branch()
-        self.assertEqual(self.rules(bump), (0, OK))
-
-    def test_a_pointer_move_with_a_harness_appended_to_the_noise_passes(self):
-        self.branch()
-        self.assertEqual(self.rules(self.move, lambda: self.edit(
-            "bench/noise.json", lambda n: n["series"][0]["key"]["harness"].append("c2"))), (0, OK))
-
-    def test_a_pointer_move_with_a_harness_replaced_in_the_noise_fails(self):
-        self.branch()
-        self.assertFails(self.rules(self.move, lambda: self.edit(
-            "bench/noise.json", lambda n: n["series"][0]["key"].update(harness=["c2"]))), "bench/noise.json")
-
-    def test_a_pointer_move_with_a_new_noise_value_fails(self):
-        self.branch()
-        self.assertFails(self.rules(self.move, lambda: self.edit(
-            "bench/noise.json", lambda n: n["series"][0]["noise"].update(greedy_med=0.02))), "bench/noise.json")
-
-    def test_the_branch_that_adds_the_pointer_passes(self):
-        self.git("rm", "-q", "--cached", "deep-mountain")
-        self.branch()
-        self.assertEqual(self.rules(lambda: self.pointer(DM_A), lambda: self.write("patches/a.patch", "b\n")),
-                         (0, OK))
-
-    def test_a_change_on_main_after_the_fork_does_not_count(self):
-        """The rule reads the branch's changes since its merge base, not what main gained since."""
-        self.branch()
-        self.git("switch", "-q", "main")
-        self.write("patches/a.patch", "b\n")
-        self.git("commit", "-q", "-m", "main moves on")
-        self.git("switch", "-q", "branch")
-        self.assertEqual(self.rules(self.move), (0, OK))
+        """A new patch and the bin it builds, under the same pointer."""
+        self.branch(OLD)
+        self.write("patches/fix.patch", "x\n")
+        self.edit("bench/settings.json", lambda s: s.update(bin="~/b2/mlx-serve"))
+        self.commit(OLD)
+        self.assertPasses(self.rules())
 
     def test_a_bad_base_fails(self):
-        self.branch()
-        self.assertFails(self.rules(self.move, base="no-such-branch"), "BASE no-such-branch is not a commit")
+        self.branch(OLD)
+        self.commit(NEW)
+        for base in ("no-such-branch", self.git("rev-parse", "HEAD^{tree}").stdout.strip()):
+            with self.subTest(base=base):
+                rc, out = self.rules(base)
+                self.assertEqual(rc, 1, out)
+                self.assertIn(f"FAIL harness PR scope: BASE {base} is not a commit", out)
 
-    def test_a_base_with_no_merge_base_fails(self):
-        self.branch()
-        self.git("switch", "-q", "--orphan", "other")
-        self.git("commit", "-q", "--allow-empty", "-m", "unrelated")
-        self.git("switch", "-q", "branch")
-        self.assertFails(self.rules(self.move, base="other"), "BASE other and HEAD have no merge base")
+    def test_a_base_with_no_common_commit_fails(self):
+        self.commit(OLD)
+        self.git("checkout", "-q", "--orphan", "other")
+        self.commit(NEW)
+        rc, out = self.rules("main")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("FAIL harness PR scope: main and HEAD have no merge-base", out)
 
     def test_a_failing_python3_fails(self):
-        stub = Path(self.tmp.name + "-bin")
-        stub.mkdir()
-        self.addCleanup(shutil.rmtree, stub)
-        (stub / "python3").write_text("#!/bin/sh\nexit 127\n")
-        (stub / "python3").chmod(0o755)
-        self.branch()
-        self.assertFails(self.rules(self.move, path=stub), "python3 exited 127")
+        """A python3 that exits 127 before it reads anything fails a pointer move; it never passes it."""
+        self.branch(OLD)
+        self.commit(NEW)
+        bin_ = self.repo / ".bin"
+        bin_.mkdir()
+        (bin_ / "python3").write_text("#!/bin/sh\nexit 127\n")
+        (bin_ / "python3").chmod(0o755)
+        rc, out = self.rules(env=dict(os.environ, PATH=f"{bin_}:{os.environ['PATH']}"))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("FAIL harness PR scope", out)
+
+    def test_without_python3_it_fails(self):
+        """On a PATH that has what the script runs but python3, even a branch that moves nothing fails."""
+        self.branch(OLD)
+        self.commit(OLD)
+        bin_ = self.repo / ".bin"
+        bin_.mkdir()
+        for tool in ("git", "mktemp", "rm", "grep", "cat"):
+            (bin_ / tool).symlink_to(shutil.which(tool))
+        rc, out = self.rules(env=dict(os.environ, PATH=str(bin_)))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("FAIL harness PR scope: python3 is missing", out)
 
 
 if __name__ == "__main__":
