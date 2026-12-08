@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""This repo's own consistency, which deep-mountain's bench harness takes as given: recipe.json and the bench
-settings agree with scripts/pins.sh, scripts/lib.sh, the LaunchAgent template and the tracked configs, and the
-control serves what production serves. No server, no GPU, standard library only. Run from the repo's top level,
-deep-mountain at deep-mountain/:
+"""This repo's own consistency, which deep-mountain's bench harness takes as given: the harness reads recipe.json
+and the bench settings and noise without a problem, and they agree with scripts/pins.sh, scripts/lib.sh, the
+LaunchAgent template and the tracked configs, and the control serves what production serves. No server, no GPU,
+standard library only. Run from the repo's top level, deep-mountain at deep-mountain/:
 
   python3 bench/test_recipe.py
 """
@@ -11,6 +11,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
+if not (REPO / "deep-mountain" / "bench" / "bench.py").is_file():
+    sys.exit("deep-mountain/ is not checked out: run git submodule update --init")
 sys.path.insert(0, str(REPO / "deep-mountain" / "bench"))
 # Results go to a scratch folder, never to the real results home.
 SCRATCH_OUT = tempfile.TemporaryDirectory()
@@ -41,7 +43,36 @@ def argv_of(flags):
     return [x for f, v in flags.items() for x in ([f] if v is None else [f, v])]
 
 
+def body(script, function):
+    """A shell function's body in a script of this repo, each line's leading whitespace stripped."""
+    lines = (REPO / script).read_text().splitlines()
+    start = lines.index(f"{function}() {{") + 1
+    return [line.lstrip() for line in lines[start:lines.index("}", start)]]
+
+
 class Recipe(unittest.TestCase):
+    def test_the_harness_reads_the_model(self):
+        """recipe.json, the settings and the noise pass the harness's own checks."""
+        self.assertEqual(b.PROBLEMS, [])
+
+    def test_every_metric_has_a_noise(self):
+        """compare judges a metric only with a noise for it: each metric the harness scores has one."""
+        self.assertEqual(sorted(m for s in b.NOISE_SERIES for m in s["noise"]), sorted(m for m, _ in b.METRICS))
+
+    def test_old_rows_read_as_they_ran(self):
+        """panel.legacy says how rows from older harnesses read. It never changes: a change relabels those rows."""
+        self.assertEqual(SETTINGS["panel"]["legacy"], {
+            "name": "inkling-1", "panel_effort": "none",
+            "efforts": {"greedy": "minimal", "t1": "minimal", "edit": "minimal", "think": "medium", "thinkdef": None,
+                        "conc": "minimal", "prefill": None, "follow": "minimal", "depth": "minimal"}})
+
+    def test_production_lays_out_its_build_as_the_harness_does(self):
+        """1-install.sh lays out production with lib.sh's lay_out_build, and deep-mountain's build.sh lays out
+        candidates with its own copy: the two bodies match, so production is built as its candidate was."""
+        ours, theirs = body("scripts/lib.sh", "lay_out_build"), body("deep-mountain/bench/build.sh", "lay_out_build")
+        self.assertEqual(ours, theirs, "lay_out_build in scripts/lib.sh differs from deep-mountain/bench/build.sh: "
+                         "change it in the deep-mountain repo first, then copy its body into this repo's lib.sh")
+
     def test_the_launch_agent_serves_the_recipe(self):
         """Production, the LaunchAgent 3-services.sh installs from this template, runs the recipe's launch: the
         binary, its model, host and port, the key from the environment, then the recipe's flags in order, with the
