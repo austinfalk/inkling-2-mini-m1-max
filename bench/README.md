@@ -30,60 +30,79 @@ repo.
 ## Inkling's noise and the keep rule's error rates
 
 deep-mountain's [keep rule](../deep-mountain/bench/README.md#the-keep-rule)
-reads each metric's noise from `noise.json`. The text below is copied
-unchanged from this file as it stood before the harness moved to
-deep-mountain: the measurements behind `noise.json` and what the keep rule
-got wrong on them. When `bench.py noise` prints a new series for
-`noise.json`, update the table here too.
+reads each metric's noise from `noise.json`. When `bench.py noise` prints a
+new series for `noise.json`, update the table here too.
 
-The noise, and the runs an arm that resolve 3% (`bench.py plan 3%`). The
-metrics `minimal` moves (the low-effort workloads' scores and the drafted,
-copied and plain shares) and the plain step take the larger of two
-setups' noise at `minimal`, six panels each over two windows: r5 (ledger
-A rows 204, 205, 209, 213, 214 and 218) and the 26.12.2 build v26122i
-(rows 202, 206, 210, 212, 216 and 217). r5 reads less on greedy (0.4%
-against 1.8%), `t1_tot`, c2, c4, the 10K and 30K follow-ups and the plain
-step, and more on edits, depth and the three shares. The rest come from
-the 14 admitted panels of the r1 code (ledger A rows 74, 75, 77 and 79,
-ledger B rows 12, 15, 17, 19, 21, 23, 24, 26, 27 and 29):
+The noise, and the runs an arm that resolve 3% (`bench.py plan 3%`), come
+from six control panels of r6 (build `26.12.2-inkling2-m1-f41f9a73`) on
+deep-mountain's harness 0015267: ledger rows 220-222 in window base6a and
+223-225 in base6b, both on 2026-12-08. The series holds for rows of the
+pack `Inkling-2-Mini-Uncensored-8bit`, release 26.12.2, panel `inkling-1`
+at its efforts, and a harness that descends from 0015267. Its key leaves
+out the build, so a candidate build of 26.12.2 reads r6's figures
+unmeasured.
 
 | Metric | Noise | Runs an arm for 3% |
 |---|---|---|
-| `greedy_med`, `t1_med` | 1.8%, 0.9% | 3, 2 |
-| `t1_tot` | 2.6% | 7 |
-| `edit_chars_med` | 0.9% | 2 |
-| `thinkdef_med`, `thinkdef_tot` | 2.9%, 2.6% | 8, 7 |
-| `think_med`, `think_tot` | 5.0%, 2.6% | 23, 7 |
-| `c2_aggregate`, `c4_aggregate` | 2.0%, 0.9% | 4, 2 |
-| `p3k_med`, `p10k_med`, `p30k_med` | 4.5%, 3.7%, 2.1% | 18, 13, 4 |
-| `follow_p3k_s`, `follow_p10k_s`, `follow_p30k_s` | 1.9%, 1.7%, 1.1% | 4, 3, 2 |
-| `depth_0`, `depth_1` | 3.9%, 4.4% | 14, 18 |
-| `plain_step_ms` | 0.7% | 2 |
-| `copy_per_round` | 1.2% | 2 |
-| `drafted_per_round` | 2.5% | 6 |
-| `plain_share` | 4.8% | 21 |
+| `greedy_med`, `t1_med` | 1.3%, 0.9% | 2, 2 |
+| `t1_tot` | 2.2% | 5 |
+| `edit_chars_med` | 0.5% | 2 |
+| `thinkdef_med`, `thinkdef_tot` | 2.6%, 1.6% | 7, 3 |
+| `think_med`, `think_tot` | 3.6%, 1.8% | 12, 3 |
+| `c2_aggregate`, `c4_aggregate` | 2.1%, 1.6% | 4, 3 |
+| `p3k_med`, `p10k_med`, `p30k_med` | 0.3%, 0.1%, 0.1% | 2, 2, 2 |
+| `follow_p3k_s`, `follow_p10k_s`, `follow_p30k_s` | 1.9%, 1.7%, 4.9% | 4, 3, 22 |
+| `depth_0`, `depth_1` | 0.9%, 1.6% | 2, 3 |
+| `plain_step_ms` | 0.9% | 2 |
+| `copy_per_round` | 0.7% | 2 |
+| `drafted_per_round` | 2.6% | 7 |
+| `plain_share` | 4.5% | 18 |
+| `startup_s` | 5.6% | not a keep metric |
 
-Six panels give each figure about ±30%. Three are weaker than that:
+Six panels give each figure one standard error of about 32%; its 95% range
+is about 0.6 to 2.4 times the figure. Three figures need a note:
 
-- `depth_1`'s 4.4% rests on one r5 panel, row 213 (39.4 tok/s against
-  34.9-36.9). Without it, r5 reads 2.2%, and v26122i reads 2.1%.
-- `c4_aggregate`'s 0.9% is low for the 26.12.2 builds. g and h, three
-  panels each in the same windows, read 2.0% each.
-- The prefill rows keep the r1 panels' 2.1-4.5%, where the twelve
-  `minimal` panels read 0.0-0.3%.
+- `follow_p10k_s` keeps the earlier series' 1.7%, in a series of its own:
+  r6's six runs all recorded 0.32 s at two decimals, a noise of 0, which
+  the harness refuses.
+- `follow_p30k_s`'s 4.9% is mostly the gap between the windows: base6a
+  read 0.45-0.46 s, base6b 0.47-0.51 s, and row 223 alone (0.51 s) lifts
+  the figure from 2.8%. At 2 v 2 a 30K follow-up loss under about 10%
+  passes.
+- The prefill figures are 0.1-0.3%, so a prefill gain counts once its
+  ratio passes about 1.006 (`p3k_med`) or 1.002 (`p10k_med`,
+  `p30k_med`) at 2 v 2. A loss still needs 3%.
 
-At those runs a real 3% change passes about half the time; twice the
-runs make it about 80%. The r1 panels were split at random into two arms
-of the same setup, with one declared target, under the r1 noise. They
-gave:
+Both windows ran on one afternoon, with a Qwen4 window between them. That
+window ended at 16:16:54 on a GPU restart (a `gpuEvent` report, progress
+timeout), 24 s before base6b's unscored warm-up began; base6b's scored
+panels began at 16:34. No row carries a flag.
+
+This series replaced the two before it, since a metric belongs to one
+series: the larger of r5's and v26122i's noise at `minimal` (ledger rows
+202, 204-206, 209, 210, 212-214 and 216-218), and the r1 panels on
+26.11.4 for `think`, `thinkdef`, prefill and the start. Under the older
+series, base6a against base6b (rows 220-222 against 223-225) read
+`REJECT` on a false `follow_p30k_s` loss, with 8 metrics not judged;
+under this one it reads `NEUTRAL`. Over all 20 three-against-three splits
+of rows 220-225, judged in-sample with no target, this series gives 16
+`NEUTRAL` and 4 `CONFIRM`, and the older one 14 `NEUTRAL`, 4 `CONFIRM`
+and 2 `REJECT`, both on `follow_p30k_s`.
+
+The error rates below were measured under the older series. At the runs
+an arm the table gives, a real 3% change passes about half the time;
+twice the runs make it about 80%.
+
+The r1 panels were split at random into two arms of the same setup, with
+one declared target, under the r1 noise. They gave:
 
 - a false `KEEP` in 1% of comparisons at 2 v 2 and 3 v 3;
 - a false `REJECT` in 1% at 2 v 2 and 5-12% at 3 v 3;
 - `CONFIRM` in 12-15% at 2 v 2 and 18-23% at 3 v 3.
 
 The two `minimal` setups were split every 3 v 3 way, 20 splits a setup,
-on the same rows the noise came from. Each showed one false loss in 2 of
-20 splits: `depth_0` on r5 and greedy on v26122i. That loss is a
+on the rows the older `minimal` series came from. Each showed one false
+loss in 2 of 20 splits: `depth_0` on r5 and greedy on v26122i. That loss is a
 `REJECT` when it falls on the target, `CONFIRM` otherwise.
 
 With each low-effort tok/s metric as the target in turn, a false `KEEP`
