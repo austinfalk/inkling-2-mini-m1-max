@@ -38,9 +38,13 @@ from six control panels of r6 (build `26.12.2-inkling2-m1-f41f9a73`) on
 deep-mountain's harness 0015267: ledger rows 220-222 in window base6a and
 223-225 in base6b, both on 2026-12-08. The series holds for rows of the
 pack `Inkling-2-Mini-Uncensored-8bit`, release 26.12.2, panel `inkling-1`
-at its efforts, and a harness that descends from 0015267. Its key leaves
-out the build, so a candidate build of 26.12.2 reads r6's figures
-unmeasured.
+at its efforts, and a harness that descends from 0015267 or cbf68f8, the
+two this repo has pointed at. The rows were measured on 0015267; cbf68f8
+is in the key because the pointer now names it, and `descends()` would
+admit it in any case. Its key leaves out the build, so a candidate build
+of 26.12.2 reads r6's figures unmeasured, and it leaves out the launch
+args, so a config resolving to different flags pools with these rows
+unseen.
 
 | Metric | Noise | Runs an arm for 3% |
 |---|---|---|
