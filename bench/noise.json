@@ -1,5 +1,5 @@
 {
-  "source": "bench.py noise over r6's control rows on deep-mountain's harness, which replaced the two earlier series (r5 and v26122i at minimal; the r1 panels on 26.11.4)",
+  "source": "bench.py noise over r6's control rows on deep-mountain's harness, in place of the two earlier series; follow_p10k_s alone keeps its earlier figure",
   "series": [
     {
       "key": {
@@ -47,7 +47,38 @@
         "base6a",
         "base6b"
       ],
-      "source": "Six control panels of r6 (build 26.12.2-inkling2-m1-f41f9a73), ledger rows 220-225: three in window base6a and three in base6b, 2026-12-08, deep-mountain harness 0015267. follow_p10k_s is left out: all six runs recorded 0.32 s at two decimals, so its noise reads 0, which the harness refuses.",
+      "source": "Six control panels of r6 (build 26.12.2-inkling2-m1-f41f9a73), ledger rows 220-225: three in window base6a (13:16-15:45) and three in base6b (16:17-17:28), 2026-12-08, deep-mountain harness 0015267. The key leaves out the build that bench.py noise printed, so every 26.12.2 build of this pack reads it. follow_p10k_s is in the next series: all six runs here recorded 0.32 s, a noise of 0, which the harness refuses.",
+      "confound": null
+    },
+    {
+      "key": {
+        "model": [
+          "Inkling-2-Mini-Uncensored-8bit"
+        ],
+        "release": [
+          "26.11.4",
+          "26.12.2"
+        ],
+        "effort": [
+          "minimal"
+        ],
+        "harness": [
+          "b12c1c2",
+          "2c88eb5",
+          "0015267"
+        ],
+        "harness_also": [
+          "090883b3fb18"
+        ]
+      },
+      "noise": {
+        "follow_p10k_s": 0.017
+      },
+      "windows": [
+        "2026-12-05T23:47",
+        "2026-12-06T14:13"
+      ],
+      "source": "Carried from the series this file held before r6's: the larger of r5's and v26122i's noise at minimal, six panels each over two windows (ledger rows 202, 204-206, 209, 210, 212-214 and 216-218). Kept for follow_p10k_s alone, which r6's own six runs could not measure (all read 0.32 s).",
       "confound": null
     }
   ]
