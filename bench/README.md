@@ -91,17 +91,18 @@ and 2 `REJECT`, both on `follow_p30k_s`.
 
 The error rates below were measured under the older series. At the runs
 an arm the table gives, a real 3% change passes about half the time;
-twice the runs make it about 80%. The r1 panels were split at random into two arms
-of the same setup, with one declared target, under the r1 noise. They
-gave:
+twice the runs make it about 80%.
+
+The r1 panels were split at random into two arms of the same setup, with
+one declared target, under the r1 noise. They gave:
 
 - a false `KEEP` in 1% of comparisons at 2 v 2 and 3 v 3;
 - a false `REJECT` in 1% at 2 v 2 and 5-12% at 3 v 3;
 - `CONFIRM` in 12-15% at 2 v 2 and 18-23% at 3 v 3.
 
 The two `minimal` setups were split every 3 v 3 way, 20 splits a setup,
-on the rows the older `minimal` series came from. Each showed one false loss in 2 of
-20 splits: `depth_0` on r5 and greedy on v26122i. That loss is a
+on the rows the older `minimal` series came from. Each showed one false
+loss in 2 of 20 splits: `depth_0` on r5 and greedy on v26122i. That loss is a
 `REJECT` when it falls on the target, `CONFIRM` otherwise.
 
 With each low-effort tok/s metric as the target in turn, a false `KEEP`
