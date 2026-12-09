@@ -38,9 +38,16 @@ from six control panels of r6 (build `26.12.2-inkling2-m1-f41f9a73`) on
 deep-mountain's harness 0015267: ledger rows 220-222 in window base6a and
 223-225 in base6b, both on 2026-12-08. The series holds for rows of the
 pack `Inkling-2-Mini-Uncensored-8bit`, release 26.12.2, panel `inkling-1`
-at its efforts, and a harness that descends from 0015267. Its key leaves
-out the build, so a candidate build of 26.12.2 reads r6's figures
-unmeasured.
+at its efforts, and a harness that descends from 0015267, where the rows
+were measured. The key also names 815e8a8 because the pointer now does,
+though `descends()` would admit it in any case. Its key leaves out the
+build, so a candidate build of 26.12.2 reads r6's figures unmeasured. It
+also leaves out the launch and the environment, which a key may name from
+815e8a8 on. All six rows served one launch and one environment, so naming
+them would change no figure. Leaving them out lets a config at other flags
+or variables read these figures unmeasured too. `bench.py manifest` prints
+the launch and environment each arm would serve, and the rows of another
+setup that share its series.
 
 | Metric | Noise | Runs an arm for 3% |
 |---|---|---|

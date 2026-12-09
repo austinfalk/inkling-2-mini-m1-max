@@ -16,7 +16,8 @@
           "conc=minimal depth=minimal edit=minimal follow=minimal greedy=minimal prefill=default t1=minimal think=medium thinkdef=default"
         ],
         "harness": [
-          "0015267399a7"
+          "0015267399a7",
+          "815e8a8393c4"
         ]
       },
       "noise": {
@@ -65,7 +66,8 @@
         "harness": [
           "b12c1c2",
           "2c88eb5",
-          "0015267"
+          "0015267",
+          "815e8a8"
         ],
         "harness_also": [
           "090883b3fb18"
