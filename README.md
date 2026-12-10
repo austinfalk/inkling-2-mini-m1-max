@@ -74,7 +74,8 @@ Other Macs are not measured.
 
 Run every command from the repository's folder on the Mac. Each script
 checks its own result, stops with the fix if something is wrong, and is safe
-to run again.
+to run again. Steps 2, 4 and 6 set up the machine with deep-mountain's
+`serve/`, which any model repo shares (`deep-mountain/serve/README.md`).
 
 **If you are an agent:** run steps 1, 3 and 5 yourself. Give steps 2, 4, 6
 and 7 to the user, with each command and what it should print, because they
@@ -92,9 +93,9 @@ Use the URL from this repository's **Code** button for `URL`. To change a
 setting, copy `config.env.example` to `config.env` and edit it. Each setting
 there has a working default.
 
-The bench harness and the repository's checks live in deep-mountain, a git
-submodule at `deep-mountain/` that `--recurse-submodules` fetches. The setup
-does not need it. In a clone made without it, run
+The machine's setup, the bench harness and the repository's checks live in
+deep-mountain, a git submodule at `deep-mountain/` that
+`--recurse-submodules` fetches. In a clone made without it, run
 `git submodule update --init`.
 
 ### 2. Prepare the tailnet
@@ -105,7 +106,7 @@ In the [Tailscale admin console](https://login.tailscale.com/admin):
    are public, so the machine's tailnet name appears in Certificate
    Transparency logs.
 2. In **Access controls**, paste
-   [`config/tailscale-policy.hujson`](config/tailscale-policy.hujson) if the
+   `deep-mountain/serve/config/tailscale-policy.hujson` if the
    tailnet has no policy of its own. The file **replaces** the whole policy,
    so to keep rules you need, add only its grant. The grant lets each
    member's devices reach that member's other devices and nothing else. For
@@ -144,7 +145,7 @@ setup runs Homebrew's `tailscaled`.
 ### 4. Join the tailnet
 
 ```sh
-sudo sh scripts/2-tailscale.sh
+sudo sh deep-mountain/serve/tailscale.sh
 ```
 
 The script runs a root-owned `tailscaled` as a system daemon, so the tailnet
@@ -204,7 +205,7 @@ Handoff). If you use Screen Sharing over the local network, reconnect over
 `<machine>.<tailnet>.ts.net` first, because the pf rules drop it. Then:
 
 ```sh
-sudo sh scripts/4-harden.sh
+sudo sh deep-mountain/serve/harden.sh
 ```
 
 The script limits Screen Sharing (port 5900) and Kerberos (port 88) to the
@@ -214,7 +215,7 @@ keys only, from the tailnet only, and the script stops first if
 
 **Laptops.** A closed lid sleeps the Mac, which stops serving. To serve with
 the lid shut, set `LLM_DISABLE_SLEEP=yes` in `config.env` and run
-`4-harden.sh` again. A watchdog then shuts the Mac down at 15% battery
+`harden.sh` again. A watchdog then shuts the Mac down at 15% battery
 (`LLM_BATTERY_SHUTDOWN_PCT`). This mode was tested on mains power only.
 
 ### 7. Verify
@@ -225,8 +226,9 @@ Log in on the Mac, because the server runs in your login session. Then:
 sudo sh scripts/verify.sh
 ```
 
-It checks the tailnet, the service, the key in both headers, a two-turn
-answer, FileVault, SSH and pf, and exits non-zero on any failure.
+It checks the tailnet, the service, the key in both headers and a two-turn
+answer, then runs `deep-mountain/serve/verify.sh` for `tailscaled`,
+FileVault, SSH and pf, and exits non-zero on any failure.
 
 ### 8. Connect clients
 
@@ -254,15 +256,17 @@ password at the Mac itself.
 ### Maintain the server
 
 - **Tailscale:** run `brew upgrade tailscale`, then
-  `sudo sh scripts/2-tailscale.sh`. The tailnet drops while it restarts.
+  `sudo sh deep-mountain/serve/tailscale.sh`. The tailnet drops while it
+  restarts.
 - **HTTPS port:** set `LLM_HTTPS_PORT` (such as `8443`) and run
   `3-services.sh` again. Client URLs then carry the port.
 - **Rotate the key:** delete `~/.config/llm-server/api-key`, run
   `3-services.sh` again, then update each client.
 - **A new mlx-serve, model or patch:** follow
   [improving the setup](docs/improving.md).
-- **Remove it:** `sudo sh scripts/uninstall.sh` removes the LaunchAgent,
-  `tailscale serve`, the hardening jobs, the pf rules and the SSH settings.
+- **Remove it:** `sudo sh scripts/uninstall.sh` removes the LaunchAgent and
+  `tailscale serve`, then runs `deep-mountain/serve/uninstall.sh` for the
+  hardening jobs, the pf rules and the SSH settings.
   It lists what it leaves on purpose: models, builds, the key, logs, Homebrew
   packages, Tailscale, power settings and FileVault.
 

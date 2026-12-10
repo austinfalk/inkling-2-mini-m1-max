@@ -8,7 +8,8 @@
 #     so the key never shows on a command line
 #   - no echo or printf prints the key
 #   - under scripts/, only lib.sh calls `launchctl bootout` or `bootstrap`:
-#     the others use start_job and stop_job, which wait for the job to go
+#     the others use start_job and stop_job, from deep-mountain/serve/lib.sh,
+#     which wait for the job to go
 #   - a script that starts or restarts mlx-serve takes gpu_lock first, so it
 #     cannot boot production under a bench window
 # In the index: no tracked symlink
@@ -69,8 +70,7 @@ for f in $(code -l -e 'MLX_SERVE_LABEL' -- 'scripts/*.sh' ':!scripts/lib.sh'); d
 	code -E -e 'gpu_lock|mkdir[^#]*(window\.lock|LOCK)' -- "$f" | grep -q . || fail "$f: starts mlx-serve without gpu_lock"
 done
 
-# A link records a path on one machine (bench/out links to the results folder
-# once migrated): never track one.
+# A link records a path on one machine: never track one.
 git ls-files -s | awk '$1 == "120000" { sub(/^[^\t]*\t/, ""); print }' \
 	| while IFS= read -r l; do fail "$l: a tracked symlink: untrack it"; done
 

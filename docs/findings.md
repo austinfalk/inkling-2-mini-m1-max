@@ -33,9 +33,10 @@ was not checked. The fade at 0.95 was chosen on those rows
 A number is *measured* unless labelled, cited as window, date and ledger
 rows, or "raw data not kept" from before the ledger. *Inferred* shows its
 inputs, *source* names the file at the pin, and *sourced* links the external
-document. Ledger A is `bench/out/ledger.jsonl` in the main checkout, and
-ledger B is `bench/out/2026-11-29/ledger.jsonl` with that day's gate, KLD,
-growth and log files. `bench/out/` stays untracked on the server Mac.
+document. Ledger A is `~/.deep-mountain/bench/inkling/ledger.jsonl`, and
+ledger B is `~/.deep-mountain/bench/inkling/2026-11-29/ledger.jsonl` with
+that day's gate, KLD, growth and log files. The results home stays on the
+server Mac, outside every checkout.
 
 "Every gate passed" means, since r2: graded edits, follow-ups with tools,
 the out-of-script count, long sessions, needles to 255K with their
@@ -232,7 +233,7 @@ So at `minimal` h decoded greedy about 3% faster than g (inferred from
 each against r5, two starts an arm). Every arm took 18.3-18.7 ms a plain
 step there; h took fewer rounds for the same tokens (817 against 861 at
 `minimal`, 2.45 against 2.35 accepted a round). Files:
-`bench/out/v26.12.2/` (`gp.py`, `gp.jsonl`, the compare
+`~/.deep-mountain/bench/inkling/v26.12.2/` (`gp.py`, `gp.jsonl`, the compare
 outputs).
 
 **What a matched effort added to #82's record.** PR #82 merged h as r6,
@@ -291,7 +292,7 @@ its 1.1%, decode after 36K 2.1-4.6% against its 2.5%).
 h against r5: TRADE (greedy against edits and the 3K follow-up). i
 against h: TRADE, edits about 5.6% faster (paired 1.056, 95% 1.015-1.097;
 11.0% between medians) against decode after 36K 6.4% slower (0.936, 95%
-0.891-1.000). The compare outputs are `bench/out/v26.12.2/cmp-ri-*.txt`.
+0.891-1.000). The compare outputs are `~/.deep-mountain/bench/inkling/v26.12.2/cmp-ri-*.txt`.
 
 **The race for r6.** i reads 6-8-row verifies with the lanes read, so its
 bits there differ from g's; g keeps namp's read at every row count, the
@@ -329,15 +330,15 @@ and both decode as r5. One
 reasoning answer each of r5 (row 213) and g (row 219) held 3-6
 out-of-script characters, sampled reasoning drifting into another script,
 as r5 has before (3 of its 600 saved answers); none of i's. The compare
-outputs are `bench/out/v26.12.2/cmp-rg-*.txt`, and `cmp-pool-*.txt` with
+outputs are `~/.deep-mountain/bench/inkling/v26.12.2/cmp-rg-*.txt`, and `cmp-pool-*.txt` with
 ri26122's rows added; the window's script, log and pick are `u11.*` and
 `r6choice` there. With #84's noise at `minimal`, g against r5 at 3 v 3
 reads KEEP on edits (+1.9%, paired 1.017, 95% 1.002-1.031); against r5's
 six rows it stays NEUTRAL.
 
-**Output at temperature 0** (2026-12-06; answers in `bench/out/outcheck/`;
+**Output at temperature 0** (2026-12-06; answers in `~/.deep-mountain/bench/inkling/outcheck/`;
 the tools, ladder hook, configs, kernel copies and every comparison in
-`bench/out/v26.12.2/outcheck-tools/`, `results.txt`). Each
+`~/.deep-mountain/bench/inkling/v26.12.2/outcheck-tools/`, `results.txt`). Each
 arm was asked the panel's six greedy asks, three edits and six reasoning
 asks, at `minimal` and at the default effort.
 
@@ -439,10 +440,10 @@ forward's split to 200 MB, over the LaunchAgent's
 expert launch binds a 573 MB bank, so each committed its own buffer, and the
 encode stalled on MLX's cap of buffers in flight. A bisect found it. A step's
 encode took 8.10-8.61 ms before that commit and 16.20-16.30 ms from it
-(`decode-fwd-ubench`, 2026-11-28, `bench/out/v26.11.4/bisect.txt`). The patch
+(`decode-fwd-ubench`, 2026-11-28, `~/.deep-mountain/bench/inkling/v26.11.4/bisect.txt`). The patch
 takes the larger of 200 MB and the host's split. The encode fell back to
 8.3-8.4 ms, and a served plain step from 20.5 to 19.26 ms (`[spec-stats]`,
-`bench/out/PLAN.md` 2026-11-28 15:09 and 17:06). With drafting off it decoded
+`~/.deep-mountain/bench/inkling/PLAN.md` 2026-11-28 15:09 and 17:06). With drafting off it decoded
 52.0 and 53.1 tok/s greedy against r0's 51.8 and 53.4 (window nodraft,
 2026-11-28, ledger A rows 16-19). **Kept** (r1).
 
@@ -536,7 +537,7 @@ The window's verdict was a 1.3% shorter plain step, the only gain to clear
 its noise, with the decode rows pointing the same way inside theirs. A direct
 check makes it smaller. The server's one-row benchmark ran r2's and r3's
 builds alternately beside production, 600 forwards a run and six runs a build
-(2026-11-30 12:08, `bench/out/decode/hoistab/results/ab-20261130-120817.txt`).
+(2026-11-30 12:08, `~/.deep-mountain/bench/inkling/decode/hoistab/results/ab-20261130-120817.txt`).
 In the three back-to-back pairs that no outlier spoiled, r3's GPU time was
 0.05-0.12 ms shorter (0.4-0.9%). Three runs, two of r2 and one of r3, read
 0.6-1.4 ms high. The expert kernels are not limited by arithmetic: dropping
@@ -563,7 +564,7 @@ the one wide launch. From r6 the width is fixed at 8, with no switch.
   as r3. Every gate passed.
 - **Round costs:** the server's own `[rounds]` ladder, one binary with the
   setting off and on, 3 scored boots a side beside production (2026-11-30,
-  `bench/out/decode/vchunk/results/ladder-20261130-145215.txt`). Rounds of
+  `~/.deep-mountain/bench/inkling/decode/vchunk/results/ladder-20261130-145215.txt`). Rounds of
   11-16 copied rows took 4.9-11.3 ms less, 6-13%. Rows 1-10 moved 1.0 ms or
   less, inside the noise. No width got slower.
 - **Edits, one binary:** window vq1 (2026-11-30), the setting off and on, 4
@@ -700,7 +701,7 @@ previous setup's 56.5-58.2 and 40.6-41.2 tok/s (PR #40). The release decodes
 at 18 tok/s, because its BF16 attention has no fast M1 path. Since
 2026-11-27 the reference is the release in mlx-lm (`bench.py kldref`), which
 scores the pack 0.0110 on r0's engine (window smoke,
-`bench/out/logs/window-smoke.log`) and 0.0109 on r1's (window final5).
+`~/.deep-mountain/bench/inkling/logs/window-smoke.log`) and 0.0109 on r1's (window final5).
 
 ### The refusal test
 
@@ -773,7 +774,7 @@ The uncensored pack passes when all of these hold:
 MLX starts a new Metal command buffer past a cap on referenced buffer bytes or
 50 operations *(source: `mlx/backend/metal/device.cpp`)*. The byte cap
 measured between 128 and 256 MB on this Mac (2026-11-30,
-`bench/out/decode/launch/results/q2-20261130-112047.log`), not the 50 MB an
+`~/.deep-mountain/bench/inkling/decode/launch/results/q2-20261130-112047.log`), not the 50 MB an
 earlier version of this page gave. Each
 expert projection references a 573 MB bank, so a step closed about 107
 buffers, with the GPU idle about 32 us between them. On the previous pack
@@ -792,7 +793,7 @@ prompt reading by 8%. **Kept:** `MLX_MAX_MB_PER_BUFFER=1000000` and
 On r3 a forward still closes 13 buffers, with 0.55-0.65 ms idle between them.
 Closing one a forward does not recover it. With the server's one-row
 benchmark beside production (2026-11-30 11:23, 600 forwards an arm,
-`bench/out/decode/launch/results/caps1-20261130-112308.txt`), 100 ops took
+`~/.deep-mountain/bench/inkling/decode/launch/results/caps1-20261130-112308.txt`), 100 ops took
 22.26 and 22.39 ms a forward, 50 took 22.59, and 1,100 took 24.60. The GPU
 starts each buffer as soon as it is encoded, so one buffer a forward loses the
 overlap with the CPU's encoding. Setting wired memory to fit moved nothing
@@ -846,7 +847,7 @@ bytes, its floor and where the rest of the step goes.
 
 Production keeps 262,144 tokens, a 16 GB RAM cache granted in full, and no
 disk tier. Each longer setup grew one session by follow-ups of 49-67K tokens
-at effort `none`, with an untracked script in `bench/out/longctx/`.
+at effort `none`, with an untracked script in `~/.deep-mountain/bench/inkling/longctx/`.
 
 - **A 1,048,576 window shrinks the RAM cache** from 16 GB to 2,981 MB, so a
   224K turn re-read from 125K for 464 s (lc-ram, 2026-11-29,
@@ -907,7 +908,7 @@ an after-restart check pass with measured memory headroom.
 | Change | Result | Source | Reopen if |
 |---|---|---|---|
 | Read verifies of 6-8 rows with upstream's lanes read, the rest with namp's (`dev-v26122i`, PR #83) | Ran as r6: every tok/s metric inside its noise, greedy paired 1.015 and edits 0.997 against r6 (window rg26122). Its 6-8-row rounds cost 0.8-2.0 ms less than r6's on the ladder, but at those rows a verify's bits are the lanes read's, so near-ties go another way than on r5. KLD and gates as r6. r6 does the same with one part fewer | rg26122, ledger A rows 211-219 | A race shows it faster than r6 |
-| Carry upstream's sampler fix ([#1350](https://github.com/ddalcu/mlx-serve/pull/1350)) | No random tokens to fix: 0 out-of-script tokens in 42,711 sampled tokens at the default effort, where the bug's stated 1.2% rate gives about 181 (35.7% of the vocabulary is out-of-script). The fix build was neutral on speed, with the same KLD and gates. It came with 26.12.1, and r6 serves it | odd-control and odd-sampler, window sampler, bench/out/2026-11-29 | The odd gate counts out-of-script tokens on a build |
+| Carry upstream's sampler fix ([#1350](https://github.com/ddalcu/mlx-serve/pull/1350)) | No random tokens to fix: 0 out-of-script tokens in 42,711 sampled tokens at the default effort, where the bug's stated 1.2% rate gives about 181 (35.7% of the vocabulary is out-of-script). The fix build was neutral on speed, with the same KLD and gates. It came with 26.12.1, and r6 serves it | odd-control and odd-sampler, window sampler, ~/.deep-mountain/bench/inkling/2026-11-29 | The odd gate counts out-of-script tokens on a build |
 | `--kv-quant 4` | 4% faster short, 9% at 71K, 0.02 KLD from the release | 2026-11-27, raw data not kept | A lossy trade is wanted for long context |
 | Prefill chunk 8192 | Read as fast to 38K, then ran out of GPU memory at 71K and 111K | chunk8k, ledger B rows 15-17 | Memory is sampled at 1 Hz and admission bills the larger chunk |
 | Prefill chunk 2048 | 8-10% slower reading at 3K and 12K, a 38K follow-up missed | 2026-11-26, raw data not kept | Deep prefill needs it |
@@ -923,13 +924,13 @@ an after-restart check pass with measured memory headroom.
 | The chain for every round | Four at once 6% slower than r0 | full7, ledger A rows 46-48 | Never. One lane already takes the chain |
 | The router's top 8 picked in the expert kernel | 4-10% slower | 2026-11-25, raw data not kept | MLX's top-k kernel changes |
 | A one-row KV read without 8x8 tiles | 20-25% slower decode | 2026-11-25, raw data not kept | Never |
-| A one-row trunk kernel (26 variants of MLX's `affine_qmv_fast`: wider loads, 2-16 rows a SIMD group, q, k and v in one launch) | Re-measured with three or four variants a process, rotated each round, and an A/A pair in every set (worst A/A 0.61%, 358 clean rounds). The best byte-identical variant, two output rows a SIMD group, saves 0.12 ms of a 5.05 ms chain of the trunk's 121 launches, and 0.07 ms against MLX's own kernel launched the same way. The chain's memory work runs at 361 GB/s, 99% of the read rate. Fusing q, k and v saves nothing measurable. The first run timed 26 variants in one process, a loop that measures the GPU's power state; it ranked them the same | `bench/out/decode/qmv/NOTES-qf.md`, runs 2026-11-30 12:32-12:42 | The trunk's bytes or launch count change |
-| A byte-identical kernel for verify rows (one weight read for R rows, in `qmv_fast`'s sum order) | 0.71 ms off a 2-row forward's projections, slower from 3 rows. The server then verified no 2-row rounds: `rounds.chooseRows` picked 1, 4, 5, 8 or 16. In unit 7 (2026-12-05) every build verified some (r5 133 of 2,576 rounds, the lanes-read build 22 of 2,280, the namp-read build 113 of 2,471), so the trigger is met; not measured again. MLX serves 3-8 rows at the read roofline. Every row count runs MLX's kernels: mlx-serve's `simd_qmm` needs bfloat16 activations and this model runs fp16 | `bench/out/decode/rows/`, runs 2026-11-30 11:51-12:01 | The row policy picks 2 rows |
-| Faster expert kernels (row and SIMD-group counts, wider loads, prefetch within and across visits) | Byte-identical variants measured with an A/A control: the best saves 0.03 ms a step. The kernels run within 2-9% of their bytes plus the launch floor and are not limited by arithmetic: dropping the decode and the products saves nothing | `bench/out/decode/experts/results/`, runs 2026-11-30 11:44-12:05 | The pack's expert format changes |
-| The KV cache's quantize folded into `prep` | 96 fewer dispatches and 49 fewer dependent steps a forward, byte-identical (element-wise, identical greedy logprobs). Served plain step 18.3-19.2 ms against r3's 18.4-18.9, six boots an arm: neutral, against a predicted 0.16 ms | `bench/out/decode/fuse/`, runs 2026-11-30 13:54-14:22 | The dependent-step price rises, or the code is touched for another reason |
-| Byte-identical rewrites of the small kernels: the attention read's merge with 2 barriers in place of 9, the attention read holding its query tiles in registers, the router's normed row staged once a threadgroup | Exact on 456-1,104 served launches each (every output element) and in greedy logprobs. Served plain step, six paired boots: +0.10 ms, +0.60 ms (slower in 6 of 6 pairs) and 0.00 ms | `bench/out/decode/small/results/candidates.txt`, runs 2026-11-30 15:15-16:00 | The kernels' tile shapes change |
+| A one-row trunk kernel (26 variants of MLX's `affine_qmv_fast`: wider loads, 2-16 rows a SIMD group, q, k and v in one launch) | Re-measured with three or four variants a process, rotated each round, and an A/A pair in every set (worst A/A 0.61%, 358 clean rounds). The best byte-identical variant, two output rows a SIMD group, saves 0.12 ms of a 5.05 ms chain of the trunk's 121 launches, and 0.07 ms against MLX's own kernel launched the same way. The chain's memory work runs at 361 GB/s, 99% of the read rate. Fusing q, k and v saves nothing measurable. The first run timed 26 variants in one process, a loop that measures the GPU's power state; it ranked them the same | `~/.deep-mountain/bench/inkling/decode/qmv/NOTES-qf.md`, runs 2026-11-30 12:32-12:42 | The trunk's bytes or launch count change |
+| A byte-identical kernel for verify rows (one weight read for R rows, in `qmv_fast`'s sum order) | 0.71 ms off a 2-row forward's projections, slower from 3 rows. The server then verified no 2-row rounds: `rounds.chooseRows` picked 1, 4, 5, 8 or 16. In unit 7 (2026-12-05) every build verified some (r5 133 of 2,576 rounds, the lanes-read build 22 of 2,280, the namp-read build 113 of 2,471), so the trigger is met; not measured again. MLX serves 3-8 rows at the read roofline. Every row count runs MLX's kernels: mlx-serve's `simd_qmm` needs bfloat16 activations and this model runs fp16 | `~/.deep-mountain/bench/inkling/decode/rows/`, runs 2026-11-30 11:51-12:01 | The row policy picks 2 rows |
+| Faster expert kernels (row and SIMD-group counts, wider loads, prefetch within and across visits) | Byte-identical variants measured with an A/A control: the best saves 0.03 ms a step. The kernels run within 2-9% of their bytes plus the launch floor and are not limited by arithmetic: dropping the decode and the products saves nothing | `~/.deep-mountain/bench/inkling/decode/experts/results/`, runs 2026-11-30 11:44-12:05 | The pack's expert format changes |
+| The KV cache's quantize folded into `prep` | 96 fewer dispatches and 49 fewer dependent steps a forward, byte-identical (element-wise, identical greedy logprobs). Served plain step 18.3-19.2 ms against r3's 18.4-18.9, six boots an arm: neutral, against a predicted 0.16 ms | `~/.deep-mountain/bench/inkling/decode/fuse/`, runs 2026-11-30 13:54-14:22 | The dependent-step price rises, or the code is touched for another reason |
+| Byte-identical rewrites of the small kernels: the attention read's merge with 2 barriers in place of 9, the attention read holding its query tiles in registers, the router's normed row staged once a threadgroup | Exact on 456-1,104 served launches each (every output element) and in greedy logprobs. Served plain step, six paired boots: +0.10 ms, +0.60 ms (slower in 6 of 6 pairs) and 0.00 ms | `~/.deep-mountain/bench/inkling/decode/small/results/candidates.txt`, runs 2026-11-30 15:15-16:00 | The kernels' tile shapes change |
 | `prep` reading joined projections in place | Inside the controls | 2026-11-25, raw data not kept | A trace shows `prep` on the critical path |
-| Splash 1.7.3-m1.1 | Reasoned at 51.1 tok/s against 57.5-58.1, decoded 48.7 greedy and 44.9 sampled against 52.2-52.3 and 50.5-50.9. Faster on prompts, follow-ups, four at once and depth. Its decode gains were said to need 4-bit or NVFP4 experts; this pack's experts are the release's NVFP4 in 20 of 24 layers and MXFP8 in 4 (an earlier version of this row called them 8-bit), so why it did not gain here was not traced. Splash 1.7.3-m1 on 2026-11-25 decoded 45.0 short (raw data not kept). Splash's reasoning ran at `high` (`--default-reasoning-effort high` in the window's wrapper, `bench/out/PLAN.md` 2026-11-29) and mlx-serve's at 0; `high` cost mlx-serve 1.7% in effdef1, inside noise, so the gap stands (inferred) | splash11b, ledger B rows 21-23 | A release gains on NVFP4 or MXFP8 experts on an M1 |
+| Splash 1.7.3-m1.1 | Reasoned at 51.1 tok/s against 57.5-58.1, decoded 48.7 greedy and 44.9 sampled against 52.2-52.3 and 50.5-50.9. Faster on prompts, follow-ups, four at once and depth. Its decode gains were said to need 4-bit or NVFP4 experts; this pack's experts are the release's NVFP4 in 20 of 24 layers and MXFP8 in 4 (an earlier version of this row called them 8-bit), so why it did not gain here was not traced. Splash 1.7.3-m1 on 2026-11-25 decoded 45.0 short (raw data not kept). Splash's reasoning ran at `high` (`--default-reasoning-effort high` in the window's wrapper, `~/.deep-mountain/bench/inkling/PLAN.md` 2026-11-29) and mlx-serve's at 0; `high` cost mlx-serve 1.7% in effdef1, inside noise, so the gap stands (inferred) | splash11b, ledger B rows 21-23 | A release gains on NVFP4 or MXFP8 experts on an M1 |
 | megakernel-zoo's engine | Not run: kernels of 576 threads a group, over the 512 this GPU allows | 2026-11-25 | A port to groups of at most 512 threads |
 | LoopCD (`--loopcd`) | Not run: it changes the output distribution | | Never |
 

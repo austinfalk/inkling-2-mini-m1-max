@@ -1,5 +1,7 @@
 #!/bin/sh
-# Check the whole setup. Changes nothing. Exit status is the number of failures.
+# Check the whole setup: the server here, then the machine with
+# deep-mountain/serve/verify.sh. Changes nothing. Exit status is the number of
+# failures.
 #
 #     sudo sh scripts/verify.sh
 #
@@ -38,19 +40,6 @@ if printf '%s\n' "$serve" | grep -qi 'funnel on' || ! printf '%s\n' "$serve" | g
 	fail "tailscale serve is not tailnet-only: Funnel may be on. Turn it off, then re-run scripts/3-services.sh"
 else
 	pass "tailnet only (no Funnel)"
-fi
-# Root runs tailscaled, so no other account may be able to change it.
-ts_paths=$(tailscaled_paths)
-if [ "$ts_paths" = "$TAILSCALED" ] && [ ! -L "$TAILSCALED" ] \
-	&& root_only /usr/local "$(dirname "$TAILSCALED")" "$TAILSCALED" && [ ! -f "$P_BREW_TAILSCALED" ]; then
-	pass "tailscaled runs from $TAILSCALED, which only root can change"
-else
-	fail "tailscaled runs from $(printf '%s' "${ts_paths:-nowhere}" | tr '\n' ' '), not only a root-owned $TAILSCALED (re-run scripts/2-tailscale.sh)"
-fi
-if cmp -s "$LLM_REPO/config/$L_TAILSCALED.plist" "$P_TAILSCALED"; then
-	pass "tailscaled restarts if it exits ($P_TAILSCALED)"
-else
-	fail "$P_TAILSCALED is not this repo's, which restarts tailscaled if it exits (re-run scripts/2-tailscale.sh)"
 fi
 
 step "mlx-serve"
@@ -123,50 +112,7 @@ case "$n_default:$n_high" in
 *) expect "prompt tokens with no effort, as with high" "$n_default" "$n_high" ;;
 esac
 
-step "Machine"
-if fdesetup status 2>/dev/null | grep -q 'is On'; then
-	pass "FileVault on"
-else
-	fail "FileVault is off: anyone holding the Mac can read its disk (sudo fdesetup enable)"
-fi
-
-if nc -z -G 2 127.0.0.1 22 >/dev/null 2>&1; then
-	expect "SSH password authentication" "$(/usr/sbin/sshd -T 2>/dev/null | awk 'tolower($1) == "passwordauthentication" {print $2}')" no
-	expect "SSH keyboard-interactive authentication" "$(/usr/sbin/sshd -T 2>/dev/null | awk 'tolower($1) == "kbdinteractiveauthentication" {print $2}')" no
-	# A client cannot tell a DenyUsers refusal from a key rejection, so ask
-	# sshd what it would apply to a connection from each address.
-	denied() { /usr/sbin/sshd -T -C "user=$LLM_USER,host=verify,addr=$1" 2>/dev/null | grep -qi '^denyusers'; }
-	if denied 192.0.2.10; then pass "SSH from outside the tailnet refused"; else fail "SSH from outside the tailnet is allowed"; fi
-	for a in $(tailscale ip -4 2>/dev/null) $(tailscale ip -6 2>/dev/null); do
-		if denied "$a"; then fail "SSH from tailnet address $a is refused"; else pass "SSH from tailnet address $a allowed"; fi
-	done
-else
-	pass "Remote Login is off"
-fi
-
-if pf_loaded; then
-	pass "firewall loaded: Screen Sharing (5900) and Kerberos (88) from the tailnet only"
-	# From this machine to its own addresses: the local-network one must be
-	# dropped, the tailnet one let through. Only for ports something listens on.
-	lan=$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null)
-	ts=$(tailscale ip -4 2>/dev/null | head -1)
-	for pn in "5900 Screen Sharing" "88 Kerberos"; do
-		port=${pn%% *}; name=${pn#* }
-		lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1 || continue
-		if [ -n "$lan" ]; then
-			if nc -z -G 3 "$lan" "$port" >/dev/null 2>&1; then fail "$name reachable on the local network ($lan)"; else pass "$name from the local network ($lan) dropped"; fi
-		fi
-		if [ -n "$ts" ]; then
-			if nc -z -G 3 "$ts" "$port" >/dev/null 2>&1; then pass "$name from the tailnet ($ts) allowed"; else fail "$name from the tailnet ($ts) is blocked"; fi
-		fi
-	done
-else
-	fail "firewall for Screen Sharing and Kerberos not loaded (run scripts/4-harden.sh)"
-fi
-
-if is_laptop && [ "$LLM_DISABLE_SLEEP" = yes ]; then
-	if job_loaded "system/$L_WATCHDOG"; then pass "battery watchdog loaded"; else fail "battery watchdog is not loaded (run scripts/4-harden.sh)"; fi
-fi
-
-printf '\n%d failure(s)\n' "$FAILS"
+sh "$SERVE/verify.sh"
+FAILS=$((FAILS + $?))
+printf '\n%d failure(s) in all\n' "$FAILS"
 exit "$FAILS"
