@@ -15,9 +15,6 @@
         "effort": [
           "conc=minimal depth=minimal edit=minimal follow=minimal greedy=minimal prefill=default t1=minimal think=medium thinkdef=default"
         ],
-        "workloads": [
-          "all"
-        ],
         "harness": [
           "0015267399a7",
           "815e8a8393c4",
@@ -66,9 +63,6 @@
         ],
         "effort": [
           "minimal"
-        ],
-        "workloads": [
-          "all"
         ],
         "harness": [
           "b12c1c2",
