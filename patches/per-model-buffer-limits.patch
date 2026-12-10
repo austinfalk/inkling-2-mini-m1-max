@@ -1,0 +1,462 @@
+Per-model MLX command-buffer limits, for one mlx-serve that serves two models.
+Applies to mlx-serve v26.12.2 (c05df81c) after inkling2-m1.patch and
+inkling2-m1-speed.patch. recipe.json does not list it: production does not
+build it.
+
+A model's entry in ~/.mlx-serve/model-settings.json may set
+  "max_ops_per_buffer": <int>, "max_mb_per_buffer": <int>
+(integers from 1 to 2147483647; any other value is ignored). MLX reads both
+from one process-wide setting (MLX_MAX_OPS_PER_BUFFER, MLX_MAX_MB_PER_BUFFER)
+on every commit check. The GPU thread sets a model's pair at its load, at each
+request's admission, and at the end of each chunk boundary of a long prefill.
+A value the model leaves unset is the process's own: what MLX resolved from
+the environment or its device default before the first change. Each change
+logs one line:
+  [buffer-limits] <model id>: max_ops_per_buffer=<n> (setting|default) max_mb_per_buffer=<n> (setting|default)
+with ", again after an unload" at its end when another model's unload had
+moved the pair: inkling2 puts back the split it read at its load.
+
+Limitation: the limits stay one process-wide setting. When two models'
+requests overlap, a decode tick runs both under the pair of the request
+admitted last, and embeddings and media jobs run under whatever pair holds.
+Served one model at a time, each model's work runs under its own pair.
+
+diff --git a/src/engines/mlx/load.zig b/src/engines/mlx/load.zig
+index e0ba530..bf1bf7b 100644
+--- a/src/engines/mlx/load.zig
++++ b/src/engines/mlx/load.zig
+@@ -86,6 +86,8 @@ pub fn doLoadOnInferenceThread(sch: *Scheduler, params: anytype) !void {
+     const TyInfo = @typeInfo(Ty);
+     const Inner = if (TyInfo == .pointer) TyInfo.pointer.child else Ty;
+     params.entry.load_progress.start(io_util.nowMsMonotonic(sch.io));
++    // The model's command-buffer limits before any of it runs: a plugin reads them at its load.
++    sch.buffer_limits.activate(params.entry, params.config);
+     // A model an outside engine plugin names is its, over every built-in.
+     if (@import("../../host/plugins/loader.zig").engineFor(std.fs.path.basename(params.model_dir))) |p| return engines_load.loadOutside(sch, params, p);
+     const ane_declined = if (@hasField(Inner, "ane_declined")) params.ane_declined else false;
+diff --git a/src/engines/mlx/prefill_interleave.zig b/src/engines/mlx/prefill_interleave.zig
+index 6d99c6c..b92ce2b 100644
+--- a/src/engines/mlx/prefill_interleave.zig
++++ b/src/engines/mlx/prefill_interleave.zig
+@@ -555,6 +555,8 @@ pub fn interleaveDecodeTickCb(opaque_ctx: *anyopaque) void {
+     // Decode ticks keep the CUDA graphs a prefill dropped.
+     const graphs_were = mlx.setCudaGraphs(true);
+     defer _ = mlx.setCudaGraphs(graphs_were);
++    // A request admitted below may be another model's: the next chunk runs under this prefill's limits again.
++    defer ic.sch.buffer_limits.activate(ic.slot.model, ic.slot.model.config);
+     const chunk_ns = ic.chunk_sw.read();
+     const share = prefillDecodeShare();
+     // Small pending requests first, so the ticks below include them; their time is hosted time. A
+diff --git a/src/engines/mlx/runtime/load_requests.zig b/src/engines/mlx/runtime/load_requests.zig
+index 353372c..7f82b3d 100644
+--- a/src/engines/mlx/runtime/load_requests.zig
++++ b/src/engines/mlx/runtime/load_requests.zig
+@@ -51,6 +51,7 @@ fn evictResident(sch: *Scheduler, victims: []const *LoadedModel) void {
+         moveHotCacheViewOff(sch, victim);
+         warm_requests.forget(sch, victim);
+         victim.unloadResident();
++        sch.buffer_limits.unloaded(victim);
+         sch.registry.mutex.lockUncancelable(sch.io);
+         sch.registry.accountEvictedLocked(victim_bytes);
+         sch.registry.finalizeEvictionLocked(victim);
+@@ -208,6 +209,7 @@ pub fn unloadEntry(sch: *Scheduler, entry: *LoadedModel) void {
+     moveHotCacheViewOff(sch, entry);
+     warm_requests.forget(sch, entry);
+     entry.unloadResident();
++    sch.buffer_limits.unloaded(entry);
+     // unloadResident freed the arrays into MLX's allocator cache — clear it
+     // so the unload actually returns the memory to the OS (the whole point
+     // of the load→generate→unload flow).
+diff --git a/src/engines/mlx/step.zig b/src/engines/mlx/step.zig
+index 774b0c8..bb116d0 100644
+--- a/src/engines/mlx/step.zig
++++ b/src/engines/mlx/step.zig
+@@ -113,6 +113,7 @@ fn admitAndPrefill(sch: *Scheduler, slot: *Slot) AdmitOutcome {
+         return .finished;
+     }
+     if (slotHoldsForMemory(sch, slot)) return .held;
++    sch.buffer_limits.activate(slot.model, slot.model.config);
+     var prefill_sw = io_util.Stopwatch.init(sch.io);
+     var qsa_gap_retried = false;
+     prefill: while (true) {
+diff --git a/src/host/gpu_thread/buffer_limits.zig b/src/host/gpu_thread/buffer_limits.zig
+new file mode 100644
+index 0000000..1f55562
+--- /dev/null
++++ b/src/host/gpu_thread/buffer_limits.zig
+@@ -0,0 +1,222 @@
++//! MLX's command-buffer limits per model. MLX commits a command buffer once it holds more than
++//! `MLX_MAX_OPS_PER_BUFFER` operations or `MLX_MAX_MB_PER_BUFFER` MB, and every commit check reads the two from one
++//! process-wide setting. A model's `max_ops_per_buffer` and `max_mb_per_buffer` (`model-settings.json`) set them while
++//! the GPU thread works for it; a value it leaves unset is the process's own, what MLX resolved from the environment
++//! or its device default before anything changed it.
++//!
++//! The GPU thread sets them where a model's work starts: its load (`doLoadOnInferenceThread`), so the load and
++//! anything that reads the limits at load run under the model's; each request's admission (`admitAndPrefill`); and
++//! the end of every chunk boundary of a long prefill, which may have admitted another model's request. It is still one
++//! setting: while two models' requests are in flight at once, a decode tick runs both under the pair of the request
++//! admitted last. An unload sets the active pair again, since inkling2 puts back, as it unloads, the split it read at
++//! its load.
++
++const std = @import("std");
++const abi = @import("../../abi/host.zig");
++const sdk_host = @import("../../sdk/host.zig");
++const host_table = @import("../host_table.zig");
++const log = @import("../../sdk/util/log.zig");
++const LoadedModel = @import("../registry/registry.zig").LoadedModel;
++const ModelConfig = @import("../../sdk/config/model.zig").ModelConfig;
++
++/// The pair MLX reads, as `HostGpu.command_buffer_limits` takes it.
++pub const Limits = struct { ops: i32, mb: i32 };
++
++/// A model's settings; null is the process's own value.
++pub const Want = struct {
++    ops: ?i32 = null,
++    mb: ?i32 = null,
++
++    fn of(cfg: ?*const ModelConfig) Want {
++        const c = cfg orelse return .{};
++        return .{ .ops = c.max_ops_per_buffer_override, .mb = c.max_mb_per_buffer_override };
++    }
++};
++
++/// `HostGpu.command_buffer_limits` with its context: sets each value above 0 and hands back the pair before.
++pub const Setter = struct {
++    f: @FieldType(abi.HostGpu, "command_buffer_limits"),
++    ctx: ?*anyopaque = null,
++
++    /// The process's; null outside a server or on a host without the member.
++    fn host() ?Setter {
++        const h = sdk_host.Host.of(host_table.get()) catch return null;
++        return .{ .f = h.commandBufferLimits() orelse return null, .ctx = h.gpu().ctx };
++    }
++
++    /// The pair before; null when the host refused, which changes nothing.
++    fn swap(s: Setter, to: Limits) ?Limits {
++        var was: Limits = undefined;
++        return if (s.f(s.ctx, to.ops, to.mb, &was.ops, &was.mb).isOk()) was else null;
++    }
++};
++
++/// The Scheduler's. GPU thread only.
++pub const State = struct {
++    /// The process's own pair, read before the first change; null before the first load.
++    process: ?Limits = null,
++    /// The registry entry the pair holds for (an entry outlives its unloads), its id and its settings.
++    model: ?*const anyopaque = null,
++    id: []const u8 = "",
++    want: Want = .{},
++
++    /// `entry`'s pair, from the config its load stamped (`cfg`; null = none).
++    pub fn activate(st: *State, entry: *const LoadedModel, cfg: ?*const ModelConfig) void {
++        st.apply(Setter.host() orelse return, entry, entry.id, Want.of(cfg));
++    }
++
++    /// `entry` was just unloaded.
++    pub fn unloaded(st: *State, entry: *const LoadedModel) void {
++        st.afterUnload(Setter.host() orelse return, entry);
++    }
++
++    /// Sets `model`'s pair and logs it, unless the pair already holds for it: what a model moves between its own
++    /// forwards (inkling2's one-row split) stays.
++    fn apply(st: *State, s: Setter, model: *const anyopaque, id: []const u8, want: Want) void {
++        if (st.model) |m| if (m == model and std.meta.eql(st.want, want)) return;
++        const process = st.process orelse s.swap(.{ .ops = 0, .mb = 0 }) orelse return;
++        st.process = process;
++        _ = s.swap(resolve(process, want)) orelse return;
++        st.model = model;
++        st.id = id;
++        st.want = want;
++        st.report("");
++    }
++
++    /// Another model's unload: the active pair again, logged when the unload had moved it. The unloaded model's own
++    /// is forgotten, so its next load sets it again.
++    fn afterUnload(st: *State, s: Setter, model: *const anyopaque) void {
++        const active = st.model orelse return;
++        if (active == model) {
++            st.model = null;
++            return;
++        }
++        const to = resolve(st.process.?, st.want);
++        const was = s.swap(to) orelse return;
++        if (!std.meta.eql(was, to)) st.report(", again after an unload");
++    }
++
++    fn report(st: *const State, why: []const u8) void {
++        const to = resolve(st.process.?, st.want);
++        log.info("[buffer-limits] {s}: max_ops_per_buffer={d} ({s}) max_mb_per_buffer={d} ({s}){s}\n", .{
++            st.id, to.ops, source(st.want.ops), to.mb, source(st.want.mb), why,
++        });
++    }
++};
++
++fn resolve(process: Limits, want: Want) Limits {
++    return .{ .ops = want.ops orelse process.ops, .mb = want.mb orelse process.mb };
++}
++
++fn source(v: ?i32) []const u8 {
++    return if (v == null) "default" else "setting";
++}
++
++// ── tests (no GPU: a fake MLX behind the setter) ──
++
++const testing = std.testing;
++
++/// MLX's two values behind `HostGpu.command_buffer_limits`, as the shim moves them.
++const FakeMlx = struct {
++    now: Limits,
++    refuse: bool = false,
++
++    fn f(ctx: ?*anyopaque, ops: i32, mb: i32, prev_ops: *i32, prev_mb: *i32) callconv(.c) abi.Verdict {
++        const m: *FakeMlx = @ptrCast(@alignCast(ctx.?));
++        if (m.refuse) return abi.Verdict.refuse(.unsupported, "no shims");
++        prev_ops.* = m.now.ops;
++        prev_mb.* = m.now.mb;
++        if (ops > 0) m.now.ops = ops;
++        if (mb > 0) m.now.mb = mb;
++        return .ok;
++    }
++
++    fn setter(m: *FakeMlx) Setter {
++        return .{ .f = f, .ctx = m };
++    }
++};
++
++test "buffer limits: a switch sets the model's settings over the process's own pair, and a model with none gets it back" {
++    var mlx: FakeMlx = .{ .now = .{ .ops = 50, .mb = 40 } };
++    const s = mlx.setter();
++    var st: State = .{};
++    const m = [_]u8{ 0, 0, 0 };
++    const ink, const qwen, const half = .{ &m[0], &m[1], &m[2] };
++    st.apply(s, ink, "ink", .{ .ops = 100, .mb = 1_000_000 });
++    try testing.expectEqual(Limits{ .ops = 100, .mb = 1_000_000 }, mlx.now);
++    st.apply(s, qwen, "qwen", .{});
++    try testing.expectEqual(Limits{ .ops = 50, .mb = 40 }, mlx.now);
++    st.apply(s, half, "half", .{ .mb = 200 });
++    try testing.expectEqual(Limits{ .ops = 50, .mb = 200 }, mlx.now);
++    st.apply(s, ink, "ink", .{ .ops = 100, .mb = 1_000_000 });
++    try testing.expectEqual(Limits{ .ops = 100, .mb = 1_000_000 }, mlx.now);
++}
++
++test "buffer limits: the active model's own moves stay until another model takes over; a reload with new settings applies" {
++    var mlx: FakeMlx = .{ .now = .{ .ops = 50, .mb = 40 } };
++    const s = mlx.setter();
++    var st: State = .{};
++    const m = [_]u8{ 0, 0 };
++    const ink, const qwen = .{ &m[0], &m[1] };
++    st.apply(s, ink, "ink", .{});
++    mlx.now.mb = 200; // the plugin lifts its split for a one-row forward
++    st.apply(s, ink, "ink", .{});
++    try testing.expectEqual(Limits{ .ops = 50, .mb = 200 }, mlx.now);
++    st.apply(s, qwen, "qwen", .{});
++    try testing.expectEqual(Limits{ .ops = 50, .mb = 40 }, mlx.now);
++    st.apply(s, qwen, "qwen", .{ .mb = 64 });
++    try testing.expectEqual(Limits{ .ops = 50, .mb = 64 }, mlx.now);
++}
++
++test "buffer limits: another model's unload sets the active pair again; the active model's own unload makes its next load set it" {
++    var mlx: FakeMlx = .{ .now = .{ .ops = 50, .mb = 40 } };
++    const s = mlx.setter();
++    var st: State = .{};
++    const m = [_]u8{ 0, 0 };
++    const ink, const qwen = .{ &m[0], &m[1] };
++    st.apply(s, ink, "ink", .{ .mb = 1_000_000 });
++    st.apply(s, qwen, "qwen", .{});
++    mlx.now.mb = 1_000_000; // inkling2's unload puts back the split it read at its load
++    st.afterUnload(s, ink);
++    try testing.expectEqual(Limits{ .ops = 50, .mb = 40 }, mlx.now);
++    st.afterUnload(s, qwen);
++    mlx.now.mb = 7;
++    st.apply(s, qwen, "qwen", .{});
++    try testing.expectEqual(Limits{ .ops = 50, .mb = 40 }, mlx.now);
++}
++
++test "buffer limits: a refused call changes nothing, and the next one still sets the model's pair over the process's" {
++    var mlx: FakeMlx = .{ .now = .{ .ops = 50, .mb = 40 }, .refuse = true };
++    const s = mlx.setter();
++    var st: State = .{};
++    const m = [_]u8{ 0, 0 };
++    const ink, const qwen = .{ &m[0], &m[1] };
++    st.apply(s, ink, "ink", .{ .ops = 100 });
++    mlx.refuse = false;
++    st.apply(s, ink, "ink", .{ .ops = 100 });
++    try testing.expectEqual(Limits{ .ops = 100, .mb = 40 }, mlx.now);
++    st.apply(s, qwen, "qwen", .{});
++    try testing.expectEqual(Limits{ .ops = 50, .mb = 40 }, mlx.now);
++}
++
++test "buffer limits: model-settings.json's values reach MLX through the config a load stamps" {
++    const model_settings = @import("../registry/model_settings.zig");
++    const ChatConfig = @import("../chat/chat.zig").ChatConfig;
++    var s = try model_settings.parse(testing.allocator,
++        \\{"/m/ink": {"max_ops_per_buffer": 100, "max_mb_per_buffer": 1000000}}
++    );
++    defer s.deinit();
++    var o = s.lookup(testing.allocator, "/m/ink");
++    defer o.deinit(testing.allocator);
++    var cfg = ModelConfig{};
++    var cc = ChatConfig{ .chat_template = "", .bos_token = null, .eos_token = null, .add_bos_token = false, .allocator = testing.allocator };
++    @import("../registry/model_settings_apply.zig").applyModelSettings(&cfg, &cc, &o, true);
++    var mlx: FakeMlx = .{ .now = .{ .ops = 50, .mb = 40 } };
++    var st: State = .{};
++    const m = [_]u8{ 0, 0 };
++    const ink, const none = .{ &m[0], &m[1] };
++    st.apply(mlx.setter(), ink, "ink", Want.of(&cfg));
++    try testing.expectEqual(Limits{ .ops = 100, .mb = 1_000_000 }, mlx.now);
++    st.apply(mlx.setter(), none, "none", Want.of(null));
++    try testing.expectEqual(Limits{ .ops = 50, .mb = 40 }, mlx.now);
++}
+diff --git a/src/host/gpu_thread/scheduler.zig b/src/host/gpu_thread/scheduler.zig
+index 29703e0..6bd1a5d 100644
+--- a/src/host/gpu_thread/scheduler.zig
++++ b/src/host/gpu_thread/scheduler.zig
+@@ -170,6 +170,8 @@ pub const Scheduler = struct {
+     warm_queue: std.ArrayList(*handles.WarmUp) = .empty,
+     /// 1 while a warm request is in `in_flight`: it is nobody's company. Guarded by `queue_mu`.
+     warm_in_flight: u32 = 0,
++    /// MLX's command-buffer limits, set per model from its settings (`buffer_limits.zig`). Inference thread only.
++    buffer_limits: @import("buffer_limits.zig").State = .{},
+     /// Launch-flag prefix-cache settings, retained so COLD-LOADED models
+     /// (`ensureLoaded` → /v1/load-model, model switches) get the same
+     /// prefix-cache behavior as the `--model` primary. Pre-plumbing these
+diff --git a/src/host/registry/model_settings.zig b/src/host/registry/model_settings.zig
+index bb0c947..070fc59 100644
+--- a/src/host/registry/model_settings.zig
++++ b/src/host/registry/model_settings.zig
+@@ -45,10 +45,15 @@ pub const Override = struct {
+     drafter: ?[]const u8 = null,
+     /// A looped model's LoopCD decoding, as its plugin's parse reads it: the entry's JSON value. Owned.
+     loopcd: ?[]const u8 = null,
++    /// MLX's command-buffer limits while the GPU thread works for this model (`MLX_MAX_OPS_PER_BUFFER`,
++    /// `MLX_MAX_MB_PER_BUFFER`); null = the process's own (`gpu_thread/buffer_limits.zig`).
++    max_ops_per_buffer: ?i32 = null,
++    max_mb_per_buffer: ?i32 = null,
+ 
+     pub fn isEmpty(o: Override) bool {
+         return o.ctx_size == null and o.kv_quant == null and o.mtp == null and o.mtp_acceptance == null and
+-            o.mtp_greedy_tail == null and o.int8_prefill == null and o.lm_head_mxfp8 == null and o.ane == null and o.stream_experts == null and o.engine == null and o.chat_template_kwargs == null and o.config_overrides == null and o.drafter == null and o.loopcd == null;
++            o.mtp_greedy_tail == null and o.int8_prefill == null and o.lm_head_mxfp8 == null and o.ane == null and o.stream_experts == null and o.engine == null and o.chat_template_kwargs == null and o.config_overrides == null and o.drafter == null and o.loopcd == null and
++            o.max_ops_per_buffer == null and o.max_mb_per_buffer == null;
+     }
+ 
+     /// Whether the model runs on the Neural Engine: the engine setting's choice, else the `ane` switch.
+@@ -202,6 +207,14 @@ fn ctxSizeValue(c: std.json.Value) u32 {
+     };
+ }
+ 
++/// A command-buffer limit a JSON value sets: an integer from 1 to MLX's `int` maximum, else null.
++fn bufferLimitValue(c: std.json.Value) ?i32 {
++    return switch (c) {
++        .integer => |i| if (i > 0 and i <= std.math.maxInt(i32)) @intCast(i) else null,
++        else => null,
++    };
++}
++
+ fn fromValue(alloc: std.mem.Allocator, v: std.json.Value) Override {
+     const obj = switch (v) {
+         .object => |o| o,
+@@ -254,6 +267,8 @@ fn fromValue(alloc: std.mem.Allocator, v: std.json.Value) Override {
+         o.config_overrides = std.json.Stringify.valueAlloc(alloc, c, .{}) catch null;
+     };
+     if (obj.get("loopcd")) |l| o.loopcd = std.json.Stringify.valueAlloc(alloc, l, .{}) catch null;
++    if (obj.get("max_ops_per_buffer")) |b| o.max_ops_per_buffer = bufferLimitValue(b);
++    if (obj.get("max_mb_per_buffer")) |b| o.max_mb_per_buffer = bufferLimitValue(b);
+     return o;
+ }
+ 
+@@ -446,7 +461,7 @@ pub fn overrideFor(alloc: std.mem.Allocator, io: std.Io, model_path: []const u8)
+         };
+     };
+     var rows_buf: [16]u8 = undefined;
+-    if (!o.isEmpty()) log.info("[model-settings] {s}: ctx={d} kv={s} mtp={s} accept={s} greedy_tail={s} int8={s} lm_head_mxfp8={s} ane={s} stream_experts={s} engine={s} drafter={s} kwargs={s} cfg={s} loopcd={s}\n", .{
++    if (!o.isEmpty()) log.info("[model-settings] {s}: ctx={d} kv={s} mtp={s} accept={s} greedy_tail={s} int8={s} lm_head_mxfp8={s} ane={s} stream_experts={s} engine={s} drafter={s} kwargs={s} cfg={s} loopcd={s} buffer_ops={d} buffer_mb={d}\n", .{
+         model_path,
+         o.ctx_size orelse 0,
+         if (o.kv_quant) |k| k.wireName() else "default",
+@@ -465,6 +480,8 @@ pub fn overrideFor(alloc: std.mem.Allocator, io: std.Io, model_path: []const u8)
+         o.chat_template_kwargs orelse "none",
+         o.config_overrides orelse "none",
+         o.loopcd orelse "off",
++        o.max_ops_per_buffer orelse 0,
++        o.max_mb_per_buffer orelse 0,
+     });
+     return o;
+ }
+@@ -784,6 +801,24 @@ test "model_settings: loopcd is kept as its JSON for the plugin's parse" {
+     try std.testing.expect(!b.isEmpty());
+ }
+ 
++test "model_settings: buffer limits are integers from 1 to MLX's int maximum; anything else is unset" {
++    var s = try parse(std.testing.allocator,
++        \\{"/m/a": {"max_ops_per_buffer": 100, "max_mb_per_buffer": 1000000}, "/m/b": {"max_mb_per_buffer": 2147483647},
++        \\ "/m/c": {"max_ops_per_buffer": 0, "max_mb_per_buffer": -5}, "/m/d": {"max_ops_per_buffer": "100", "max_mb_per_buffer": 1.5},
++        \\ "/m/e": {"max_ops_per_buffer": 2147483648, "max_mb_per_buffer": true}}
++    );
++    defer s.deinit();
++    const t = std.testing.allocator;
++    const a = s.lookup(t, "/m/a");
++    try std.testing.expectEqual(@as(?i32, 100), a.max_ops_per_buffer);
++    try std.testing.expectEqual(@as(?i32, 1000000), a.max_mb_per_buffer);
++    const b = s.lookup(t, "/m/b");
++    try std.testing.expectEqual(@as(?i32, null), b.max_ops_per_buffer);
++    try std.testing.expectEqual(@as(?i32, 2147483647), b.max_mb_per_buffer);
++    try std.testing.expect(!b.isEmpty());
++    for ([_][]const u8{ "/m/c", "/m/d", "/m/e" }) |p| try std.testing.expect(s.lookup(t, p).isEmpty());
++}
++
+ test "model_settings: bad values ignored, bad JSON = empty" {
+     var s = try parse(std.testing.allocator,
+         \\{"/m/a": {"ctx_size": 0, "kv_quant": "16", "mtp": "yes", "future": 1}}
+diff --git a/src/host/registry/model_settings_apply.zig b/src/host/registry/model_settings_apply.zig
+index 972619e..3190968 100644
+--- a/src/host/registry/model_settings_apply.zig
++++ b/src/host/registry/model_settings_apply.zig
+@@ -23,6 +23,8 @@ pub fn applyModelSettings(config: *ModelConfig, chat_config: *ChatConfig, o: *mo
+     config.lm_head_mxfp8_override = o.lm_head_mxfp8;
+     config.ane_override = o.aneChoice();
+     config.stream_experts_override = o.stream_experts;
++    config.max_ops_per_buffer_override = o.max_ops_per_buffer;
++    config.max_mb_per_buffer_override = o.max_mb_per_buffer;
+     config.drafter_override = o.drafter;
+     o.drafter = null;
+     chat_config.chat_template_kwargs = o.chat_template_kwargs;
+diff --git a/src/sdk/config/model.zig b/src/sdk/config/model.zig
+index 799092a..f08d4bf 100644
+--- a/src/sdk/config/model.zig
++++ b/src/sdk/config/model.zig
+@@ -541,6 +541,10 @@ pub const ModelConfig = struct {
+     ane_override: ?bool = null,
+     /// The model's `stream_experts` setting: its routed experts read from the pack into slot rows; null = resident.
+     stream_experts_override: ?@import("../weights/streamed.zig").Setting = null,
++    /// The model's `max_ops_per_buffer` / `max_mb_per_buffer`: MLX's command-buffer limits while the GPU thread works
++    /// for it; null = the process's own.
++    max_ops_per_buffer_override: ?i32 = null,
++    max_mb_per_buffer_override: ?i32 = null,
+     /// Dense context K/V a loaded DFlash drafter keeps per trunk token, per request. Stamped at load.
+     drafter_ctx_bytes_per_token: u64 = 0,
+     /// `drafter` setting: null or "auto" = the in-dir probe, "off", or a path. Owned.
+diff --git a/src/tests.zig b/src/tests.zig
+index e1df9a8..6e66e28 100644
+--- a/src/tests.zig
++++ b/src/tests.zig
+@@ -157,6 +157,7 @@ test {
+     _ = @import("host/gpu_thread/scheduler.zig");
+     _ = @import("host/gpu_thread/params.zig");
+     _ = @import("host/gpu_thread/requests.zig");
++    _ = @import("host/gpu_thread/buffer_limits.zig");
+     _ = @import("host/api/ablation.zig");
+     _ = @import("host/api/request_options.zig");
+     _ = @import("host/api/schema_check.zig");
+diff --git a/src/tests_core.zig b/src/tests_core.zig
+index 7b00006..64914ae 100644
+--- a/src/tests_core.zig
++++ b/src/tests_core.zig
+@@ -54,6 +54,7 @@ test {
+     _ = @import("host/gpu_thread/scheduler.zig");
+     _ = @import("host/gpu_thread/params.zig");
+     _ = @import("host/gpu_thread/requests.zig");
++    _ = @import("host/gpu_thread/buffer_limits.zig");
+     _ = @import("host/api/ablation.zig");
+     _ = @import("host/api/request_options.zig");
+     _ = @import("host/api/schema_check.zig");

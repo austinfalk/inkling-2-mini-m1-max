@@ -799,6 +799,15 @@ starts each buffer as soon as it is encoded, so one buffer a forward loses the
 overlap with the CPU's encoding. Setting wired memory to fit moved nothing
 (22.44).
 
+The two caps are one setting for the whole process, and Qwen4-35B-A3B ran out
+of GPU memory in a 110K-token prefill with them raised (2026-12-09). A
+candidate, `patches/per-model-buffer-limits.patch`, sets them per model
+instead, from `max_ops_per_buffer` and `max_mb_per_buffer` in the model's
+entry in `~/.mlx-serve/model-settings.json`, so one server can serve both.
+`recipe.json` does not list it; `build.sh` builds it as a candidate on top of
+both patches. Its header says where it sets the caps and what it cannot do:
+two models' requests in flight at once share one pair. Not measured yet.
+
 ### Reasoning effort
 
 Inkling's chat template maps `none` to 0.0, `minimal` to 0.1, `low` to 0.2,
