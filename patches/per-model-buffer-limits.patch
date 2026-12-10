@@ -5,22 +5,48 @@ build it.
 
 A model's entry in ~/.mlx-serve/model-settings.json may set
   "max_ops_per_buffer": <int>, "max_mb_per_buffer": <int>
-(integers from 1 to 2147483647; any other value is ignored). MLX reads both
-from one process-wide setting (MLX_MAX_OPS_PER_BUFFER, MLX_MAX_MB_PER_BUFFER)
-on every commit check. The GPU thread sets a model's pair at its load, at each
-request's admission, and at the end of each chunk boundary of a long prefill.
-A value the model leaves unset is the process's own: what MLX resolved from
-the environment or its device default before the first change. Each change
-logs one line:
+(integers from 1 to 2147483647; a load warns of any other value and ignores
+it). MLX reads both from one process-wide setting (MLX_MAX_OPS_PER_BUFFER,
+MLX_MAX_MB_PER_BUFFER) on every commit check. A value the model leaves unset
+is the process's own: what MLX resolved from the environment or its device
+default before the first change.
+
+The GPU thread sets a model's pair, even when it already holds, at its load,
+at each request's admission and before each chunk of a long prefill after a
+boundary, since another model's forwards may have moved it (inkling2 sets its
+own split around one-row forwards). At a decode tick over one model's slots,
+a vision encode, an embedding or a warm-up sweep, it sets the model's pair
+unless that pair holds, so inkling2's split lasts across its own ticks. An
+unload, which puts back inkling2's split, makes the next one set it. When an
+activation (load, admission, chunk) sets a pair other than the last logged,
+one line is logged:
   [buffer-limits] <model id>: max_ops_per_buffer=<n> (setting|default) max_mb_per_buffer=<n> (setting|default)
-with ", again after an unload" at its end when another model's unload had
-moved the pair: inkling2 puts back the split it read at its load.
 
-Limitation: the limits stay one process-wide setting. When two models'
-requests overlap, a decode tick runs both under the pair of the request
-admitted last, and embeddings and media jobs run under whatever pair holds.
-Served one model at a time, each model's work runs under its own pair.
-
+Limitation: the limits stay one process-wide setting. A decode tick over
+several models' slots runs them all under the pair that holds: the last
+admitted request's, or inkling2's split once its forwards move it. A cache
+export or import runs under whatever pair holds. Served one model at a time,
+or once an overlap ends, each model's work runs under its own pair.
+diff --git a/src/engines/mlx/decode.zig b/src/engines/mlx/decode.zig
+index c5d4085..7f3021b 100644
+--- a/src/engines/mlx/decode.zig
++++ b/src/engines/mlx/decode.zig
+@@ -51,8 +51,15 @@ fn guardSpentTick(sch: *Scheduler, s: *Slot) !bool {
+     };
+ }
+ 
++/// The model every slot of `active` runs; null when they run more than one.
++fn oneModel(active: []const *Slot) ?*const model_registry_mod.LoadedModel {
++    for (active[1..]) |s| if (s.model != active[0].model) return null;
++    return active[0].model;
++}
++
+ pub fn runDecodeTick(sch: *Scheduler, active: []*Slot) !void {
+     if (active.len == 0) return;
++    sch.buffer_limits.work(oneModel(active));
+ 
+     // Publish the in-flight generated-token aggregate for the gauge sampler.
+     // Runs after the whole tick (all decode work + any finishSlot calls) on
 diff --git a/src/engines/mlx/load.zig b/src/engines/mlx/load.zig
 index e0ba530..bf1bf7b 100644
 --- a/src/engines/mlx/load.zig
@@ -35,14 +61,14 @@ index e0ba530..bf1bf7b 100644
      if (@import("../../host/plugins/loader.zig").engineFor(std.fs.path.basename(params.model_dir))) |p| return engines_load.loadOutside(sch, params, p);
      const ane_declined = if (@hasField(Inner, "ane_declined")) params.ane_declined else false;
 diff --git a/src/engines/mlx/prefill_interleave.zig b/src/engines/mlx/prefill_interleave.zig
-index 6d99c6c..b92ce2b 100644
+index 6d99c6c..d72f8e8 100644
 --- a/src/engines/mlx/prefill_interleave.zig
 +++ b/src/engines/mlx/prefill_interleave.zig
 @@ -555,6 +555,8 @@ pub fn interleaveDecodeTickCb(opaque_ctx: *anyopaque) void {
      // Decode ticks keep the CUDA graphs a prefill dropped.
      const graphs_were = mlx.setCudaGraphs(true);
      defer _ = mlx.setCudaGraphs(graphs_were);
-+    // A request admitted below may be another model's: the next chunk runs under this prefill's limits again.
++    // The ticks and admissions below may run other models' forwards: the next chunk runs under this prefill's limits again.
 +    defer ic.sch.buffer_limits.activate(ic.slot.model, ic.slot.model.config);
      const chunk_ns = ic.chunk_sw.read();
      const share = prefillDecodeShare();
@@ -67,6 +93,27 @@ index 353372c..7f82b3d 100644
      // unloadResident freed the arrays into MLX's allocator cache — clear it
      // so the unload actually returns the memory to the OS (the whole point
      // of the load→generate→unload flow).
+diff --git a/src/engines/mlx/runtime/loop.zig b/src/engines/mlx/runtime/loop.zig
+index 7cf6b69..a87c3cf 100644
+--- a/src/engines/mlx/runtime/loop.zig
++++ b/src/engines/mlx/runtime/loop.zig
+@@ -223,8 +223,14 @@ pub fn drainSideQueues(sch: *Scheduler) bool {
+         // finishSlot's clear ran before these slots were freed, and a decode-phase cancel never reached it.
+         _ = mlx.mlx_clear_cache();
+     }
+-    for (vision_batch[0..vision_n]) |req| runVisionEncode(sch, req);
+-    for (embed_batch[0..embed_n]) |req| runEmbedRequest(sch, req);
++    for (vision_batch[0..vision_n]) |req| {
++        sch.buffer_limits.work(req.model);
++        runVisionEncode(sch, req);
++    }
++    for (embed_batch[0..embed_n]) |req| {
++        sch.buffer_limits.work(req.model);
++        runEmbedRequest(sch, req);
++    }
+     for (export_batch[0..export_n]) |req| peer_transfer.runCacheExportRequest(sch, req);
+     for (import_batch[0..import_n]) |req| peer_transfer.runCacheImportRequest(sch, req);
+     return cleanup_n + vision_n + embed_n + export_n + import_n > 0;
 diff --git a/src/engines/mlx/step.zig b/src/engines/mlx/step.zig
 index 774b0c8..bb116d0 100644
 --- a/src/engines/mlx/step.zig
@@ -79,24 +126,37 @@ index 774b0c8..bb116d0 100644
      var prefill_sw = io_util.Stopwatch.init(sch.io);
      var qsa_gap_retried = false;
      prefill: while (true) {
+diff --git a/src/engines/mlx/warm_requests.zig b/src/engines/mlx/warm_requests.zig
+index 22aaba2..5074c38 100644
+--- a/src/engines/mlx/warm_requests.zig
++++ b/src/engines/mlx/warm_requests.zig
+@@ -418,6 +418,7 @@ fn start(sch: *Scheduler, w: *Idle) void {
+             const sw = io_util.Stopwatch.init(sch.io);
+             // Best effort: a width that fails compiles in the round that first verifies it, and must fail no request.
+             const had_error = mlx.errorPending();
++            sch.buffer_limits.work(w.entry);
+             if (w.entry.transformer) |xfm| xfm.sweepWidth(width) catch {};
+             mlx.dropLatchedErrorUnless(had_error);
+             w.spent_ns += sw.read();
 diff --git a/src/host/gpu_thread/buffer_limits.zig b/src/host/gpu_thread/buffer_limits.zig
 new file mode 100644
-index 0000000..1f55562
+index 0000000..a5fe8b1
 --- /dev/null
 +++ b/src/host/gpu_thread/buffer_limits.zig
-@@ -0,0 +1,222 @@
+@@ -0,0 +1,260 @@
 +//! MLX's command-buffer limits per model. MLX commits a command buffer once it holds more than
 +//! `MLX_MAX_OPS_PER_BUFFER` operations or `MLX_MAX_MB_PER_BUFFER` MB, and every commit check reads the two from one
 +//! process-wide setting. A model's `max_ops_per_buffer` and `max_mb_per_buffer` (`model-settings.json`) set them while
 +//! the GPU thread works for it; a value it leaves unset is the process's own, what MLX resolved from the environment
 +//! or its device default before anything changed it.
 +//!
-+//! The GPU thread sets them where a model's work starts: its load (`doLoadOnInferenceThread`), so the load and
-+//! anything that reads the limits at load run under the model's; each request's admission (`admitAndPrefill`); and
-+//! the end of every chunk boundary of a long prefill, which may have admitted another model's request. It is still one
-+//! setting: while two models' requests are in flight at once, a decode tick runs both under the pair of the request
-+//! admitted last. An unload sets the active pair again, since inkling2 puts back, as it unloads, the split it read at
-+//! its load.
++//! Where a model's work starts with a forward of its own (its load, a request's admission, the next chunk of its
++//! prefill after a boundary), the GPU thread sets its pair even when it holds: another model's forwards may have moved
++//! the values since (inkling2 sets its own split around one-row forwards), and the model's own move ends at that
++//! forward. At a decode tick over one model's slots, a vision encode, an embedding or a warm-up sweep, it sets the
++//! model's pair unless it holds, so inkling2's split lasts across its own ticks. It is still one setting: a tick over
++//! several models' slots runs them all under the pair that holds. A line is logged when an activation sets a pair other
++//! than the last logged; the sets between are not logged.
 +
 +const std = @import("std");
 +const abi = @import("../../abi/host.zig");
@@ -142,52 +202,68 @@ index 0000000..1f55562
 +pub const State = struct {
 +    /// The process's own pair, read before the first change; null before the first load.
 +    process: ?Limits = null,
-+    /// The registry entry the pair holds for (an entry outlives its unloads), its id and its settings.
-+    model: ?*const anyopaque = null,
++    /// The registry entry (an entry outlives its unloads) whose pair MLX holds while only its own work has run since;
++    /// null when another model's may have moved it.
++    holds: ?*const anyopaque = null,
++    /// The model, id and settings of the pair last logged.
++    shown: ?*const anyopaque = null,
 +    id: []const u8 = "",
 +    want: Want = .{},
 +
-+    /// `entry`'s pair, from the config its load stamped (`cfg`; null = none).
++    /// `entry`'s work starts with a forward of its own: its load (`cfg`: the config the load stamps), a request's
++    /// admission, the next chunk of its prefill. Its pair, set even while it holds.
 +    pub fn activate(st: *State, entry: *const LoadedModel, cfg: ?*const ModelConfig) void {
-+        st.apply(Setter.host() orelse return, entry, entry.id, Want.of(cfg));
++        _ = st.start(Setter.host() orelse return, entry, entry.id, Want.of(cfg));
 +    }
 +
-+    /// `entry` was just unloaded.
-+    pub fn unloaded(st: *State, entry: *const LoadedModel) void {
-+        st.afterUnload(Setter.host() orelse return, entry);
++    /// Other work: a decode tick over `entry`'s slots (null: over several models'), a vision encode, an embedding, a
++    /// warm-up sweep. `entry`'s pair unless it holds.
++    pub fn work(st: *State, entry: ?*const LoadedModel) void {
++        const s = Setter.host() orelse return;
++        const e = entry orelse return st.join(s, null, .{});
++        st.join(s, e, Want.of(e.config));
 +    }
 +
-+    /// Sets `model`'s pair and logs it, unless the pair already holds for it: what a model moves between its own
-+    /// forwards (inkling2's one-row split) stays.
-+    fn apply(st: *State, s: Setter, model: *const anyopaque, id: []const u8, want: Want) void {
-+        if (st.model) |m| if (m == model and std.meta.eql(st.want, want)) return;
-+        const process = st.process orelse s.swap(.{ .ops = 0, .mb = 0 }) orelse return;
-+        st.process = process;
-+        _ = s.swap(resolve(process, want)) orelse return;
-+        st.model = model;
++    /// The registry entry `entry` was just unloaded: inkling2's unload puts back the split it read at its load.
++    pub fn unloaded(st: *State, entry: *const anyopaque) void {
++        st.holds = null;
++        if (st.shown) |m| if (m == entry) {
++            st.shown = null;
++        };
++    }
++
++    /// Sets `model`'s pair, and logs it unless it was the last logged; whether it logged.
++    fn start(st: *State, s: Setter, model: *const anyopaque, id: []const u8, want: Want) bool {
++        if (!st.set(s, model, want)) return false;
++        if (st.shown) |m| if (m == model and std.meta.eql(st.want, want)) return false;
++        st.shown = model;
 +        st.id = id;
 +        st.want = want;
-+        st.report("");
-+    }
-+
-+    /// Another model's unload: the active pair again, logged when the unload had moved it. The unloaded model's own
-+    /// is forgotten, so its next load sets it again.
-+    fn afterUnload(st: *State, s: Setter, model: *const anyopaque) void {
-+        const active = st.model orelse return;
-+        if (active == model) {
-+            st.model = null;
-+            return;
-+        }
-+        const to = resolve(st.process.?, st.want);
-+        const was = s.swap(to) orelse return;
-+        if (!std.meta.eql(was, to)) st.report(", again after an unload");
-+    }
-+
-+    fn report(st: *const State, why: []const u8) void {
-+        const to = resolve(st.process.?, st.want);
-+        log.info("[buffer-limits] {s}: max_ops_per_buffer={d} ({s}) max_mb_per_buffer={d} ({s}){s}\n", .{
-+            st.id, to.ops, source(st.want.ops), to.mb, source(st.want.mb), why,
++        const to = resolve(st.process.?, want);
++        log.info("[buffer-limits] {s}: max_ops_per_buffer={d} ({s}) max_mb_per_buffer={d} ({s})\n", .{
++            id, to.ops, source(want.ops), to.mb, source(want.mb),
 +        });
++        return true;
++    }
++
++    /// `model`'s pair unless it holds, so what the model moves between its own forwards stays; null makes the pair
++    /// unknown. Not logged.
++    fn join(st: *State, s: Setter, model: ?*const anyopaque, want: Want) void {
++        const m = model orelse {
++            st.holds = null;
++            return;
++        };
++        if (st.holds) |h| if (h == m) return;
++        _ = st.set(s, m, want);
++    }
++
++    /// False when the host refused, which changes nothing.
++    fn set(st: *State, s: Setter, model: *const anyopaque, want: Want) bool {
++        const process = st.process orelse s.swap(.{ .ops = 0, .mb = 0 }) orelse return false;
++        st.process = process;
++        _ = s.swap(resolve(process, want)) orelse return false;
++        st.holds = model;
++        return true;
 +    }
 +};
 +
@@ -229,47 +305,67 @@ index 0000000..1f55562
 +    var st: State = .{};
 +    const m = [_]u8{ 0, 0, 0 };
 +    const ink, const qwen, const half = .{ &m[0], &m[1], &m[2] };
-+    st.apply(s, ink, "ink", .{ .ops = 100, .mb = 1_000_000 });
++    _ = st.start(s, ink, "ink", .{ .ops = 100, .mb = 1_000_000 });
 +    try testing.expectEqual(Limits{ .ops = 100, .mb = 1_000_000 }, mlx.now);
-+    st.apply(s, qwen, "qwen", .{});
++    _ = st.start(s, qwen, "qwen", .{});
 +    try testing.expectEqual(Limits{ .ops = 50, .mb = 40 }, mlx.now);
-+    st.apply(s, half, "half", .{ .mb = 200 });
++    _ = st.start(s, half, "half", .{ .mb = 200 });
 +    try testing.expectEqual(Limits{ .ops = 50, .mb = 200 }, mlx.now);
-+    st.apply(s, ink, "ink", .{ .ops = 100, .mb = 1_000_000 });
++    _ = st.start(s, ink, "ink", .{ .ops = 100, .mb = 1_000_000 });
 +    try testing.expectEqual(Limits{ .ops = 100, .mb = 1_000_000 }, mlx.now);
 +}
 +
-+test "buffer limits: the active model's own moves stay until another model takes over; a reload with new settings applies" {
++test "buffer limits: an activation sets the model's pair even while it holds, and logs only a pair other than the last logged" {
 +    var mlx: FakeMlx = .{ .now = .{ .ops = 50, .mb = 40 } };
 +    const s = mlx.setter();
 +    var st: State = .{};
 +    const m = [_]u8{ 0, 0 };
 +    const ink, const qwen = .{ &m[0], &m[1] };
-+    st.apply(s, ink, "ink", .{});
-+    mlx.now.mb = 200; // the plugin lifts its split for a one-row forward
-+    st.apply(s, ink, "ink", .{});
-+    try testing.expectEqual(Limits{ .ops = 50, .mb = 200 }, mlx.now);
-+    st.apply(s, qwen, "qwen", .{});
++    try testing.expect(st.start(s, qwen, "qwen", .{}));
++    mlx.now.mb = 1_000_000; // inkling2's one-row forward at a chunk boundary of qwen's prefill
++    try testing.expect(!st.start(s, qwen, "qwen", .{})); // the prefill's next chunk
 +    try testing.expectEqual(Limits{ .ops = 50, .mb = 40 }, mlx.now);
-+    st.apply(s, qwen, "qwen", .{ .mb = 64 });
++    try testing.expect(st.start(s, ink, "ink", .{ .mb = 1_000_000 }));
++    try testing.expect(st.start(s, qwen, "qwen", .{}));
++    try testing.expect(st.start(s, qwen, "qwen", .{ .mb = 64 }));
 +    try testing.expectEqual(Limits{ .ops = 50, .mb = 64 }, mlx.now);
 +}
 +
-+test "buffer limits: another model's unload sets the active pair again; the active model's own unload makes its next load set it" {
++test "buffer limits: a tick keeps the model's own moves while its pair holds, and sets it after other models' work" {
 +    var mlx: FakeMlx = .{ .now = .{ .ops = 50, .mb = 40 } };
 +    const s = mlx.setter();
 +    var st: State = .{};
 +    const m = [_]u8{ 0, 0 };
 +    const ink, const qwen = .{ &m[0], &m[1] };
-+    st.apply(s, ink, "ink", .{ .mb = 1_000_000 });
-+    st.apply(s, qwen, "qwen", .{});
++    _ = st.start(s, ink, "ink", .{});
++    mlx.now.mb = 200; // inkling2 lifts its split for a one-row forward
++    st.join(s, ink, .{});
++    try testing.expectEqual(Limits{ .ops = 50, .mb = 200 }, mlx.now);
++    _ = st.start(s, qwen, "qwen", .{ .mb = 64 }); // a short request of qwen's inside ink's stream
++    st.join(s, null, .{}); // a tick over both models' slots
++    mlx.now.mb = 200;
++    st.join(s, ink, .{}); // qwen's request ended: a tick over ink's slots alone
++    try testing.expectEqual(Limits{ .ops = 50, .mb = 40 }, mlx.now);
++    st.join(s, qwen, .{ .mb = 64 });
++    try testing.expectEqual(Limits{ .ops = 50, .mb = 64 }, mlx.now);
++    try testing.expect(!st.start(s, qwen, "qwen", .{ .mb = 64 }));
++}
++
++test "buffer limits: after an unload the next tick sets the pair, and the unloaded model's next load logs" {
++    var mlx: FakeMlx = .{ .now = .{ .ops = 50, .mb = 40 } };
++    const s = mlx.setter();
++    var st: State = .{};
++    const m = [_]u8{ 0, 0 };
++    const ink, const qwen = .{ &m[0], &m[1] };
++    _ = st.start(s, ink, "ink", .{ .mb = 1_000_000 });
++    _ = st.start(s, qwen, "qwen", .{});
++    st.unloaded(ink);
 +    mlx.now.mb = 1_000_000; // inkling2's unload puts back the split it read at its load
-+    st.afterUnload(s, ink);
++    st.join(s, qwen, .{});
 +    try testing.expectEqual(Limits{ .ops = 50, .mb = 40 }, mlx.now);
-+    st.afterUnload(s, qwen);
-+    mlx.now.mb = 7;
-+    st.apply(s, qwen, "qwen", .{});
-+    try testing.expectEqual(Limits{ .ops = 50, .mb = 40 }, mlx.now);
++    try testing.expect(st.start(s, ink, "ink", .{ .mb = 1_000_000 }));
++    st.unloaded(ink);
++    try testing.expect(st.start(s, ink, "ink", .{ .mb = 1_000_000 }));
 +}
 +
 +test "buffer limits: a refused call changes nothing, and the next one still sets the model's pair over the process's" {
@@ -278,11 +374,12 @@ index 0000000..1f55562
 +    var st: State = .{};
 +    const m = [_]u8{ 0, 0 };
 +    const ink, const qwen = .{ &m[0], &m[1] };
-+    st.apply(s, ink, "ink", .{ .ops = 100 });
++    try testing.expect(!st.start(s, ink, "ink", .{ .ops = 100 }));
++    st.join(s, qwen, .{});
 +    mlx.refuse = false;
-+    st.apply(s, ink, "ink", .{ .ops = 100 });
++    try testing.expect(st.start(s, ink, "ink", .{ .ops = 100 }));
 +    try testing.expectEqual(Limits{ .ops = 100, .mb = 40 }, mlx.now);
-+    st.apply(s, qwen, "qwen", .{});
++    st.join(s, qwen, .{});
 +    try testing.expectEqual(Limits{ .ops = 50, .mb = 40 }, mlx.now);
 +}
 +
@@ -302,9 +399,9 @@ index 0000000..1f55562
 +    var st: State = .{};
 +    const m = [_]u8{ 0, 0 };
 +    const ink, const none = .{ &m[0], &m[1] };
-+    st.apply(mlx.setter(), ink, "ink", Want.of(&cfg));
++    _ = st.start(mlx.setter(), ink, "ink", Want.of(&cfg));
 +    try testing.expectEqual(Limits{ .ops = 100, .mb = 1_000_000 }, mlx.now);
-+    st.apply(mlx.setter(), none, "none", Want.of(null));
++    _ = st.start(mlx.setter(), none, "none", Want.of(null));
 +    try testing.expectEqual(Limits{ .ops = 50, .mb = 40 }, mlx.now);
 +}
 diff --git a/src/host/gpu_thread/scheduler.zig b/src/host/gpu_thread/scheduler.zig
@@ -321,7 +418,7 @@ index 29703e0..6bd1a5d 100644
      /// (`ensureLoaded` → /v1/load-model, model switches) get the same
      /// prefix-cache behavior as the `--model` primary. Pre-plumbing these
 diff --git a/src/host/registry/model_settings.zig b/src/host/registry/model_settings.zig
-index bb0c947..070fc59 100644
+index bb0c947..15d5d03 100644
 --- a/src/host/registry/model_settings.zig
 +++ b/src/host/registry/model_settings.zig
 @@ -45,10 +45,15 @@ pub const Override = struct {
@@ -341,7 +438,7 @@ index bb0c947..070fc59 100644
      }
  
      /// Whether the model runs on the Neural Engine: the engine setting's choice, else the `ane` switch.
-@@ -202,6 +207,14 @@ fn ctxSizeValue(c: std.json.Value) u32 {
+@@ -202,6 +207,22 @@ fn ctxSizeValue(c: std.json.Value) u32 {
      };
  }
  
@@ -353,10 +450,18 @@ index bb0c947..070fc59 100644
 +    };
 +}
 +
++const buffer_limit_keys = [_][]const u8{ "max_ops_per_buffer", "max_mb_per_buffer" };
++
++/// Whether entry `v` sets `key` to a value `bufferLimitValue` drops (`1e6`, `"100"`, 0): a load warns of it.
++fn dropsBufferLimit(v: std.json.Value, key: []const u8) bool {
++    if (v != .object) return false;
++    return bufferLimitValue(v.object.get(key) orelse return false) == null;
++}
++
  fn fromValue(alloc: std.mem.Allocator, v: std.json.Value) Override {
      const obj = switch (v) {
          .object => |o| o,
-@@ -254,6 +267,8 @@ fn fromValue(alloc: std.mem.Allocator, v: std.json.Value) Override {
+@@ -254,6 +275,8 @@ fn fromValue(alloc: std.mem.Allocator, v: std.json.Value) Override {
          o.config_overrides = std.json.Stringify.valueAlloc(alloc, c, .{}) catch null;
      };
      if (obj.get("loopcd")) |l| o.loopcd = std.json.Stringify.valueAlloc(alloc, l, .{}) catch null;
@@ -365,7 +470,49 @@ index bb0c947..070fc59 100644
      return o;
  }
  
-@@ -446,7 +461,7 @@ pub fn overrideFor(alloc: std.mem.Allocator, io: std.Io, model_path: []const u8)
+@@ -417,16 +440,21 @@ pub fn ggufEngineFor(alloc: std.mem.Allocator, io: std.Io, model_path: []const u
+ /// through a symlink); a GGUF pack, registered by its folder, also answers to the `.gguf` the folder serves (the app
+ /// keys a GGUF by its file), under that spelling or its real path. The model's own key wins.
+ pub fn lookupPack(s: *const Settings, alloc: std.mem.Allocator, io: std.Io, model_path: []const u8) Override {
+-    if (s.entry(model_path) != null) return s.lookup(alloc, model_path);
+-    if (!std.fs.path.isAbsolute(model_path)) return .{};
++    return fromValue(alloc, entryPack(s, alloc, io, model_path) orelse return .{});
++}
++
++/// The raw entry `lookupPack` reads, borrowed from the parsed file.
++fn entryPack(s: *const Settings, alloc: std.mem.Allocator, io: std.Io, model_path: []const u8) ?std.json.Value {
++    if (s.entry(model_path)) |v| return v;
++    if (!std.fs.path.isAbsolute(model_path)) return null;
+     var buf: [std.fs.max_path_bytes]u8 = undefined;
+-    const real = buf[0 .. std.Io.Dir.realPathFileAbsolute(io, model_path, &buf) catch return .{}];
+-    if (s.entry(real) != null) return s.lookup(alloc, real);
+-    if (std.mem.endsWith(u8, model_path, ".gguf")) return .{};
+-    const file = gguf_files.resolveGgufFile(io, alloc, model_path) catch return .{};
++    const real = buf[0 .. std.Io.Dir.realPathFileAbsolute(io, model_path, &buf) catch return null];
++    if (s.entry(real)) |v| return v;
++    if (std.mem.endsWith(u8, model_path, ".gguf")) return null;
++    const file = gguf_files.resolveGgufFile(io, alloc, model_path) catch return null;
+     defer alloc.free(file);
+-    if (s.entry(file) != null) return s.lookup(alloc, file);
+-    return s.lookup(alloc, buf[0 .. std.Io.Dir.realPathFileAbsolute(io, file, &buf) catch return .{}]);
++    if (s.entry(file)) |v| return v;
++    return s.entry(buf[0 .. std.Io.Dir.realPathFileAbsolute(io, file, &buf) catch return null]);
+ }
+ 
+ /// The one call load sites make: read the default file, look the model up, log
+@@ -435,7 +463,10 @@ pub fn overrideFor(alloc: std.mem.Allocator, io: std.Io, model_path: []const u8)
+     var buf: [std.fs.max_path_bytes]u8 = undefined;
+     var s = load(alloc, io, defaultPath(&buf));
+     defer s.deinit();
+-    var o = lookupPack(&s, alloc, io, model_path);
++    const raw = entryPack(&s, alloc, io, model_path);
++    var o: Override = if (raw) |v| fromValue(alloc, v) else .{};
++    if (raw) |v| for (buffer_limit_keys) |k| if (dropsBufferLimit(v, k))
++        log.warn("[model-settings] {s}: {s} is not an integer from 1 to {d}; the process's own value stays\n", .{ model_path, k, std.math.maxInt(i32) });
+     if (o.drafter) |d| if (std.fs.path.isAbsolute(d)) {
+         var cfg_buf: [std.fs.max_path_bytes]u8 = undefined;
+         const cfg = std.fmt.bufPrint(&cfg_buf, "{s}/config.json", .{d}) catch "";
+@@ -446,7 +477,7 @@ pub fn overrideFor(alloc: std.mem.Allocator, io: std.Io, model_path: []const u8)
          };
      };
      var rows_buf: [16]u8 = undefined;
@@ -374,7 +521,7 @@ index bb0c947..070fc59 100644
          model_path,
          o.ctx_size orelse 0,
          if (o.kv_quant) |k| k.wireName() else "default",
-@@ -465,6 +480,8 @@ pub fn overrideFor(alloc: std.mem.Allocator, io: std.Io, model_path: []const u8)
+@@ -465,6 +496,8 @@ pub fn overrideFor(alloc: std.mem.Allocator, io: std.Io, model_path: []const u8)
          o.chat_template_kwargs orelse "none",
          o.config_overrides orelse "none",
          o.loopcd orelse "off",
@@ -383,14 +530,14 @@ index bb0c947..070fc59 100644
      });
      return o;
  }
-@@ -784,6 +801,24 @@ test "model_settings: loopcd is kept as its JSON for the plugin's parse" {
+@@ -784,6 +817,29 @@ test "model_settings: loopcd is kept as its JSON for the plugin's parse" {
      try std.testing.expect(!b.isEmpty());
  }
  
 +test "model_settings: buffer limits are integers from 1 to MLX's int maximum; anything else is unset" {
 +    var s = try parse(std.testing.allocator,
 +        \\{"/m/a": {"max_ops_per_buffer": 100, "max_mb_per_buffer": 1000000}, "/m/b": {"max_mb_per_buffer": 2147483647},
-+        \\ "/m/c": {"max_ops_per_buffer": 0, "max_mb_per_buffer": -5}, "/m/d": {"max_ops_per_buffer": "100", "max_mb_per_buffer": 1.5},
++        \\ "/m/c": {"max_ops_per_buffer": 0, "max_mb_per_buffer": -5}, "/m/d": {"max_ops_per_buffer": "100", "max_mb_per_buffer": 1e6},
 +        \\ "/m/e": {"max_ops_per_buffer": 2147483648, "max_mb_per_buffer": true}}
 +    );
 +    defer s.deinit();
@@ -402,7 +549,12 @@ index bb0c947..070fc59 100644
 +    try std.testing.expectEqual(@as(?i32, null), b.max_ops_per_buffer);
 +    try std.testing.expectEqual(@as(?i32, 2147483647), b.max_mb_per_buffer);
 +    try std.testing.expect(!b.isEmpty());
-+    for ([_][]const u8{ "/m/c", "/m/d", "/m/e" }) |p| try std.testing.expect(s.lookup(t, p).isEmpty());
++    for ([_][]const u8{ "/m/c", "/m/d", "/m/e" }) |p| {
++        try std.testing.expect(s.lookup(t, p).isEmpty());
++        for (buffer_limit_keys) |k| try std.testing.expect(dropsBufferLimit(s.entry(p).?, k));
++    }
++    try std.testing.expect(!dropsBufferLimit(s.entry("/m/a").?, "max_mb_per_buffer"));
++    try std.testing.expect(!dropsBufferLimit(s.entry("/m/b").?, "max_ops_per_buffer"));
 +}
 +
  test "model_settings: bad values ignored, bad JSON = empty" {
