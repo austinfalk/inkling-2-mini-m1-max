@@ -38,9 +38,16 @@ from six control panels of r6 (build `26.12.2-inkling2-m1-f41f9a73`) on
 deep-mountain's harness 0015267: ledger rows 220-222 in window base6a and
 223-225 in base6b, both on 2026-12-08. The series holds for rows of the
 pack `Inkling-2-Mini-Uncensored-8bit`, release 26.12.2, panel `inkling-1`
-at its efforts, and a harness that descends from 0015267. Its key leaves
-out the build, so a candidate build of 26.12.2 reads r6's figures
-unmeasured.
+at its efforts, and a harness that descends from 0015267, where the rows
+were measured. The key also names 815e8a8 because the pointer now does,
+though `descends()` would admit it in any case. Its key leaves out the
+build, so a candidate build of 26.12.2 reads r6's figures unmeasured. It
+also leaves out the launch and the environment, which a key may name from
+815e8a8 on. All six rows served one launch and one environment, so naming
+them would change no figure. Leaving them out lets a config at other flags
+or variables read these figures unmeasured too. `bench.py manifest` prints
+the launch and environment each arm would serve, and the rows of another
+setup that share its series.
 
 | Metric | Noise | Runs an arm for 3% |
 |---|---|---|
@@ -60,7 +67,7 @@ unmeasured.
 | `startup_s` | 5.6% | not a keep metric |
 
 Six panels give each figure one standard error of about 32%; its 95% range
-is about 0.6 to 2.4 times the figure. Three figures need a note:
+is about 0.6 to 2.4 times the figure. These figures need a note:
 
 - `follow_p10k_s` keeps the earlier series' 1.7%, in a series of its own:
   r6's six runs all recorded 0.32 s at two decimals, a noise of 0, which
@@ -72,6 +79,11 @@ is about 0.6 to 2.4 times the figure. Three figures need a note:
 - The prefill figures are 0.1-0.3%, so a prefill gain counts once its
   ratio passes about 1.006 (`p3k_med`) or 1.002 (`p10k_med`,
   `p30k_med`) at 2 v 2. A loss still needs 3%.
+- A follow-up gain must also clear 1.5 timer steps (0.01 s each) over the
+  control's median, a floor deep-mountain's PR #4 added: 5.6%, 4.7% and
+  3.2% on these rows' `follow_p3k_s`, `follow_p10k_s` and
+  `follow_p30k_s`. The table's follow-up runs size a loss only, and no
+  run count proves a gain under that floor.
 
 Both windows ran on one afternoon, with a Qwen4 window between them. That
 window ended at 16:16:54 on a GPU restart (a `gpuEvent` report, progress
