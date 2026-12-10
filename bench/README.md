@@ -131,3 +131,80 @@ step. With r5's noise alone, v26122i's 160 split-target pairs gave:
 
 A mechanism target such as `plain_step_ms` resolves a kernel change at 2
 runs an arm where tok/s cannot.
+
+## Each arm's own series, 2026-12-09 and 2026-12-10
+
+The decisions of 2026-12-09 judge each arm against the noise of its own runs.
+Each of the six series below holds one config's rows and nothing else. The key
+names the model, the build, the launch, the environment, the workloads and the
+pack switched to before the panel. `bench.py noise` printed each entry from
+the config's own rows, all from main. Series 0 and 1 gain `workloads: all`,
+so the prefill-only rows of `inkpf` and `inkdefchunk` fall outside them.
+
+| Config | What it serves |
+|---|---|
+| `inkpf` | `Inkling-2-Mini-8bit` on r6 at the recipe launch, prefill and follow-ups only |
+| `inkdefchunk` | the same without `--prefill-chunk`, which the server sizes down to 1024 |
+| `ink8` | `Inkling-2-Mini-8bit` on r6 at the recipe launch, the full panel |
+| `inksb` | `Inkling-2-Mini-Spellbreaker-8bit`, otherwise as `ink8` |
+| `inkshared` | `ink8` at shared launch S after a switch to Qwen4 and back, with the recipe's `MLX_MAX_*` environment |
+| `inksharedne` | `inkshared` without the `MLX_MAX_*` environment |
+
+Each figure is the noise in percent. A `-` marks a metric the arm did not
+run, or one that read the same value in all five runs.
+
+| Metric | `inkpf` | `inkdefchunk` | `ink8` | `inksb` | `inkshared` | `inksharedne` |
+|---|---|---|---|---|---|---|
+| `p3k_med` | 0.1% | 0.1% | 0.2% | 0.1% | 0.3% | 0.2% |
+| `p10k_med` | 0.1% | - | 0.1% | 0.1% | 0.1% | - |
+| `follow_p3k_s` | 2.0% | - | 1.6% | 2.0% | - | 1.7% |
+| `plain_step_ms` | 1.5% | 0.2% | 1.4% | 4.9% | 0.3% | 0.2% |
+| `drafted_per_round` | 24.3% | 23.2% | 1.6% | 3.9% | 3.1% | 3.2% |
+| `plain_share` | 23.7% | 26.8% | 4.5% | 14.8% | 3.4% | 3.5% |
+| `follow_p30k_s` | - | 1.2% | 2.5% | 1.9% | 1.8% | 1.2% |
+| `startup_s` | - | 3.6% | 6.4% | 45.4% | 8.4% | 3.4% |
+| `greedy_med` | - | - | 1.2% | 1.1% | 1.1% | 0.8% |
+| `t1_med` | - | - | 1.7% | 1.9% | 0.6% | 1.5% |
+| `t1_tot` | - | - | 2.5% | 2.1% | 0.9% | 1.0% |
+| `edit_chars_med` | - | - | 0.6% | 0.6% | 0.7% | 0.3% |
+| `think_med` | - | - | 4.8% | 5.4% | 2.5% | 6.0% |
+| `think_tot` | - | - | 3.3% | 3.3% | 2.2% | 3.7% |
+| `thinkdef_med` | - | - | 3.1% | 4.6% | 2.0% | 3.0% |
+| `thinkdef_tot` | - | - | 2.3% | 3.1% | 1.4% | 2.7% |
+| `c2_aggregate` | - | - | 1.6% | 2.1% | 2.9% | 1.8% |
+| `c4_aggregate` | - | - | 2.9% | 0.9% | 2.4% | 2.9% |
+| `p30k_med` | - | - | 0.1% | - | 0.1% | - |
+| `follow_p10k_s` | - | - | 1.4% | 25.9% | 1.6% | 10.6% |
+| `depth_0` | - | - | 5.9% | 3.2% | 3.3% | 4.6% |
+| `depth_1` | - | - | 3.9% | 4.0% | 2.3% | 4.5% |
+| `copy_per_round` | - | - | 1.2% | 1.0% | 0.5% | 1.1% |
+
+- `inkpf`: 235, 236, 239 in window e5i-1; 241, 242 in window e5i-2; windows e5i-1, e5i-2
+- `inkdefchunk`: 234, 237, 238 in window e5i-1; 240, 243 in window e5i-2; windows e5i-1, e5i-2
+- `ink8`: 226, 230 in window ink1; 232 in window ink1b; 246 in window si-1; 257 in window si-2; windows ink1, ink1b, si-1, si-2
+- `inksb`: 227, 231 in window ink1; 233 in window ink1b; 249 in window si-1; 254 in window si-2; windows ink1, ink1b, si-1, si-2
+- `inkshared`: 244, 248, 250 in window si-1; 253, 255 in window si-2; windows si-1, si-2
+- `inksharedne`: 245, 247, 251 in window si-1; 252, 256 in window si-2; windows si-1, si-2
+
+Five runs give each figure a standard error of about 35%. These figures need
+a note:
+
+- A metric that read the same value in all five runs stays out of that arm's
+  entry, because `check` refuses a noise of 0. Those metrics are
+  `inkpf`'s `follow_p10k_s`, `follow_p30k_s`, `p30k_med` and
+  `startup_s`, `inkdefchunk`'s `follow_p10k_s`, `follow_p3k_s`,
+  `p10k_med` and `p30k_med`, `inksb`'s `p30k_med`, `inkshared`'s
+  `follow_p3k_s`, and `inksharedne`'s `p10k_med` and `p30k_med`.
+  Series 0 or 1 holds each of them, so `compare` reads `NOISE OUT OF SERIES`
+  for that arm's rows and does not judge the metric. No arm borrows another
+  arm's figure.
+- Three figures come from one slow run. `inksb`'s `startup_s` (45.4%) is
+  row 227's 32.5 s, the pack's first load from disk, against 14.3 s in the
+  other four. `inksb`'s `follow_p10k_s` (25.9%) is row 254's 0.53 s
+  against 0.32 s, and `inksharedne`'s (10.6%) is row 256's 0.40 s.
+- `drafted_per_round` and `plain_share` are about 24% on the prefill-only
+  arms, which decode few tokens. No decision reads them there.
+- No row carries a flag that voids it. `ink8`'s rows 232 and 246 carry
+  `ODD:thinkdef`, which voids nothing. Row 249 (`inksb`) read 12.5 MB/s of
+  disk while its requests ran, against 3.0-7.7 MB/s for the other
+  Spellbreaker rows and the harness's 50 MB/s bar.
