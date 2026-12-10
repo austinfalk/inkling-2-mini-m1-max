@@ -10,8 +10,8 @@ Qwen's [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) and
 Thinking Machines'
 [Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini).
 Each request's `model` field picks the model, and one model is resident at
-a time. pi is the primary client. It reaches the OpenAI-compatible API over
-Tailscale with an API key.
+a time. pi is the primary client. It reaches the server's OpenAI-compatible API
+over Tailscale with an API key.
 
 Three repos make the server:
 
@@ -24,17 +24,19 @@ Three repos make the server:
 ## The goal
 
 The goal is the fastest setup that qualifies. A setup qualifies when it
-passes all four bars:
+meets all four bars:
 
 | Bar | What it takes |
 |---|---|
 | Speed | Decode, prefill and follow-up turns, with speculative decoding, as close to the memory-bandwidth limit as measured |
 | Accuracy | KLD, top-1 agreement and perplexity against the original weights, each within a measured numerics band |
 | Gates | The full 262,144-token context, needles and vision pass. The bench has no vision gate yet |
-| Stability | No GPU fault or crash in the runs that qualify it |
+| Stability | A soak under client-shaped load ends with no failed request, GPU fault or crash. The bench has no soak step yet |
 
-Every decision rests on a measurement. Each arm gets 5 clean runs over 2
-windows, and the bench judges it against its own noise.
+Every decision rests on measurement. The rule is that each arm is judged
+against noise measured on its own setup (its pack, build, launch and
+environment) from 5 clean runs over 2 windows, never against another
+setup's noise. The bench judges nothing on noise from fewer than 2 windows.
 
 ## The recipe
 
