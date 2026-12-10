@@ -158,7 +158,7 @@ to swap at every check:
   fixed revisions (`deep-mountain/bench/corpus.py`), not taken from the mlx-serve pin, and
   score the same token ids as the release's reference
   ([The pack](findings.md#the-pack)).
-- Soak, 2026-12-06 21:00-22:01 (`bench/out/v26.12.2/soak/`, untracked): one
+- Soak, 2026-12-06 21:00-22:01 (`~/.deep-mountain/bench/inkling/v26.12.2/soak/`, untracked): one
   hour of two clients at once, shaped as OpenCode 2.4.4 and pi 1.8.0 send a
   turn. Their system prompts, tool schemas, effort and message format were
   captured from one short exchange with each real client. The harness
@@ -196,17 +196,17 @@ is that limit, and the gap to it is where the open levers come from.
 | Quantity | Value | Label |
 |---|---|---|
 | Bytes a plain step reads | 4.0 GB: experts 1.84, attention and gates 1.69, head 0.50 | counted from the pack |
-| Read bandwidth | about 365 GB/s: MLX's `sum` over 2-4 GB read 357-369 | measured 2026-11-29, `bench/out/decode/results/bw-20261129-2208.json` |
+| Read bandwidth | about 365 GB/s: MLX's `sum` over 2-4 GB read 357-369 | measured 2026-11-29, `~/.deep-mountain/bench/inkling/decode/results/bw-20261129-2208.json` |
 | Floor for a plain step | 11.0 ms | inferred |
 | Ceiling at one token a step | 91 tok/s | inferred |
 | Plain step on r6 | 18.5-18.8 ms at three starts | measured, the server's `[rounds]` line, window rg26122 |
 | Plain step on r5 | 18.6-18.8 ms at three starts; a fourth, after a 31.5 s start, read 16.5 | measured, the server's `[rounds]` line, window effdef1's runs and gates |
 | Plain step on r4 | 18.8-18.9 ms at three starts | measured, the server's `[rounds]` line, windows vchunk1 and vchunk2 |
 | Plain step on r3 | 18.8 ms at each of three starts, 53.2 tok/s | measured, the server's `[rounds]` line, window base-r3 `logs/control.log` |
-| Plain step on r0 | 18.6-18.8 ms | measured, `[spec-stats]` `plain_ms`, `bench/out/PLAN.md` 2026-11-28 15:09 |
-| GPU busy a forward | 17.54 ms | measured, Metal System Trace of r3 at production's caps, 2026-11-30, `bench/out/decode/budget/` |
-| Dispatches a forward | 1,153, of which 699 wait on a barrier for the one before | measured by kernel name, MLX's dispatch log, `bench/out/decode/fuse/results/table-named-dispatches.txt` |
-| Cost of one more dependent step in a visit | 3.1-3.3 us | measured: byte-identical dummy steps added 0, 2 and 4 a visit, served plain step, two ladders, `bench/out/decode/fuse/results/probe-*` |
+| Plain step on r0 | 18.6-18.8 ms | measured, `[spec-stats]` `plain_ms`, `~/.deep-mountain/bench/inkling/PLAN.md` 2026-11-28 15:09 |
+| GPU busy a forward | 17.54 ms | measured, Metal System Trace of r3 at production's caps, 2026-11-30, `~/.deep-mountain/bench/inkling/decode/budget/` |
+| Dispatches a forward | 1,153, of which 699 wait on a barrier for the one before | measured by kernel name, MLX's dispatch log, `~/.deep-mountain/bench/inkling/decode/fuse/results/table-named-dispatches.txt` |
+| Cost of one more dependent step in a visit | 3.1-3.3 us | measured: byte-identical dummy steps added 0, 2 and 4 a visit, served plain step, two ladders, `~/.deep-mountain/bench/inkling/decode/fuse/results/probe-*` |
 | Idle at the 12 command-buffer boundaries | 0.53 ms | measured, the same trace |
 | Idle between steps | 0.6-0.7 ms | measured, r1's served trace: the GPU is busy 96.6% of a served window |
 
@@ -215,7 +215,7 @@ The served step is about 11.0 ms of bytes at the read rate, 2.2 ms for the
 the bytes. Priced one by one, by running each kernel's pass twice a visit,
 the eight small inkling2 kernels cost 5.65 ms of the step: the attention read
 (`qkv`) 1.60, `oproj` 0.90, `norm` 0.70, `pre` 0.65, `mid` 0.60, `prep` and
-`gate` 0.50 each, `qkv_merge` 0.20 (measured, `bench/out/decode/small/results/price-table.txt`).
+`gate` 0.50 each, `qkv_merge` 0.20 (measured, `~/.deep-mountain/bench/inkling/decode/small/results/price-table.txt`).
 About 1.3 ms of that is dependent steps and 1.2 ms bytes; `oproj` reads at
 its bytes, and `qkv` runs at 5.7 times its. An earlier version of this
 table counted 568 dispatches at 9-12 us each. That count was command buffers,

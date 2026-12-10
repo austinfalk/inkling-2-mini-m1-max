@@ -24,7 +24,7 @@ python3 deep-mountain/bench/bench.py check bench/configs/control.json
 python3 deep-mountain/bench/bench.py where
 ```
 
-Results go to the results home, `~/.deep-mountain/bench/inkling` (`~/.mlx-serve/bench/inkling` links to it once `sh deep-mountain/bench/migrate-home.sh` has run), outside the
+Results go to the results home, `~/.deep-mountain/bench/inkling`, outside the
 repo.
 
 ## Inkling's noise and the keep rule's error rates
