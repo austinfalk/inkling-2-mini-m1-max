@@ -40,8 +40,9 @@ deep-mountain's harness 0015267: ledger rows 220-222 in window base6a and
 pack `Inkling-2-Mini-Uncensored-8bit`, release 26.12.2, panel `inkling-1`
 at its efforts, and a harness that descends from 0015267, where the rows
 were measured. The recipe now serves the plain pack `Inkling-2-Mini-8bit`,
-which this series does not hold, so its rows get no verdict until a series
-of its own lands. The key also names 815e8a8 and 98d760b because the pointer
+which this series does not hold. Its rows at the recipe's launch, build and
+environment read `ink8`'s series instead (see the last section). r6's key
+also names 815e8a8 and 98d760b because the pointer
 did and does, though `descends()` would admit them in any case. Its key leaves out the
 build, so a candidate build of 26.12.2 reads r6's figures unmeasured. It
 also leaves out the launch and the environment, which a key may name from
@@ -131,3 +132,103 @@ step. With r5's noise alone, v26122i's 160 split-target pairs gave:
 
 A mechanism target such as `plain_step_ms` resolves a kernel change at 2
 runs an arm where tok/s cannot.
+
+## Each arm's own series, 2026-12-09 and 2026-12-10
+
+The decisions of 2026-12-09 judge each arm against the noise of its own runs.
+Each of the six series below holds one config's rows and nothing else. The key
+names the model, the build, the launch, the environment, the workloads and the
+pack switched to before the panel. `bench.py noise` printed each entry from
+the config's own rows, all from main, with one change noted below. Series 0
+and 1 gain `workloads: all`. Their pack already keeps every row below out of
+them, so they select the same rows as before; the field keeps a future
+prefill-only run of the Uncensored pack out too.
+
+| Config | What it serves |
+|---|---|
+| `inkpf` | `Inkling-2-Mini-8bit` on r6 at the recipe launch, prefill and follow-ups only |
+| `inkdefchunk` | the same without `--prefill-chunk`, which the server sizes down to 1024 |
+| `ink8` | `Inkling-2-Mini-8bit` on r6 at the recipe launch, the full panel |
+| `inksb` | `Inkling-2-Mini-Spellbreaker-8bit`, otherwise as `ink8` |
+| `inkshared` | `ink8` at shared launch S after a switch to Qwen4 and back, with the recipe's `MLX_MAX_*` environment |
+| `inksharedne` | `inkshared` without the `MLX_MAX_*` environment |
+
+Each figure is the noise in percent. A `-` marks a metric the arm did not
+run, or one that read exactly the same value in all five runs.
+
+| Metric | `inkpf` | `inkdefchunk` | `ink8` | `inksb` | `inkshared` | `inksharedne` |
+|---|---|---|---|---|---|---|
+| `p3k_med` | 0.1% | 0.1% | 0.2% | 0.1% | 0.3% | 0.2% |
+| `p10k_med` | 0.1% | 0.1% | 0.1% | 0.1% | 0.1% | 0.1% |
+| `follow_p3k_s` | 2.0% | - | 1.6% | 2.0% | - | 1.7% |
+| `plain_step_ms` | 1.5% | 0.2% | 1.4% | 4.9% | 0.3% | 0.2% |
+| `drafted_per_round` | 24.3% | 23.2% | 1.6% | 3.9% | 3.1% | 3.2% |
+| `plain_share` | 23.7% | 26.8% | 4.5% | 14.8% | 3.4% | 3.5% |
+| `p30k_med` | 0.1% | 0.1% | 0.1% | 0.1% | 0.1% | 0.1% |
+| `follow_p30k_s` | - | 1.2% | 2.5% | 1.9% | 1.8% | 1.2% |
+| `startup_s` | - | 3.6% | 6.4% | 45.4% | 8.4% | 3.4% |
+| `greedy_med` | - | - | 1.2% | 1.1% | 1.1% | 0.8% |
+| `t1_med` | - | - | 1.7% | 1.9% | 0.6% | 1.5% |
+| `t1_tot` | - | - | 2.5% | 2.1% | 0.9% | 1.0% |
+| `edit_chars_med` | - | - | 0.6% | 0.6% | 0.7% | 0.3% |
+| `think_med` | - | - | 4.8% | 5.4% | 2.5% | 6.0% |
+| `think_tot` | - | - | 3.3% | 3.3% | 2.2% | 3.7% |
+| `thinkdef_med` | - | - | 3.1% | 4.6% | 2.0% | 3.0% |
+| `thinkdef_tot` | - | - | 2.3% | 3.1% | 1.4% | 2.7% |
+| `c2_aggregate` | - | - | 1.6% | 2.1% | 2.9% | 1.8% |
+| `c4_aggregate` | - | - | 2.9% | 0.9% | 2.4% | 2.9% |
+| `follow_p10k_s` | - | - | 1.4% | 25.9% | 1.6% | 10.6% |
+| `depth_0` | - | - | 5.9% | 3.2% | 3.3% | 4.6% |
+| `depth_1` | - | - | 3.9% | 4.0% | 2.3% | 4.5% |
+| `copy_per_round` | - | - | 1.2% | 1.0% | 0.5% | 1.1% |
+
+- `inkpf`: 235, 236, 239 in window e5i-1; 241, 242 in window e5i-2
+- `inkdefchunk`: 234, 237, 238 in window e5i-1; 240, 243 in window e5i-2
+- `ink8`: 226, 230 in window ink1; 232 in window ink1b; 246 in window si-1; 257 in window si-2
+- `inksb`: 227, 231 in window ink1; 233 in window ink1b; 249 in window si-1; 254 in window si-2
+- `inkshared`: 244, 248, 250 in window si-1; 253, 255 in window si-2
+- `inksharedne`: 245, 247, 251 in window si-1; 252, 256 in window si-2
+
+Five runs give each figure a standard error of about 35%. These figures need
+a note:
+
+- Six prefill figures are set by hand to 0.1% (0.001), the floor of the
+  harness's three decimals: `inkpf`'s `p30k_med`, `inkdefchunk`'s
+  `p10k_med` and `p30k_med`, `inksb`'s `p30k_med`, and `inksharedne`'s
+  `p10k_med` and `p30k_med`. Their runs varied by under 0.05% (for example
+  `inkdefchunk`'s `p10k_med`: 499.1, 498.8, 499.1, 499.1, 499.0).
+  `bench.py noise` rounds such a figure to 0 and leaves the metric out, and
+  `compare` then judges nothing on it. The floor is an upper bound on what
+  was measured, and the 3% loss bar dominates it.
+- Six metrics read exactly the same value in all five runs and stay out of
+  their arm's entry, because `check` refuses a noise of 0: `inkpf`'s
+  `follow_p10k_s`, `follow_p30k_s` and `startup_s`, `inkdefchunk`'s
+  `follow_p3k_s` and `follow_p10k_s`, and `inkshared`'s `follow_p3k_s`.
+  Series 0 or 1 holds each of them, so `compare` reads `NOISE OUT OF SERIES`
+  for that arm's rows and does not judge the metric. No arm borrows another
+  arm's figure.
+- One run moves some figures a lot. The largest: row 227, `inksb`'s first
+  load of the pack from disk, gives its `startup_s` (45.4%: 32.5 s against
+  14.3 s), its `plain_step_ms` (4.9%: 16.8 ms against 18.7-18.9) and most
+  of its `plain_share` (14.8%: 0.698 against 0.48-0.55). `inksb`'s
+  `follow_p10k_s` (25.9%) is row 254's 0.53 s against 0.32 s, and
+  `inksharedne`'s (10.6%) is row 256's 0.40 s. Without row 249 (40.0
+  against 36.4-37.0) `inksb`'s `depth_1` would read 0.7%, not 4.0%; without
+  row 233, its `thinkdef_med` 1.5%, not 4.6%; without row 256,
+  `inksharedne`'s `think_med` 2.7%, not 6.0%. `inkdefchunk`'s and
+  `inksharedne`'s `startup_s` (3.6%, 3.4%) are one 13.3 s run each (rows
+  243 and 252) against 12.3 s. Each widens its arm's loss bar on that metric.
+- `drafted_per_round` and `plain_share` are 23-27% on the prefill-only
+  arms, which decode few tokens. No decision reads them there.
+- Rows 228 (`ink8`) and 229 (`inksb`) lie inside these keys but stay out of
+  the figures: a reviewer's disk reads ran during them. Their arms carry no
+  void flag, so `compare` by config name takes them in; compare those arms
+  by row number. A by-name compare also takes in rows a later window adds
+  inside a key, such as `inkshared`'s runs in window pe-1.
+- No row carries a flag that voids it. `ink8`'s rows 232 and 246 carry
+  `ODD:thinkdef`, which voids nothing. Row 249 (`inksb`) read 12.5 MB/s of
+  disk while its requests ran, against 3.0-7.7 MB/s for the other
+  Spellbreaker rows and the harness's 50 MB/s bar.
+- `inkpmenv`, the per-model environment check in window pe-1, runs another
+  build (`dev-inkling-pmenv`), so its rows fall outside every series here.
+  That check reads `inkshared`'s figures by hand.
