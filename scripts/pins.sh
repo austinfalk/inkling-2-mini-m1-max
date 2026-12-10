@@ -37,12 +37,6 @@ LLAMA_DYLIB_SHA256=d9b1148e6b3bd1443353ed735110fca1eb66e0b0bbbabb9fac679f47a7cd2
 LLM_SOURCE_REPO=thinkingmachines/Inkling-2-Mini
 LLM_SOURCE_REVISION=c9d028302cd0f035fdf8e7e91f089a4ce94d2195
 
-# AtomicChat's uncensoring of it: a rank-1 LoRA, one unit direction a layer,
-# which scripts/merge-uncensoring.py applies to the converted pack's weights
-# (docs/findings.md, "The pack"). Its one file is in config/adapter-source.sha256.
-LLM_ADAPTER_REPO=AtomicChat/Inkling-2-Mini-Uncensored-GGUF
-LLM_ADAPTER_REVISION=c311009ce2b34e35c07a0f374b7eeff24a8d95c6
-
 # Inco's DFlash 2 draft model for Inkling 2 Mini, which namp's patch drafts with
 # on M1 and M2. config/draft-source.sha256 lists its files with their checksums.
 LLM_DRAFT_REPO=incoai/Inkling-2-Mini-DFlash2

@@ -48,10 +48,10 @@ setup's noise. The bench judges nothing on noise from fewer than 2 windows.
 | Engine | mlx-serve `v26.12.2` at `c05df81c`, built from source | `recipe.json` `engine`, `scripts/pins.sh` |
 | r6 patches | [namp's](https://github.com/namp/mlx-serve-inkling2-m1) M1 and M2 patch, carried onto 26.12.2, and this repo's speed patch on top | `patches/inkling2-m1.patch`, `patches/inkling2-m1-speed.patch` |
 | Per-model buffer limits | Each model's own MLX command-buffer limits in one process. A candidate that `recipe.json` does not build yet | `patches/per-model-buffer-limits.patch` |
-| Pack | An MLX pack converted from the release at `c9d02830`. The routed experts keep the release's NVFP4 and MXFP8 bytes, and the rest is 8-bit | `recipe.json` `weights`, `config/model-source.sha256`, `config/model-pack.sha256` |
+| Pack | The plain MLX pack converted from the release at `c9d02830`, with no uncensoring. The routed experts keep the release's NVFP4 and MXFP8 bytes, and the rest is 8-bit | `recipe.json` `weights`, `config/model-source.sha256`, `config/model-pack.sha256` |
 | Drafter | Inco's [DFlash 2](https://huggingface.co/incoai/Inkling-2-Mini-DFlash2) at `4f9088ea` | `config/draft-source.sha256` |
-| Launch | `--ctx-size 262144`, an 8-bit KV cache, a 16 GB prefix cache, 4,096-token prefill chunks, `--warmup-full`, and raised MLX command-buffer limits | `recipe.json` `launch`, `config/com.llmserver.mlx-serve.plist` |
-| Noise and evidence | r6's noise from two windows, and r6's speed and gate windows | `bench/noise.json`, `recipe.json` `evidence`, [`docs/findings.md`](docs/findings.md) |
+| Launch | `--ctx-size 262144`, an 8-bit KV cache, a 16 GB prefix cache, 4,096-token prefill chunks, `--warmup-full`, and raised MLX command-buffer limits | `recipe.json` `launch` |
+| Noise and evidence | The plain pack has no noise series yet: `noise.json` holds r6's, measured on the uncensored pack. Its evidence is windows ink1, ink1b, ink2 and si-1, with the gates in ink2 | `bench/noise.json`, `recipe.json` `evidence`, [`docs/findings.md`](docs/findings.md) |
 
 Two choices wait on a measured decision:
 
@@ -61,10 +61,10 @@ Two choices wait on a measured decision:
 
 ## Set up the Mac
 
-The machine setup is deep-mountain's
+The machine setup and the one mlx-serve service for both models are
+deep-mountain's
 [`serve/`](https://github.com/austinfalk/deep-mountain/blob/main/serve/README.md).
-The mlx-serve service moves there in phase 2. Until then, this repo's
-scripts build and start a server for Inkling 2 Mini alone.
+This repo makes Inkling's pack.
 
 You need macOS 26.2 or later, [Homebrew](https://brew.sh), Xcode 26.2 or
 later with its Metal toolchain, and a [Tailscale](https://tailscale.com)
@@ -74,21 +74,30 @@ is safe to run again.
 
 1. Clone the repo with `git clone --recurse-submodules https://github.com/austinfalk/inkling-2-mini-m1-max.git`.
 2. Prepare the tailnet, as step 1 of `serve/` says.
-3. Build mlx-serve with the recipe's patches, fetch and check the weights
-   and the drafter, and convert the pack, with `sh scripts/1-install.sh`.
+3. Install the software with `sh deep-mountain/serve/install.sh`. Before the
+   Mac is on the tailnet it stops there.
 4. Join the tailnet with `sudo sh deep-mountain/serve/tailscale.sh`.
-5. Start the server with `sh scripts/3-services.sh`. It prints the endpoint
-   and the model, and writes the API key to `~/.config/llm-server/api-key`.
-   Save the key in your password manager. To copy it over SSH instead, turn
-   on Remote Login and add your client's public key to
-   `~/.ssh/authorized_keys`, which step 6 requires.
-6. Harden the Mac with `sudo sh deep-mountain/serve/harden.sh`, after the
+5. Build mlx-serve with the recipe's patches with
+   `sh deep-mountain/bench/build.sh`.
+6. Fetch and check the release and the drafter, and convert the pack, with
+   `sh scripts/1-install.sh`. Make Qwen4-35B-A3B's pack too, as
+   [its repo](https://github.com/austinfalk/qwen4-35b-a3b-m1-max) says,
+   because the server serves both.
+7. Start the server with `sh deep-mountain/serve/install.sh` again. It
+   writes the API key to `~/.config/llm-server/api-key`. Save the key in
+   your password manager. To copy it over SSH instead, turn on Remote Login
+   and add your client's public key to `~/.ssh/authorized_keys`, which step
+   8 requires.
+8. Harden the Mac with `sudo sh deep-mountain/serve/harden.sh`, after the
    steps in `serve/`'s
    [Harden](https://github.com/austinfalk/deep-mountain/blob/main/serve/README.md#harden)
    section.
-7. Log in on the Mac, because the server runs in your login session. Then
-   verify the server and the machine with `sudo sh scripts/verify.sh`.
-8. Connect pi, as [docs/clients.md](docs/clients.md#4-pi) says.
+9. Log in on the Mac, because the server runs in your login session. Then
+   verify the server and the machine with
+   `sudo sh deep-mountain/serve/verify.sh`.
+10. Connect pi, as `serve/`'s
+    [clients.md](https://github.com/austinfalk/deep-mountain/blob/main/serve/clients.md#3-pi)
+    says.
 
 ## Change the recipe
 

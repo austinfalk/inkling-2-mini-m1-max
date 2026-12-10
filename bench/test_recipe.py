@@ -106,23 +106,21 @@ class Recipe(unittest.TestCase):
         self.assertEqual(SETTINGS["pack"], f"~/.mlx-serve/models/local/{RECIPE['weights']['pack']['id']}")
 
     def test_recipe_agrees_with_the_pins(self):
-        """Every pin the recipe carries is scripts/pins.sh's: the engine, its downloads, the release, the adapter and
-        the drafter; the pack's converter pins are this repo's files; and watch.sh checks namp's patch against its
-        pin."""
+        """Every pin the recipe carries is scripts/pins.sh's: the engine, its downloads, the release and the drafter;
+        the pack's converter pins are this repo's files; and watch.sh checks namp's patch against its pin."""
         p = sh_vars("scripts/pins.sh", "MLX_SERVE_GIT", "MLX_SERVE_TAG", "MLX_SERVE_COMMIT", "ZIG_VERSION",
-                    "ZIG_SHA256", "LLAMA_DYLIB_SHA256", "LLM_SOURCE_REPO", "LLM_SOURCE_REVISION", "LLM_ADAPTER_REPO",
-                    "LLM_ADAPTER_REVISION", "LLM_DRAFT_REPO", "LLM_DRAFT_REVISION", "NAMP_PATCH_COMMIT")
+                    "ZIG_SHA256", "LLAMA_DYLIB_SHA256", "LLM_SOURCE_REPO", "LLM_SOURCE_REVISION", "LLM_DRAFT_REPO",
+                    "LLM_DRAFT_REVISION", "NAMP_PATCH_COMMIT")
         e = RECIPE["engine"]
         self.assertEqual((e["git"], e["tag"], e["commit"]),
                          (p["MLX_SERVE_GIT"], p["MLX_SERVE_TAG"], p["MLX_SERVE_COMMIT"]))
         self.assertEqual(e["deps"]["zig"], {"version": p["ZIG_VERSION"], "sha256": p["ZIG_SHA256"]})
         self.assertEqual(e["deps"]["libllama"]["sha256"], p["LLAMA_DYLIB_SHA256"])
         w = RECIPE["weights"]
-        for k, pin in (("source", "LLM_SOURCE"), ("adapter", "LLM_ADAPTER"), ("draft", "LLM_DRAFT")):
+        for k, pin in (("source", "LLM_SOURCE"), ("draft", "LLM_DRAFT")):
             self.assertEqual(w[k]["ref"], f"{p[pin + '_REPO']}@{p[pin + '_REVISION']}", k)
         convert = w["pack"]["convert"]
         self.assertEqual(convert["requirements_sha256"], sha256(convert["requirements"]))
-        self.assertEqual(convert["merge_sha256"], sha256(convert["merge"]))
         self.assertEqual(SETTINGS["watch"]["commits"], {"namp/mlx-serve-inkling2-m1": p["NAMP_PATCH_COMMIT"]})
 
     @unittest.skipUnless(sys.platform == "darwin", "lib.sh reads the home folder with dscl")

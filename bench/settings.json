@@ -2,7 +2,7 @@
   "model": "inkling",
   "port": 8001,
   "bin": "~/.mlx-serve/builds/26.12.2-inkling2-m1-f41f9a73/mlx-serve",
-  "pack": "~/.mlx-serve/models/local/Inkling-2-Mini-Uncensored-8bit",
+  "pack": "~/.mlx-serve/models/local/Inkling-2-Mini-8bit",
   "src": "~/.mlx-serve/builds/src",
   "reference": "~/.mlx-serve/models/thinkingmachines/Inkling-2-Mini",
   "python": {

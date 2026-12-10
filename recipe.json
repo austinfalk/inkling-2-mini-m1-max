@@ -1,7 +1,7 @@
 {
   "schema": "deep-mountain/recipe/v1",
   "model": "inkling-2-mini",
-  "variant": "uncensored-8bit",
+  "variant": "8bit",
   "machine": {
     "chip": "apple-m1-max",
     "memory_gb": 64
@@ -37,26 +37,19 @@
       "ref": "thinkingmachines/Inkling-2-Mini@c9d028302cd0f035fdf8e7e91f089a4ce94d2195",
       "manifest": "config/model-source.sha256"
     },
-    "adapter": {
-      "ref": "AtomicChat/Inkling-2-Mini-Uncensored-GGUF@c311009ce2b34e35c07a0f374b7eeff24a8d95c6",
-      "manifest": "config/adapter-source.sha256",
-      "file": "Inkling-2-Mini-Uncensored-LoRA.gguf"
-    },
     "draft": {
       "ref": "incoai/Inkling-2-Mini-DFlash2@4f9088ea66c21f2b99ed657d1941c306b03e84d2",
       "manifest": "config/draft-source.sha256"
     },
     "pack": {
-      "id": "Inkling-2-Mini-Uncensored-8bit",
+      "id": "Inkling-2-Mini-8bit",
       "make": "scripts/1-install.sh",
       "manifest": "config/model-pack.sha256",
-      "manifest_sha256": "9fb4961ce5ed3e6f4b8217b1f4861323d2957202a93dd991141f0bb7135ccf7a",
+      "manifest_sha256": "6fe3c38fa493bcdfab03933531752c52f7c59d1d23d77aede3278ba6f0b0bd04",
       "convert": {
         "converter": "tests/convert_inkling2.py",
         "requirements": "config/convert-requirements.txt",
-        "requirements_sha256": "133d9c0bf108cbd2e7ab6985851dafa834fd09bc4adfe3994d12f264696b0e25",
-        "merge": "scripts/merge-uncensoring.py",
-        "merge_sha256": "7304cd85736465538a4156926eb3b4999f190dcc3ce4eb675a44879456ff0c30"
+        "requirements_sha256": "133d9c0bf108cbd2e7ab6985851dafa834fd09bc4adfe3994d12f264696b0e25"
       }
     }
   },
@@ -74,7 +67,7 @@
       "MLX_MAX_OPS_PER_BUFFER": "100"
     }
   },
-  "launch_sha256": "7ab8387ac6d1cae857b84f4db91b916712e6892ae15f4bcc9e3f80df1841ba80",
+  "launch_sha256": "045e686f76680dbbaf98d650ff0499ef2893c0033fd17208e2a15248db5fa4be",
   "needs": null,
   "bench": {
     "series": "inkling",
@@ -82,14 +75,16 @@
     "settings": "bench/settings.json"
   },
   "evidence": {
-    "release": "r6",
+    "release": null,
     "windows": [
-      "rg26122",
-      "gates26122g"
+      "ink1",
+      "ink1b",
+      "ink2",
+      "si-1"
     ],
     "instrument": null,
     "kld": null,
-    "gates": "gates26122g",
+    "gates": "ink2",
     "refusals": null,
     "decision_card": null
   },

@@ -86,8 +86,7 @@ source below against [the pins](production.md#pins), and marks a new
 revision `NEW`:
 
 - each Hugging Face repo in the recipe's `weights`: the release
-  `thinkingmachines/Inkling-2-Mini`, the adapter
-  `AtomicChat/Inkling-2-Mini-Uncensored-GGUF` and the drafter
+  `thinkingmachines/Inkling-2-Mini` and the drafter
   `incoai/Inkling-2-Mini-DFlash2`
 - mlx-serve's latest release, against the recipe's `engine.tag`
 - `namp/mlx-serve-inkling2-m1`'s newest commit, against settings'
@@ -99,14 +98,12 @@ revision `NEW`:
 
 A new revision of a Hugging Face repo counts only if a file that
 `1-install.sh` downloads changed. The repo's `its files` line counts the
-files in its manifest (`config/model-source.sha256`,
-`config/adapter-source.sha256` or `config/draft-source.sha256`) whose blob
-differs between the pin and `main`. The adapter's manifest lists one file,
-the LoRA, so a new AtomicChat commit counts only if
-`Inkling-2-Mini-Uncensored-LoRA.gguf` changed. An upstream fix to Inkling,
-sampling or M1 after the pin goes into the `NEXT.md` queue before a release
-ships it. Any MLX pack of Inkling 2 Mini is a conversion of the release, so
-build it here from the release and compare.
+files in its manifest (`config/model-source.sha256` or
+`config/draft-source.sha256`) whose blob differs between the pin and
+`main`. An upstream fix to Inkling, sampling or M1 after the pin goes
+into the `NEXT.md` queue before a release ships it. Any MLX pack of
+Inkling 2 Mini is a conversion of the release, so build it here from the
+release and compare.
 
 ## A pin bump
 
