@@ -5,10 +5,10 @@
 #     sh scripts/check.sh [BASE]
 #
 # deep-mountain's scripts/check.sh does the work: shellcheck, every tracked
-# test_*.py, the public scan, the recipe check and this repo's own
-# scripts/check-*.sh (check-patch.sh, check-rules.sh). With BASE (origin/main
-# for a branch), it also checks the branch's commit messages and the files it
-# changes against BASE.
+# test_*.py, the public scan, the old results paths, the recipe check and this
+# repo's own scripts/check-*.sh (check-patch.sh, check-rules.sh). With BASE
+# (origin/main for a branch), it also checks the branch's commit messages and
+# the files it changes against BASE.
 cd "$(git rev-parse --show-toplevel)" || exit 1
 # The checks are deep-mountain's at the commit this repo records: a submodule
 # at another commit or in a conflict would run another's, and one not checked

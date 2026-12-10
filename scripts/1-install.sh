@@ -31,20 +31,13 @@ xcrun -sdk macosx metal --version >/dev/null 2>&1 \
     xcodebuild -downloadComponent MetalToolchain"
 ok "$(sysctl -n machdep.cpu.brand_string 2>/dev/null), macOS $os, $(ram_gib) GiB unified memory, $(is_laptop && echo laptop || echo desktop), Xcode SDK $(xcrun --sdk macosx --show-sdk-version)"
 
-step "Conflicts"
-# This setup runs Homebrew's tailscaled. Tailscale documents that its own app
-# variants conflict with each other; running an app beside tailscaled is not
-# something this guide has tested.
-if [ -d /Applications/Tailscale.app ]; then
-	warn "the Tailscale app is installed. This setup runs Homebrew's tailscaled"
-	warn "instead; running both is untested. Quit the app and remove it before scripts/2-tailscale.sh."
-fi
-ok "checked"
+# The machine's own software: Homebrew's tailscale.
+sh "$SERVE/install.sh"
 
 step "Packages"
-# tailscale for the tailnet; cmake and webp from upstream mlx-serve's
-# Brewfile, to build it; Python to convert the model.
-for f in tailscale cmake webp python@3.12; do
+# cmake and webp from upstream mlx-serve's Brewfile, to build it; Python to
+# convert the model.
+for f in cmake webp python@3.12; do
 	brew list --formula "$f" >/dev/null 2>&1 || brew install "$f"
 	ok "$(brew list --versions "$f")"
 done
@@ -276,4 +269,4 @@ fi
 [ -f "$link/model.safetensors" ] && [ -f "$link/config.json" ] || die "$link does not hold the drafter's model.safetensors and config.json"
 ok "$link -> $LLM_DRAFT_DIR"
 
-printf '\nNext: apply the tailnet policy (README step 2), then\n    sudo sh scripts/2-tailscale.sh\n'
+printf '\nNext: apply the tailnet policy (README step 2), then\n    sudo sh deep-mountain/serve/tailscale.sh\n'

@@ -25,9 +25,9 @@ version=$(mlx_serve_version)
 [ "$version" = "$MLX_SERVE_BUILD" ] || die "$MLX_SERVE_BIN is '${version:-unknown}', not mlx-serve $MLX_SERVE_BUILD: run scripts/1-install.sh"
 [ -f "$LLM_MODEL_DIR/config.json" ] || die "$LLM_MODEL_ID is not converted: run scripts/1-install.sh"
 EP=$(endpoint_url) || EP=
-[ -n "$EP" ] || die "Tailscale is not up: run sudo sh scripts/2-tailscale.sh"
+[ -n "$EP" ] || die "Tailscale is not up: run sudo sh deep-mountain/serve/tailscale.sh"
 tailscale status --json | plutil -extract CertDomains.0 raw -o - - >/dev/null 2>&1 \
-	|| die "HTTPS certificates are off for this tailnet: see scripts/2-tailscale.sh"
+	|| die "HTTPS certificates are off for this tailnet: see deep-mountain/serve/tailscale.sh"
 ok "mlx-serve $version; endpoint will be $EP"
 
 step "API key"
@@ -61,7 +61,7 @@ fi
 step "Server"
 mkdir -p "$(dirname "$MLX_SERVE_PLIST")" "$(dirname "$MLX_SERVE_LOG")"
 new=$MLX_SERVE_PLIST.new.$$
-render com.llmserver.mlx-serve.plist "$new" 600 "$LLM_USER:staff"
+render "$LLM_REPO/config/com.llmserver.mlx-serve.plist" "$new" 600 "$LLM_USER:staff"
 # mlx-serve reads the key once, at start, so a new key needs a restart too.
 if [ $new_key = no ] && [ -f "$MLX_SERVE_PLIST" ] && cmp -s "$new" "$MLX_SERVE_PLIST" && job_loaded "gui/$LLM_UID/$MLX_SERVE_LABEL"; then
 	rm -f "$new"
@@ -98,7 +98,7 @@ done
 ok "ready"
 
 step "Tailnet HTTPS"
-# As the Tailscale operator (scripts/2-tailscale.sh), no sudo needed.
+# As the Tailscale operator (deep-mountain/serve/tailscale.sh), no sudo needed.
 # Serve configures each HTTPS port separately, so after LLM_HTTPS_PORT changes,
 # the old port would keep serving the endpoint, and keep it from anything else.
 tailscale serve --bg --https="$LLM_HTTPS_PORT" "$LLM_PORT" >/dev/null
@@ -125,8 +125,8 @@ if [ "$unauth" = 401 ]; then ok "without the key -> 401"; else bad "without the 
 	|| die "the endpoint is not healthy. See: $MLX_SERVE_LOG"
 
 printf '\nEndpoint: %s/v1   model: %s\nKey:      %s\n\nNext:\n' "$EP" "$LLM_MODEL_ID" "$KEY_FILE"
-if [ -f /etc/ssh/sshd_config.d/200-llm-server.conf ] || launchctl print "system/$L_PF" >/dev/null 2>&1; then
+if [ -f "$SSHD_DROPIN" ] || launchctl print "system/$L_PF" >/dev/null 2>&1; then
 	printf '    sudo sh scripts/verify.sh\n'
 else
-	printf '    sudo sh scripts/4-harden.sh\n'
+	printf '    sudo sh deep-mountain/serve/harden.sh\n'
 fi
