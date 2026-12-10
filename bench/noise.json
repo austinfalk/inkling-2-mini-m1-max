@@ -1,5 +1,5 @@
 {
-  "source": "bench.py noise over r6's control rows on deep-mountain's harness, in place of the two earlier series; follow_p10k_s alone keeps its earlier figure",
+  "source": "Series 0 and 1: bench.py noise over r6's control rows on deep-mountain's harness, in place of the two earlier series; follow_p10k_s alone keeps its earlier figure. The rest: one series per config of the 2026-12-09 decisions, each over that config's own runs (its entry's source)",
   "series": [
     {
       "key": {
@@ -130,13 +130,14 @@
         "follow_p3k_s": 0.02,
         "plain_step_ms": 0.015,
         "drafted_per_round": 0.243,
-        "plain_share": 0.237
+        "plain_share": 0.237,
+        "p30k_med": 0.001
       },
       "windows": [
         "e5i-1",
         "e5i-2"
       ],
-      "source": "bench.py noise over config inkpf's own runs, ledger rows 235, 236, 239 in window e5i-1; 241, 242 in window e5i-2",
+      "source": "bench.py noise over config inkpf's own runs, ledger rows 235, 236, 239 in window e5i-1; 241, 242 in window e5i-2; p30k_med set to 0.001, the 3-decimal floor, because the runs varied by under 0.05%, which bench.py noise rounds to 0 and leaves out",
       "confound": null
     },
     {
@@ -178,13 +179,15 @@
         "startup_s": 0.036,
         "plain_step_ms": 0.002,
         "drafted_per_round": 0.232,
-        "plain_share": 0.268
+        "plain_share": 0.268,
+        "p10k_med": 0.001,
+        "p30k_med": 0.001
       },
       "windows": [
         "e5i-1",
         "e5i-2"
       ],
-      "source": "bench.py noise over config inkdefchunk's own runs, ledger rows 234, 237, 238 in window e5i-1; 240, 243 in window e5i-2",
+      "source": "bench.py noise over config inkdefchunk's own runs, ledger rows 234, 237, 238 in window e5i-1; 240, 243 in window e5i-2; p10k_med and p30k_med set to 0.001, the 3-decimal floor, because the runs varied by under 0.05%, which bench.py noise rounds to 0 and leaves out",
       "confound": null
     },
     {
@@ -311,7 +314,8 @@
         "plain_step_ms": 0.049,
         "drafted_per_round": 0.039,
         "copy_per_round": 0.01,
-        "plain_share": 0.148
+        "plain_share": 0.148,
+        "p30k_med": 0.001
       },
       "windows": [
         "ink1",
@@ -319,7 +323,7 @@
         "si-1",
         "si-2"
       ],
-      "source": "bench.py noise over config inksb's own runs, ledger rows 227, 231 in window ink1; 233 in window ink1b; 249 in window si-1; 254 in window si-2",
+      "source": "bench.py noise over config inksb's own runs, ledger rows 227, 231 in window ink1; 233 in window ink1b; 249 in window si-1; 254 in window si-2; p30k_med set to 0.001, the 3-decimal floor, because the runs varied by under 0.05%, which bench.py noise rounds to 0 and leaves out",
       "confound": null
     },
     {
@@ -440,13 +444,15 @@
         "plain_step_ms": 0.002,
         "drafted_per_round": 0.032,
         "copy_per_round": 0.011,
-        "plain_share": 0.035
+        "plain_share": 0.035,
+        "p10k_med": 0.001,
+        "p30k_med": 0.001
       },
       "windows": [
         "si-1",
         "si-2"
       ],
-      "source": "bench.py noise over config inksharedne's own runs, ledger rows 245, 247, 251 in window si-1; 252, 256 in window si-2",
+      "source": "bench.py noise over config inksharedne's own runs, ledger rows 245, 247, 251 in window si-1; 252, 256 in window si-2; p10k_med and p30k_med set to 0.001, the 3-decimal floor, because the runs varied by under 0.05%, which bench.py noise rounds to 0 and leaves out",
       "confound": null
     }
   ]

@@ -51,7 +51,7 @@ setup's noise. The bench judges nothing on noise from fewer than 2 windows.
 | Pack | The plain MLX pack converted from the release at `c9d02830`, with no uncensoring. The routed experts keep the release's NVFP4 and MXFP8 bytes, and the rest is 8-bit | `recipe.json` `weights`, `config/model-source.sha256`, `config/model-pack.sha256` |
 | Drafter | Inco's [DFlash 2](https://huggingface.co/incoai/Inkling-2-Mini-DFlash2) at `4f9088ea` | `config/draft-source.sha256` |
 | Launch | `--ctx-size 262144`, an 8-bit KV cache, a 16 GB prefix cache, 4,096-token prefill chunks, `--warmup-full`, and raised MLX command-buffer limits | `recipe.json` `launch` |
-| Noise and evidence | The plain pack has no noise series yet: `noise.json` holds r6's, measured on the uncensored pack. Its evidence is windows ink1, ink1b, ink2 and si-1, with the gates in ink2 | `bench/noise.json`, `recipe.json` `evidence`, [`docs/findings.md`](docs/findings.md) |
+| Noise and evidence | The plain pack's noise is `ink8`'s series in `noise.json`: five runs over four windows, 2026-12-09 and 10. Series 0 and 1 hold r6's, measured on the uncensored pack. Its evidence is windows ink1, ink1b, ink2 and si-1, with the gates in ink2 | `bench/noise.json`, `recipe.json` `evidence`, [`docs/findings.md`](docs/findings.md) |
 
 Two choices wait on a measured decision:
 
