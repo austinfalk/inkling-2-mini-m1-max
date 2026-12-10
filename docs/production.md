@@ -1,6 +1,6 @@
 # Production
 
-What the server runs now, and how it measures. Each release rewrites this
+What Inkling's release runs now, and how it measures. Each release rewrites this
 page. The evidence is in [findings](findings.md).
 
 ## Release
@@ -19,7 +19,8 @@ memory. What each release changed is in [CHANGELOG.md](../CHANGELOG.md).
 
 ## Pins
 
-`scripts/pins.sh` holds every pin. `1-install.sh` checks each download
+`scripts/pins.sh` holds every pin. `deep-mountain/bench/build.sh` checks
+the engine's against `recipe.json`, `1-install.sh` checks each download
 against it, and [checking the sources](improving.md#checking-the-sources)
 compares each source with its pin.
 
@@ -38,17 +39,17 @@ compares each source with its pin.
 
 ## Flags
 
-`config/com.llmserver.mlx-serve.plist` starts mlx-serve with these
-([Settings](findings.md#settings) holds the evidence):
+`recipe.json`'s `launch` holds Inkling's flags, the ones its release was
+measured with ([Settings](findings.md#settings) holds the evidence).
+deep-mountain's `serve/` runs them in the shared server, adds the flags it
+owns (the model folder, host, port, key and log), and settles in its
+`serve.json` the flags the served recipes disagree on
+([The server](../deep-mountain/serve/README.md#the-server)).
 
-- `--model` the pack, and `--host 127.0.0.1` and `--port` for `tailscale serve`.
-- `--api-key-env MLX_SERVE_API_KEY`, so the key stays off the command line.
-- `--api-key-strict`, so `tailscale serve`, a loopback client, needs the key.
 - `--ctx-size 262144`, a fixed window that clients can configure.
 - `--prefix-cache-mem 16GB`, enough for two long conversations and a 242K one.
 - `--prefill-chunk 4096`, as fast as 8192 without running out of GPU memory.
 - `--kv-quant 8`, 0.001 KLD where 4-bit costs 0.02.
-- `--log-file off`, because launchd writes the log.
 - `--warmup-full`, which times the drafter's rounds before ready.
 - `MLX_MAX_MB_PER_BUFFER=1000000` and `MLX_MAX_OPS_PER_BUFFER=100`, fewer
   Metal command buffers a step ([Command buffers](findings.md#command-buffers)).
