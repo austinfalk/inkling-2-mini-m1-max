@@ -17,6 +17,9 @@ A request at effort `none` that declares no tools now answers without
 reasoning (upstream's #1400), so such turns start sooner and hold less
 memory. What each release changed is in [CHANGELOG.md](../CHANGELOG.md).
 
+`recipe.json` is ahead of r6: it serves the plain 8-bit pack, not r6's
+uncensored one, and no release ships it yet.
+
 ## Pins
 
 `scripts/pins.sh` holds every pin. `deep-mountain/bench/build.sh` checks

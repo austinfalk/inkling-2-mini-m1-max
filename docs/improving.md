@@ -100,10 +100,10 @@ A new revision of a Hugging Face repo counts only if a file that
 `1-install.sh` downloads changed. The repo's `its files` line counts the
 files in its manifest (`config/model-source.sha256` or
 `config/draft-source.sha256`) whose blob differs between the pin and
-`main`. An upstream fix to Inkling,
-sampling or M1 after the pin goes into the `NEXT.md` queue before a release
-ships it. Any MLX pack of Inkling 2 Mini is a conversion of the release, so
-build it here from the release and compare.
+`main`. An upstream fix to Inkling, sampling or M1 after the pin goes
+into the `NEXT.md` queue before a release ships it. Any MLX pack of
+Inkling 2 Mini is a conversion of the release, so build it here from the
+release and compare.
 
 ## A pin bump
 

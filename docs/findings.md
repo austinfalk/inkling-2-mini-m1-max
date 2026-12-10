@@ -710,7 +710,7 @@ harness this repo and the sibling qwen4-35b-a3b-m1-max repo share, so both
 models' packs are scored by the same phrase rule and judged under the same
 frozen policy. Change them in deep-mountain. The original
 here is the stock 8-bit pack, without the uncensoring. Neither script has
-run on Inkling yet. The sibling repo's `docs/uncensored.md` explains the
+run on Inkling yet. The sibling repo's `docs/refusals.md` explains the
 sets, the rule, the answers read by hand and the judge.
 
 Run each pack with a server up on port 8001 under the model name `inkling`,
