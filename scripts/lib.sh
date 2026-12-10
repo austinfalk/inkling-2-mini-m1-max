@@ -24,14 +24,12 @@ SERVE=$LLM_REPO/deep-mountain/serve
 # upstream's, in its tests/.
 MLX_SERVE_HOME=$LLM_HOME/.mlx-serve/builds
 MLX_SERVE_SRC=$MLX_SERVE_HOME/src
-# The release and the uncensoring adapter as downloaded, and the pack
-# 1-install.sh converts and merges from them.
+# The release as downloaded, and the plain 8-bit pack 1-install.sh converts
+# from it.
 LLM_SOURCE_DIR=$LLM_HOME/.mlx-serve/models/$LLM_SOURCE_REPO
-LLM_ADAPTER_DIR=$LLM_HOME/.mlx-serve/models/$LLM_ADAPTER_REPO
-LLM_MODEL_ID=Inkling-2-Mini-Uncensored-8bit
+LLM_MODEL_ID=Inkling-2-Mini-8bit
 LLM_MODEL_DIR=$LLM_HOME/.mlx-serve/models/local/$LLM_MODEL_ID
 # The DFlash 2 draft model, as released; the pack links to it.
 LLM_DRAFT_DIR=$LLM_HOME/.mlx-serve/models/$LLM_DRAFT_REPO
-# What the pack was converted and merged from and with: a change converts it
-# again.
-LLM_MODEL_PIN=$LLM_SOURCE_REVISION-$LLM_ADAPTER_REVISION-$MLX_SERVE_COMMIT-$(shasum -a 256 "$LLM_REPO/scripts/merge-uncensoring.py" 2>/dev/null | cut -c1-8)
+# What the pack was converted from and with: a change converts it again.
+LLM_MODEL_PIN=$LLM_SOURCE_REVISION-$MLX_SERVE_COMMIT

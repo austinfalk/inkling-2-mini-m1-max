@@ -39,7 +39,9 @@ deep-mountain's harness 0015267: ledger rows 220-222 in window base6a and
 223-225 in base6b, both on 2026-12-08. The series holds for rows of the
 pack `Inkling-2-Mini-Uncensored-8bit`, release 26.12.2, panel `inkling-1`
 at its efforts, and a harness that descends from 0015267, where the rows
-were measured. The key also names 815e8a8 and 98d760b because the pointer
+were measured. The recipe now serves the plain pack `Inkling-2-Mini-8bit`,
+which this series does not hold, so its rows get no verdict until a series
+of its own lands. The key also names 815e8a8 and 98d760b because the pointer
 did and does, though `descends()` would admit them in any case. Its key leaves out the
 build, so a candidate build of 26.12.2 reads r6's figures unmeasured. It
 also leaves out the launch and the environment, which a key may name from

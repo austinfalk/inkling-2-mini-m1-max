@@ -32,10 +32,9 @@ compares each source with its pin.
 | Zig | 0.17.0 | `ZIG_SHA256` | the version upstream's `fetch-zig.sh` names |
 | libllama | b12774 | `LLAMA_DYLIB_SHA256` | the tag upstream's `fetch-llama.sh` names |
 | The release | `thinkingmachines/Inkling-2-Mini` at `c9d02830` | `config/model-source.sha256` | the Hugging Face repo |
-| The adapter | `AtomicChat/Inkling-2-Mini-Uncensored-GGUF` at `c311009c` | `config/adapter-source.sha256` | the LoRA file's checksum, since a README edit moves the revision |
 | The drafter | `incoai/Inkling-2-Mini-DFlash2` at `4f9088ea` | `config/draft-source.sha256` | the Hugging Face repo, and other Inco drafters for Inkling |
 | The converter's packages | `config/convert-requirements.txt` | pip | upstream's converter at the tag |
-| The pack | 8-bit, AtomicChat's uncensoring merged | `config/model-pack.sha256` | |
+| The pack | 8-bit, plain: the converter's output as it is. r6 served it with AtomicChat's uncensoring merged, now dropped; Spellbreaker's pack is the pending alternative | `config/model-pack.sha256` | |
 
 ## Flags
 
