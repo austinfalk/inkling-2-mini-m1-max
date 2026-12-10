@@ -41,7 +41,8 @@ pack `Inkling-2-Mini-Uncensored-8bit`, release 26.12.2, panel `inkling-1`
 at its efforts, and a harness that descends from 0015267, where the rows
 were measured. The recipe now serves the plain pack `Inkling-2-Mini-8bit`,
 which this series does not hold. Its rows at the recipe's launch, build and
-environment read `ink8`'s series instead (see the last section). The key also names 815e8a8 and 98d760b because the pointer
+environment read `ink8`'s series instead (see the last section). r6's key
+also names 815e8a8 and 98d760b because the pointer
 did and does, though `descends()` would admit them in any case. Its key leaves out the
 build, so a candidate build of 26.12.2 reads r6's figures unmeasured. It
 also leaves out the launch and the environment, which a key may name from
@@ -206,20 +207,24 @@ a note:
   Series 0 or 1 holds each of them, so `compare` reads `NOISE OUT OF SERIES`
   for that arm's rows and does not judge the metric. No arm borrows another
   arm's figure.
-- Six figures come from one run. Row 227, `inksb`'s first load of the pack
-  from disk, gives its `startup_s` (45.4%: 32.5 s against 14.3 s), its
-  `plain_step_ms` (4.9%: 16.8 ms against 18.7-18.9) and most of its
-  `plain_share` (14.8%: 0.698 against 0.48-0.55). `inksb`'s
+- One run moves some figures a lot. The largest: row 227, `inksb`'s first
+  load of the pack from disk, gives its `startup_s` (45.4%: 32.5 s against
+  14.3 s), its `plain_step_ms` (4.9%: 16.8 ms against 18.7-18.9) and most
+  of its `plain_share` (14.8%: 0.698 against 0.48-0.55). `inksb`'s
   `follow_p10k_s` (25.9%) is row 254's 0.53 s against 0.32 s, and
-  `inksharedne`'s (10.6%) is row 256's 0.40 s. `inkdefchunk`'s
-  `startup_s` (3.6%) is row 243's 13.3 s against 12.3 s. Each widens its
-  arm's loss bar on that metric.
+  `inksharedne`'s (10.6%) is row 256's 0.40 s. Without row 249 (40.0
+  against 36.4-37.0) `inksb`'s `depth_1` would read 0.7%, not 4.0%; without
+  row 233, its `thinkdef_med` 1.5%, not 4.6%; without row 256,
+  `inksharedne`'s `think_med` 2.7%, not 6.0%. `inkdefchunk`'s and
+  `inksharedne`'s `startup_s` (3.6%, 3.4%) are one 13.3 s run each (rows
+  243 and 252) against 12.3 s. Each widens its arm's loss bar on that metric.
 - `drafted_per_round` and `plain_share` are 23-27% on the prefill-only
   arms, which decode few tokens. No decision reads them there.
 - Rows 228 (`ink8`) and 229 (`inksb`) lie inside these keys but stay out of
   the figures: a reviewer's disk reads ran during them. Their arms carry no
   void flag, so `compare` by config name takes them in; compare those arms
-  by row number.
+  by row number. A by-name compare also takes in rows a later window adds
+  inside a key, such as `inkshared`'s runs in window pe-1.
 - No row carries a flag that voids it. `ink8`'s rows 232 and 246 carry
   `ODD:thinkdef`, which voids nothing. Row 249 (`inksb`) read 12.5 MB/s of
   disk while its requests ran, against 3.0-7.7 MB/s for the other
