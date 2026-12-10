@@ -850,6 +850,34 @@ bytes, its floor and where the rest of the step goes.
   2026-11-26, raw data not kept). The round costs are timed once, on a
   1,280-token prompt, and used at every depth.
 
+- **The GPU waits for each forward's first four visits.** A forward hands
+  its residual to the GPU every 4 of its 48 visits (`pipeline_layers` in
+  `plugin.zig`), so the GPU starts only once the first four are built and
+  encoded. The CPU builds a forward in about 8.4 ms, 0.17 ms a visit
+  (`vbuild` on plain steps, drafter probe, 2026-12-02,
+  `~/.deep-mountain/bench/inkling/decode/drafter/results/`), so the first
+  four take about 0.7 ms. The GPU idles 0.6-0.7 ms between steps, so the first segment
+  is most of that idle (inferred).
+  `patches/inkling2-pipeline-ramp.patch` hands off after visits 0 and 2,
+  then every 4 (segments of 1, 2, 4, 4, ...). Expected: 0.3-0.5 ms off the
+  start of every forward, plain steps and rounds alike, less about 0.09 ms
+  for two more buffer boundaries (inferred). The output bits do not change.
+- **The drafter adds 6.4-9.9 ms to a round** of the same rows, from 1 to 7
+  drafts. That is a drafted round minus a copied one, r5 with the drafter
+  probe, one boot an arm (`summary-paused-20261202.txt` in the same folder).
+  About 5 ms of it runs on the GPU after the drafter's graph is encoded.
+  Before that the CPU builds the graph for 0.4-0.65 ms and encodes it for
+  1.3-3.8 ms, and the GPU starts only after the first 100 operations.
+  `patches/inkling2-draft-handoff.patch` hands the drafter's first layer
+  to the GPU while its other four layers, the head and the pick are built.
+  Expected: 0.3-0.5 ms a drafted round (inferred). The bits do not change.
+  Neither patch is in `recipe.json`. Each applies to r6 (26.12.2 with its
+  two patches) and to r6's patches rebased onto upstream `main` at
+  `7d20315d`, where both were built. The ramp's three unit tests
+  (`zig build test-llm -Dtest-filter="inkling2 pipeline"`) pass, and hold
+  its cadence equal to `Run.cadence`'s when the first segment is four
+  visits wide. Neither is measured yet.
+
 [Production](production.md#open-levers) ranks the levers these point to.
 
 ## Long context: not adopted
@@ -941,6 +969,8 @@ an after-restart check pass with measured memory headroom.
 | `prep` reading joined projections in place | Inside the controls | 2026-11-25, raw data not kept | A trace shows `prep` on the critical path |
 | Splash 1.7.3-m1.1 | Reasoned at 51.1 tok/s against 57.5-58.1, decoded 48.7 greedy and 44.9 sampled against 52.2-52.3 and 50.5-50.9. Faster on prompts, follow-ups, four at once and depth. Its decode gains were said to need 4-bit or NVFP4 experts; this pack's experts are the release's NVFP4 in 20 of 24 layers and MXFP8 in 4 (an earlier version of this row called them 8-bit), so why it did not gain here was not traced. Splash 1.7.3-m1 on 2026-11-25 decoded 45.0 short (raw data not kept). Splash's reasoning ran at `high` (`--default-reasoning-effort high` in the window's wrapper, `~/.deep-mountain/bench/inkling/PLAN.md` 2026-11-29) and mlx-serve's at 0; `high` cost mlx-serve 1.7% in effdef1, inside noise, so the gap stands (inferred) | splash11b, ledger B rows 21-23 | A release gains on NVFP4 or MXFP8 experts on an M1 |
 | megakernel-zoo's engine | Not run: kernels of 576 threads a group, over the 512 this GPU allows | 2026-11-25 | A port to groups of at most 512 threads |
+| RedHatAI's DFlash 2 speculator (`c7850bd1`) in place of incoai's | Drafted 0.00-0.28 a round with its config translated, and 0.00-0.21 drafting from the anchor's row, so serving it needs a port of speculators' DFlash 2 forward (screens dscreen1 and dscreen2, 2026-12-09, stopped in warm-up). Not ported: on the five benchmarks both cards report, its acceptance length trails incoai's on each, 3.26-4.85 against 3.90-4.97, though it proposes 8 drafts to incoai's 7 (sourced: the two model cards; vLLM on an H100 against SGLang on an H200). Its 3 layers read 0.77 GB against incoai's 0.99 GB, about 0.6 ms less a round (inferred) | `~/.deep-mountain/bench/PLAN-2026-12-09.md` (ds) | A drafter publishes higher acceptance than incoai's on the same benchmarks |
+| The drafter's head cut to the first N token ids | Not run: ids are not in frequency order. The first 32,768 ids hold about 48% of the panel's generated tokens and the first 131,072 about 56% (ink8's saved answers, 268,975 tokens). A head cut by frequency would need a corpus wider than the panel, which holds 6,966 distinct ids | 2026-12-10 | A frequency-ranked id table from a broad corpus |
 | LoopCD (`--loopcd`) | Not run: it changes the output distribution | | Never |
 
 ## Not measured

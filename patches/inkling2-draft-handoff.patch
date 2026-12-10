@@ -1,0 +1,17 @@
+DFlash 2's drafter hands its first layer to the GPU while its other layers,
+the head and the pick are built. The output bits do not change. Applies
+where inkling2-pipeline-ramp.patch does, with or without it. recipe.json
+does not list it: production does not build it.
+
+diff -ruN a/src/plugins/inkling2/dflash2.zig b/src/plugins/inkling2/dflash2.zig
+--- a/src/plugins/inkling2/dflash2.zig
++++ b/src/plugins/inkling2/dflash2.zig
+@@ -465,6 +465,8 @@
+             } else try lg.mul(try lg.silu(try project(&lg, &L.gate, prep2.out)), try project(&lg, &L.up, prep2.out));
+             const mlp = try project(&lg, &L.down, act);
+             h = try g.keep(try d.finishAdd(&lg, &L.mlp, mlp, prep2.kernel, mid));
++            // The first layer starts on the GPU while the later layers, the head and the pick are built.
++            if (i == 0 and d.layers.len > 1) try ops.asyncMany(&.{h});
+         }
+         for (ring[0..count], held[0..count]) |cc, n| cc.rows = n;
+         return g.rmsNorm(h, d.norm, cfg.eps);

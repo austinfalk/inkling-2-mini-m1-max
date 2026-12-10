@@ -240,12 +240,18 @@ matches r0's 18.6-18.8), a one-row trunk kernel and fewer command buffers
 ([Tried and rejected](findings.md#tried-and-rejected),
 [Command buffers](findings.md#command-buffers)).
 
-1. **The attention read's per-key work.** `qkv` costs 1.60 ms a step at 5.7
+1. **The GPU's wait for each forward's first segment.** The GPU idles
+   0.6-0.7 ms between steps, most of it while the CPU builds a forward's
+   first four visits. `patches/inkling2-pipeline-ramp.patch` hands off
+   after visits 0 and 2, then every 4. Estimate: 0.3-0.5 ms a forward,
+   about 2% faster decode, with the same output bits
+   ([How close to the limit](findings.md#how-close-to-the-limit)).
+2. **The attention read's per-key work.** `qkv` costs 1.60 ms a step at 5.7
    times its bytes. Three byte-identical rewrites of it and of `norm` did not
    help ([Tried and rejected](findings.md#tried-and-rejected)): it is bound
    by issuing its per-key dequantize and multiply. What is left changes the
    output: 4-bit KV codes or more keys a split.
-2. **Why the lanes read decoded faster.** The first r6 build decoded 2.6%
+3. **Why the lanes read decoded faster.** The first r6 build decoded 2.6%
    faster than r5 at `minimal` and 13.1% faster after 36K (window ri26122).
    r6, with namp's read for every verify, and #83's build, with the lanes
    read at 6-8 rows, both decode as r5 (window rg26122). The first build
@@ -254,7 +260,7 @@ matches r0's 18.6-18.8), a one-row trunk kernel and fewer command buffers
    rounds in 22% (r6 45%, r5 38%) (`rows_hist` in the server logs, three
    runs an arm, across two windows). The cause is not traced. Estimate: up
    to 2.6% faster decode, without that build's edits loss.
-3. **The ninth verified row.** A copy round's cost jumps about 10 ms
+4. **The ninth verified row.** A copy round's cost jumps about 10 ms
    from 8 rows to 9, on r6 (13 starts) and on r5 (29). About 4.9 ms of
    r5's (26.11.4's MLX) is `affine_qmv_mma` switching to 16 row slots,
    which is arithmetic, and cutting it changes the sums. The rest is in
@@ -262,21 +268,26 @@ matches r0's 18.6-18.8), a one-row trunk kernel and fewer command buffers
    7% faster at 0.90 acceptance and 17% at 0.95 (inferred from
    `rounds.chooseRows` on r5's costs). Estimate for the mlx-serve part:
    3-6% faster edits.
-4. **The drafter's round cost.** A pruned-vocabulary head for DFlash 2's
-   block rows, and no greedy sync in `adoptDrafted` (`plugin.zig`).
-   Estimate: 2-4% faster reasoning.
-5. **A confidence cut on sampled blocks.** `draftsToVerify` (`plugin.zig`)
+5. **The drafter's round cost.** 6.4-9.9 ms a drafted round.
+   `patches/inkling2-draft-handoff.patch` starts the drafter's first layer
+   while the rest of its graph is built: 0.3-0.5 ms a round, the same
+   output bits. Then no greedy sync in `adoptDrafted` (`plugin.zig`), and a
+   pruned head ranked by token frequency, which needs a corpus wider than
+   the panel (a cut to the first ids does not work:
+   [Tried and rejected](findings.md#tried-and-rejected)). Estimate: 2-4%
+   faster reasoning.
+6. **A confidence cut on sampled blocks.** `draftsToVerify` (`plugin.zig`)
    verifies the full width when no calibration exists. Estimate: 2-4% faster
    sampled decode. It needs a proof that the output distribution stays exact.
-6. **Decode at depth.** Precompute per key in the arithmetic-bound KV read,
+7. **Decode at depth.** Precompute per key in the arithmetic-bound KV read,
    and time the round costs at more than one depth. Estimate: 5-12% deep, at
    high cost.
-7. **Upstream since the pin.** `main` after 26.12.2 fixes the sampled
+8. **Upstream since the pin.** `main` after 26.12.2 fixes the sampled
    DFlash 2 tree kernels (#1503), which an M1 runs when a round batches
    several conversations, and stops a tree walk at an end token (#1500).
    Both change the output, so they come with the next release.
-8. **megakernel-zoo's engine**, ported to groups of at most 512 threads.
-9. **A 6-bit head.** It reads 0.13 GB less a step but changes the output.
+9. **megakernel-zoo's engine**, ported to groups of at most 512 threads.
+10. **A 6-bit head.** It reads 0.13 GB less a step but changes the output.
 
 ## Known issues
 

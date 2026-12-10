@@ -1,0 +1,81 @@
+Inkling 2's forward hands its first segment to the GPU after one visit, then
+after segments of 2 and 4 visits, instead of after the first four: the GPU
+starts sooner while the CPU builds the rest. The output bits do not change.
+Applies to mlx-serve v26.12.2 (c05df81c) after inkling2-m1.patch and
+inkling2-m1-speed.patch, and to upstream main 7d20315d after those two
+rebased. recipe.json does not list it: production does not build it.
+
+diff -ruN a/src/plugins/inkling2/plugin.zig b/src/plugins/inkling2/plugin.zig
+--- a/src/plugins/inkling2/plugin.zig
++++ b/src/plugins/inkling2/plugin.zig
+@@ -425,7 +425,9 @@
+                     }
+                 }
+             }
+-            try run.cadence(v, cfg.cacheEntries(), h);
++            if (run.eval_every == 0 and run.pipeline_every > 0) {
++                if (pipelineEnds(pipeline_first, run.pipeline_every, v, cfg.cacheEntries())) try ops.asyncMany(&.{h});
++            } else try run.cadence(v, cfg.cacheEntries(), h);
+         }
+         const stepped: ?ops.Array = try kernels.finalStream(g, &w.body, h, blocks, w.final_norm);
+         var final = stepped orelse try g.astype(try g.rmsNorm(try layers.finalInput(g, &w.body, h, blocks), w.final_norm, cfg.rms_norm_eps), ops.dtype(h));
+@@ -671,6 +673,23 @@
+ 
+ /// A round's forward goes to the GPU every this many visits while the rest of its graph is built.
+ const pipeline_layers: u32 = 4;
++/// The visits of a forward's first segment. The GPU starts once that segment is built and encoded, and the
++/// segments after it double up to `pipeline_layers`, each built while the GPU runs the one before.
++const pipeline_first: u32 = 1;
++
++/// Whether visit `v` of `n` ends a segment of a forward pipelined every `every` visits: segments of `first`,
++/// `2 * first`, ... visits up to `every`, then `every` each. The last visit never does: the forward's own
++/// evaluation ends it. With `first` at `every` it is the cadence `Run.cadence` keeps.
++pub fn pipelineEnds(first: u32, every: u32, v: usize, n: usize) bool {
++    if (every == 0 or v + 1 >= n) return false;
++    var size: usize = @max(1, @min(first, every));
++    var end: usize = size;
++    while (end < v + 1) {
++        size = @min(2 * size, every);
++        end += size;
++    }
++    return end == v + 1;
++}
+ 
+ fn stopIds(f: *const abi.Forward) []const u32 {
+     return if (f.size >= @offsetOf(abi.Forward, "stop_ids") + @sizeOf(abi.Span(u32))) f.stop_ids.slice() else &.{};
+diff -ruN a/src/plugins/inkling2/proof_test.zig b/src/plugins/inkling2/proof_test.zig
+--- a/src/plugins/inkling2/proof_test.zig	2026-12-10 10:07:37
++++ b/src/plugins/inkling2/proof_test.zig	2026-12-10 10:07:37
+@@ -6232,3 +6232,32 @@
+         try expectClose(try g.astype(got_act, .float32), try g.astype(ref_act, .float32), 2e-2, "nvfp4_prefill fused swiglu");
+     }
+ }
++
++test "inkling2 pipeline: a first segment as wide as the cadence keeps Run.cadence's handoffs" {
++    for (1..9) |every| for (1..65) |n| for (0..n) |v| {
++        const old = (v + 1) % every == 0 and v + 1 < n;
++        try testing.expectEqual(old, plugin.pipelineEnds(@intCast(every), @intCast(every), v, n));
++    };
++}
++
++test "inkling2 pipeline: a one-visit first segment hands off after visits 0 and 2, then every 4" {
++    var ends: [48]usize = undefined;
++    var count: usize = 0;
++    for (0..48) |v| if (plugin.pipelineEnds(1, 4, v, 48)) {
++        ends[count] = v;
++        count += 1;
++    };
++    try testing.expectEqualSlices(usize, &.{ 0, 2, 6, 10, 14, 18, 22, 26, 30, 34, 38, 42, 46 }, ends[0..count]);
++}
++
++test "inkling2 pipeline: no segment is wider than the cadence and the last visit never hands off" {
++    for (1..9) |every| for (0..10) |first| for (1..65) |n| {
++        var last: usize = 0;
++        for (0..n) |v| if (plugin.pipelineEnds(@intCast(first), @intCast(every), v, n)) {
++            try testing.expect(v + 1 - last <= every);
++            try testing.expect(v + 1 < n);
++            last = v + 1;
++        };
++        try testing.expect(n - last <= every);
++    };
++}
