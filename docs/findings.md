@@ -860,8 +860,12 @@ bytes, its floor and where the rest of the step goes.
   is most of that idle (inferred).
   `patches/inkling2-pipeline-ramp.patch` hands off after visits 0 and 2,
   then every 4 (segments of 1, 2, 4, 4, ...). Expected: 0.3-0.5 ms off the
-  start of every forward, plain steps and rounds alike, less about 0.09 ms
-  for two more buffer boundaries (inferred). The output bits do not change.
+  start of a plain step and of a greedy round, which wait for the GPU
+  before building the forward, less about 0.09 ms for two more buffer
+  boundaries (inferred). Sampled rounds and rounds of several
+  conversations build their verify while the GPU still runs the drafter,
+  so they pay the 0.09 ms and gain about nothing. The output bits do not
+  change.
 - **The drafter adds 6.4-9.9 ms to a round** of the same rows, from 1 to 7
   drafts. That is a drafted round minus a copied one, r5 with the drafter
   probe, one boot an arm (`summary-paused-20261202.txt` in the same folder).
@@ -870,13 +874,18 @@ bytes, its floor and where the rest of the step goes.
   1.3-3.8 ms, and the GPU starts only after the first 100 operations.
   `patches/inkling2-draft-handoff.patch` hands the drafter's first layer
   to the GPU while its other four layers, the head and the pick are built.
-  Expected: 0.3-0.5 ms a drafted round (inferred). The bits do not change.
+  It hands off after the layer's graph scope frees its handles: inside the
+  scope, MLX copied a ring instead of writing it in place (the
+  `dflash2` ring test failed).
+  Expected: 0.3-0.5 ms a drafted round, less about 0.04 ms for one more
+  buffer boundary (inferred). The bits do not change.
   Neither patch is in `recipe.json`. Each applies to r6 (26.12.2 with its
   two patches) and to r6's patches rebased onto upstream `main` at
-  `7d20315d`, where both were built. The ramp's three unit tests
+  `7d20315d`, where the ramp was built. The ramp's three unit tests
   (`zig build test-llm -Dtest-filter="inkling2 pipeline"`) pass, and hold
   its cadence equal to `Run.cadence`'s when the first segment is four
-  visits wide. Neither is measured yet.
+  visits wide; the `dflash2` tests pass with both patches. Neither is
+  measured yet.
 
 [Production](production.md#open-levers) ranks the levers these point to.
 

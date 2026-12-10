@@ -243,8 +243,9 @@ matches r0's 18.6-18.8), a one-row trunk kernel and fewer command buffers
 1. **The GPU's wait for each forward's first segment.** The GPU idles
    0.6-0.7 ms between steps, most of it while the CPU builds a forward's
    first four visits. `patches/inkling2-pipeline-ramp.patch` hands off
-   after visits 0 and 2, then every 4. Estimate: 0.3-0.5 ms a forward,
-   about 2% faster decode, with the same output bits
+   after visits 0 and 2, then every 4. Estimate: 0.2-0.4 ms a plain step
+   or greedy round net of two more buffer boundaries, 1-2% faster greedy
+   decode, nothing on sampled rounds, with the same output bits
    ([How close to the limit](findings.md#how-close-to-the-limit)).
 2. **The attention read's per-key work.** `qkv` costs 1.60 ms a step at 5.7
    times its bytes. Three byte-identical rewrites of it and of `norm` did not
@@ -270,7 +271,7 @@ matches r0's 18.6-18.8), a one-row trunk kernel and fewer command buffers
    3-6% faster edits.
 5. **The drafter's round cost.** 6.4-9.9 ms a drafted round.
    `patches/inkling2-draft-handoff.patch` starts the drafter's first layer
-   while the rest of its graph is built: 0.3-0.5 ms a round, the same
+   while the rest of its graph is built: 0.25-0.45 ms a round, the same
    output bits. Then no greedy sync in `adoptDrafted` (`plugin.zig`), and a
    pruned head ranked by token frequency, which needs a corpus wider than
    the panel (a cut to the first ids does not work:

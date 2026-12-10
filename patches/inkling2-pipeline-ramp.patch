@@ -29,7 +29,7 @@ diff -ruN a/src/plugins/inkling2/plugin.zig b/src/plugins/inkling2/plugin.zig
 +
 +/// Whether visit `v` of `n` ends a segment of a forward pipelined every `every` visits: segments of `first`,
 +/// `2 * first`, ... visits up to `every`, then `every` each. The last visit never does: the forward's own
-+/// evaluation ends it. With `first` at `every` it is the cadence `Run.cadence` keeps.
++/// evaluation ends it. A `first` of 0 counts as 1; with `first` at `every` it is the cadence `Run.cadence` keeps.
 +pub fn pipelineEnds(first: u32, every: u32, v: usize, n: usize) bool {
 +    if (every == 0 or v + 1 >= n) return false;
 +    var size: usize = @max(1, @min(first, every));
