@@ -12,14 +12,17 @@ is the process's own: what MLX resolved from the environment or its device
 default before the first change.
 
 The GPU thread sets a model's pair, even when it already holds, at its load,
-at each request's admission and before each chunk of a long prefill after a
-boundary, since another model's forwards may have moved it (inkling2 sets its
-own split around one-row forwards). At a decode tick over one model's slots,
-a vision encode, an embedding or a warm-up sweep, it sets the model's pair
-unless that pair holds, so inkling2's split lasts across its own ticks. An
-unload, which puts back inkling2's split, makes the next one set it. When an
-activation (load, admission, chunk) sets a pair other than the last logged,
-one line is logged:
+at each request's admission, before each chunk of a long prefill after a
+boundary and at the start of a media job, since another model's forwards may
+have moved it (inkling2 sets its own split around one-row forwards). At a
+decode tick over one model's slots, a vision encode, an embedding, a warm-up
+sweep, or a media job's return from the chat it serves between its steps, it
+sets the model's pair unless that pair holds, so inkling2's split lasts
+across its own ticks. Another model's unload, which puts back inkling2's
+split, sets the pair that held again at once: an eviction in the middle of a
+load (makeRoomInRam) leaves the loading model's pair for its plugin load and
+warm-up. When an activation (load, admission, chunk, media job) sets a pair
+other than the last logged, one line is logged:
   [buffer-limits] <model id>: max_ops_per_buffer=<n> (setting|default) max_mb_per_buffer=<n> (setting|default)
 
 Limitation: the limits stay one process-wide setting. A decode tick over
@@ -114,6 +117,45 @@ index 7cf6b69..a87c3cf 100644
      for (export_batch[0..export_n]) |req| peer_transfer.runCacheExportRequest(sch, req);
      for (import_batch[0..import_n]) |req| peer_transfer.runCacheImportRequest(sch, req);
      return cleanup_n + vision_n + embed_n + export_n + import_n > 0;
+diff --git a/src/engines/mlx/runtime/media_runner.zig b/src/engines/mlx/runtime/media_runner.zig
+index 5f7c991..82d5632 100644
+--- a/src/engines/mlx/runtime/media_runner.zig
++++ b/src/engines/mlx/runtime/media_runner.zig
+@@ -30,6 +30,8 @@ const GenYield = struct {
+     sch: *Scheduler,
+     step_sw: io_util.Stopwatch,
+     engaged: bool = false,
++    /// The media model, whose command-buffer limits its MLX work runs under again after chat's (`buffer_limits.zig`).
++    model: ?*const model_registry_mod.LoadedModel = null,
+ 
+     fn pass(gy: *GenYield) ChatPassResult {
+         const r = chatPass(gy.sch, .yield);
+@@ -50,6 +52,7 @@ const GenYield = struct {
+         const budget = decodeShareBudgetNs(gy.step_sw.read(), GEN_CHAT_SHARE);
+         const sw = io_util.Stopwatch.init(gy.sch.io);
+         while (sw.read() < budget and gy.pass() == .ran) {}
++        gy.sch.buffer_limits.work(gy.model);
+         gy.step_sw.reset();
+     }
+ 
+@@ -66,6 +69,7 @@ const GenYield = struct {
+             const deadline = (std.Io.Timeout{ .duration = .{ .raw = .fromMilliseconds(50), .clock = .awake } }).toDeadline(sch.io);
+             sch.queue_cond.waitTimeout(sch.io, &sch.queue_mu, deadline) catch {};
+         }
++        sch.buffer_limits.work(gy.model);
+         gy.step_sw.reset();
+     }
+ 
+@@ -90,7 +94,8 @@ pub fn genYieldEnabled(cuda: bool) bool {
+ pub fn runGenRequests(sch: *Scheduler, reqs: []*GenRequest) void {
+     const req = reqs[0];
+     req.model.gen_busy = true;
+-    var gy = GenYield{ .sch = sch, .step_sw = io_util.Stopwatch.init(sch.io) };
++    sch.buffer_limits.activate(req.model, req.model.config);
++    var gy = GenYield{ .sch = sch, .step_sw = io_util.Stopwatch.init(sch.io), .model = req.model };
+     const hook = gen_sse.Yield{ .ctx = &gy, .step = GenYield.step, .serve_until = GenYield.serveUntil, .wake = GenYield.wake };
+     if (scheduler_mod.gen_yield_enabled) media_progress.genYield().* = &hook;
+     // The whole estimated peak, though live memory already holds part of it: the side that
 diff --git a/src/engines/mlx/step.zig b/src/engines/mlx/step.zig
 index 774b0c8..bb116d0 100644
 --- a/src/engines/mlx/step.zig
@@ -140,10 +182,10 @@ index 22aaba2..5074c38 100644
              w.spent_ns += sw.read();
 diff --git a/src/host/gpu_thread/buffer_limits.zig b/src/host/gpu_thread/buffer_limits.zig
 new file mode 100644
-index 0000000..a5fe8b1
+index 0000000..467e54c
 --- /dev/null
 +++ b/src/host/gpu_thread/buffer_limits.zig
-@@ -0,0 +1,260 @@
+@@ -0,0 +1,287 @@
 +//! MLX's command-buffer limits per model. MLX commits a command buffer once it holds more than
 +//! `MLX_MAX_OPS_PER_BUFFER` operations or `MLX_MAX_MB_PER_BUFFER` MB, and every commit check reads the two from one
 +//! process-wide setting. A model's `max_ops_per_buffer` and `max_mb_per_buffer` (`model-settings.json`) set them while
@@ -151,12 +193,14 @@ index 0000000..a5fe8b1
 +//! or its device default before anything changed it.
 +//!
 +//! Where a model's work starts with a forward of its own (its load, a request's admission, the next chunk of its
-+//! prefill after a boundary), the GPU thread sets its pair even when it holds: another model's forwards may have moved
-+//! the values since (inkling2 sets its own split around one-row forwards), and the model's own move ends at that
-+//! forward. At a decode tick over one model's slots, a vision encode, an embedding or a warm-up sweep, it sets the
-+//! model's pair unless it holds, so inkling2's split lasts across its own ticks. It is still one setting: a tick over
-+//! several models' slots runs them all under the pair that holds. A line is logged when an activation sets a pair other
-+//! than the last logged; the sets between are not logged.
++//! prefill after a boundary, a media job), the GPU thread sets its pair even when it holds: another model's forwards
++//! may have moved the values since (inkling2 sets its own split around one-row forwards), and the model's own move ends
++//! at that forward. At a decode tick over one model's slots, a vision encode, an embedding, a warm-up sweep, or a media
++//! job's return from the chat it serves between its steps and around its CPU stages, it sets the model's pair unless it
++//! holds, so inkling2's split lasts across its own ticks. Another model's unload sets the pair that held again, since
++//! inkling2's unload puts back its split; that one may run in the middle of a load (`makeRoomInRam`). It is still one
++//! setting: a tick over several models' slots runs them all under the pair that holds. A line is logged when an
++//! activation sets a pair other than the last logged; the sets between are not logged.
 +
 +const std = @import("std");
 +const abi = @import("../../abi/host.zig");
@@ -205,6 +249,8 @@ index 0000000..a5fe8b1
 +    /// The registry entry (an entry outlives its unloads) whose pair MLX holds while only its own work has run since;
 +    /// null when another model's may have moved it.
 +    holds: ?*const anyopaque = null,
++    /// The settings of the model that holds.
++    held: Want = .{},
 +    /// The model, id and settings of the pair last logged.
 +    shown: ?*const anyopaque = null,
 +    id: []const u8 = "",
@@ -224,12 +270,9 @@ index 0000000..a5fe8b1
 +        st.join(s, e, Want.of(e.config));
 +    }
 +
-+    /// The registry entry `entry` was just unloaded: inkling2's unload puts back the split it read at its load.
++    /// The registry entry `entry` was just unloaded.
 +    pub fn unloaded(st: *State, entry: *const anyopaque) void {
-+        st.holds = null;
-+        if (st.shown) |m| if (m == entry) {
-+            st.shown = null;
-+        };
++        st.afterUnload(Setter.host() orelse return, entry);
 +    }
 +
 +    /// Sets `model`'s pair, and logs it unless it was the last logged; whether it logged.
@@ -257,12 +300,24 @@ index 0000000..a5fe8b1
 +        _ = st.set(s, m, want);
 +    }
 +
++    /// Another model's unload, also one in the middle of a load (`makeRoomInRam`): the pair that held, set again, since
++    /// inkling2 puts back the split it read at its load. The unloaded model's next activation logs.
++    fn afterUnload(st: *State, s: Setter, model: *const anyopaque) void {
++        if (st.shown) |m| if (m == model) {
++            st.shown = null;
++        };
++        const h = st.holds orelse return;
++        st.holds = null;
++        if (h != model) _ = st.set(s, h, st.held);
++    }
++
 +    /// False when the host refused, which changes nothing.
 +    fn set(st: *State, s: Setter, model: *const anyopaque, want: Want) bool {
 +        const process = st.process orelse s.swap(.{ .ops = 0, .mb = 0 }) orelse return false;
 +        st.process = process;
 +        _ = s.swap(resolve(process, want)) orelse return false;
 +        st.holds = model;
++        st.held = want;
 +        return true;
 +    }
 +};
@@ -351,20 +406,34 @@ index 0000000..a5fe8b1
 +    try testing.expect(!st.start(s, qwen, "qwen", .{ .mb = 64 }));
 +}
 +
-+test "buffer limits: after an unload the next tick sets the pair, and the unloaded model's next load logs" {
++test "buffer limits: an unload in the middle of another model's load sets the loading model's pair again for its warm-up" {
 +    var mlx: FakeMlx = .{ .now = .{ .ops = 50, .mb = 40 } };
 +    const s = mlx.setter();
 +    var st: State = .{};
 +    const m = [_]u8{ 0, 0 };
 +    const ink, const qwen = .{ &m[0], &m[1] };
-+    _ = st.start(s, ink, "ink", .{ .mb = 1_000_000 });
++    _ = st.start(s, ink, "ink", .{ .ops = 100, .mb = 1_000_000 });
++    _ = st.start(s, qwen, "qwen", .{}); // qwen's load, before `makeRoomInRam`
++    mlx.now.mb = 1_000_000; // which evicts ink: inkling2's unload puts back the split it read at its load
++    st.afterUnload(s, ink);
++    try testing.expectEqual(Limits{ .ops = 50, .mb = 40 }, mlx.now);
++    st.join(s, qwen, .{}); // qwen's warm-up sweep
++    try testing.expectEqual(Limits{ .ops = 50, .mb = 40 }, mlx.now);
++    try testing.expect(st.start(s, ink, "ink", .{ .ops = 100, .mb = 1_000_000 }));
++}
++
++test "buffer limits: the holding model's own unload leaves the pair to the next model's work, and its next load logs" {
++    var mlx: FakeMlx = .{ .now = .{ .ops = 50, .mb = 40 } };
++    const s = mlx.setter();
++    var st: State = .{};
++    const m = [_]u8{ 0, 0 };
++    const ink, const qwen = .{ &m[0], &m[1] };
 +    _ = st.start(s, qwen, "qwen", .{});
-+    st.unloaded(ink);
-+    mlx.now.mb = 1_000_000; // inkling2's unload puts back the split it read at its load
++    _ = st.start(s, ink, "ink", .{ .mb = 1_000_000 });
++    st.afterUnload(s, ink);
++    try testing.expectEqual(Limits{ .ops = 50, .mb = 1_000_000 }, mlx.now);
 +    st.join(s, qwen, .{});
 +    try testing.expectEqual(Limits{ .ops = 50, .mb = 40 }, mlx.now);
-+    try testing.expect(st.start(s, ink, "ink", .{ .mb = 1_000_000 }));
-+    st.unloaded(ink);
 +    try testing.expect(st.start(s, ink, "ink", .{ .mb = 1_000_000 }));
 +}
 +
