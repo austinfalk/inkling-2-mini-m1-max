@@ -10,16 +10,13 @@
 #   - under scripts/, only lib.sh calls `launchctl bootout` or `bootstrap`:
 #     the others use start_job and stop_job, from deep-mountain/serve/lib.sh,
 #     which wait for the job to go
-#   - a script that starts or restarts mlx-serve takes gpu_lock first, so it
-#     cannot boot production under a bench window
 # In the index: no tracked symlink
 # With BASE, the harness PR scope: a branch that moves the deep-mountain
 # pointer (the harness) does not also change what the harness measures, so a
 # verdict that moves between two rows has one cause. The branch is read from
 # its merge-base with BASE, so what main gained since the fork is not its.
 # What the harness measures is any of:
-#   - a change under patches/ or bench/configs/, or to the LaunchAgent
-#     template
+#   - a change under patches/ or bench/configs/
 #   - recipe.json's engine, weights or launch, which launch_sha256 hashes,
 #     compared by value as canonical JSON, so a reformat is no change
 #   - the settings file recipe.json's bench.settings names, by value, but for
@@ -58,17 +55,12 @@ code -e 'Authorization' -- '*.sh' | grep -v 'curl_hdr "Authorization' \
 # shellcheck disable=SC2016 # the pattern names shell variables, unexpanded
 code -E -e '(^|[^A-Za-z0-9_])(echo|printf)[^|]*(\$KEY([^A-Za-z0-9_]|$)|\$\{KEY\}|\$\(key\)|\$\(head -1 "?\$\{?KEY_FILE)' -- '*.sh' \
 	| while IFS= read -r l; do fail "$l: prints the API key"; done
-# Only lib.sh's key() reads the key file; a redirect into it writes, not reads.
+# Only key(), from deep-mountain/serve/lib.sh, reads the key file; a redirect into it writes, not reads.
 code -E -e '(^|[^A-Za-z0-9_])(cat|head|tail|less|more)[[:space:]]([^|>]*[[:space:]])?"?\$\{?KEY_FILE' -- '*.sh' ':!scripts/lib.sh' \
-	| while IFS= read -r l; do fail "$l: reads the API key: use key() or curl_hdr from lib.sh"; done
+	| while IFS= read -r l; do fail "$l: reads the API key: use key() or curl_hdr from deep-mountain/serve/lib.sh"; done
 
 code -E -e '(^|[;&|({!]|\$\(|(then|do|else|if|until|while)[[:space:]])[[:space:]]*(/bin/)?launchctl[[:space:]]+(bootout|bootstrap)' -- 'scripts/*.sh' ':!scripts/lib.sh' \
 	| while IFS= read -r l; do fail "$l: use start_job or stop_job from lib.sh"; done
-
-for f in $(code -l -e 'MLX_SERVE_LABEL' -- 'scripts/*.sh' ':!scripts/lib.sh'); do
-	code -E -e 'start_job|launchctl +(kickstart|bootstrap)' -- "$f" | grep -q . || continue
-	code -E -e 'gpu_lock|mkdir[^#]*(window\.lock|LOCK)' -- "$f" | grep -q . || fail "$f: starts mlx-serve without gpu_lock"
-done
 
 # A link records a path on one machine: never track one.
 git ls-files -s | awk '$1 == "120000" { sub(/^[^\t]*\t/, ""); print }' \
@@ -84,7 +76,6 @@ import json, re, subprocess, sys
 base, pointer = sys.argv[1], sys.argv[2]
 canon = lambda v: json.dumps(v, sort_keys=True, separators=(",", ":"))
 PLACES = ("bin", "pack", "src", "reference", "python", "watch")  # settings keys that say where, not what runs
-LAUNCH_AGENT = "config/com.llmserver.mlx-serve.plist"  # the template production's LaunchAgent is made from
 
 
 def at(rev, path):
@@ -128,8 +119,6 @@ def own_commit(x):
 try:
     revs = (base, "HEAD")
     out = [f"{d}/" for d in ("patches", "bench/configs") if at(base, d) != at("HEAD", d)]
-    if at(base, LAUNCH_AGENT) != at("HEAD", LAUNCH_AGENT):
-        out.append(LAUNCH_AGENT)
     old_recipe, new_recipe = (json_at(r, "recipe.json") for r in revs)
     if any(canon((old_recipe or {}).get(k)) != canon((new_recipe or {}).get(k)) for k in ("engine", "weights", "launch")):
         out.append("recipe.json's engine, weights or launch")
@@ -178,4 +167,4 @@ if [ -s "$out" ]; then
 	cat "$out"
 	exit 1
 fi
-printf 'ok   rules: key handling, launchd helpers, GPU lock%s\n' "$scope"
+printf 'ok   rules: key handling, launchd helpers%s\n' "$scope"

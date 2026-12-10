@@ -1,11 +1,15 @@
 #!/bin/sh
-# README step 3: install the software, build mlx-serve, and download and
-# convert the model. Run as your normal user -- Homebrew refuses root.
+# Make Inkling's pack: download the release, the drafter and the uncensoring
+# adapter, convert and merge them, and link the drafter into the pack. Run as
+# your normal user, after deep-mountain/bench/build.sh, whose source tree holds
+# the converter:
 #
+#     sh deep-mountain/bench/build.sh
 #     sh scripts/1-install.sh
 #
-# Safe to re-run: each part is skipped when it is already in place, and an
-# interrupted download resumes.
+# deep-mountain/serve/install.sh installs the machine's software and the
+# server. Safe to re-run: each part is skipped when it is already in place,
+# and an interrupted download resumes.
 set -eu
 LLM_REPO=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=scripts/lib.sh
@@ -13,100 +17,13 @@ LLM_REPO=$(cd "$(dirname "$0")/.." && pwd)
 need_user
 check_user
 [ "$(id -un)" = "$LLM_USER" ] || die "run this as $LLM_USER (LLM_USER), who owns the server and its model"
-
-step "This machine"
-# hw.optional.arm64, not uname: a shell under Rosetta reports x86_64.
-[ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] || die "this guide needs Apple Silicon: mlx-serve runs the model on its GPU"
-os=$(sw_vers -productVersion)
-major=${os%%.*}; minor=$(printf '%s' "$os" | cut -d. -f2)
-[ "$major" -gt 26 ] || { [ "$major" -eq 26 ] && [ "${minor:-0}" -ge 2 ]; } || die "mlx-serve needs macOS 26.2 or later; this Mac runs $os"
-# The server's settings are sized for, and measured on, 64 GB: the model takes
-# about 17 GB and its prefix cache up to 24 GB.
-[ "$(ram_gib)" -ge 64 ] || die "this setup needs 64 GB of memory; this Mac has $(ram_gib) GB"
 command -v brew >/dev/null 2>&1 || die "Homebrew is not installed: https://brew.sh"
-# MLX's Metal kernels are compiled here, which needs Xcode and its Metal
-# toolchain, not only the Command Line Tools.
-xcrun -sdk macosx metal --version >/dev/null 2>&1 \
-	|| die "no Metal compiler: install Xcode 26.2 or later from the App Store, open it once, then run
-    xcodebuild -downloadComponent MetalToolchain"
-ok "$(sysctl -n machdep.cpu.brand_string 2>/dev/null), macOS $os, $(ram_gib) GiB unified memory, $(is_laptop && echo laptop || echo desktop), Xcode SDK $(xcrun --sdk macosx --show-sdk-version)"
-
-# The machine's own software: Homebrew's tailscale.
-sh "$SERVE/install.sh"
 
 step "Packages"
-# cmake and webp from upstream mlx-serve's Brewfile, to build it; Python to
-# convert the model.
-for f in cmake webp python@3.12; do
-	brew list --formula "$f" >/dev/null 2>&1 || brew install "$f"
-	ok "$(brew list --versions "$f")"
-done
-
+# Python to convert the model.
+brew list --formula python@3.12 >/dev/null 2>&1 || brew install python@3.12
+ok "$(brew list --versions python@3.12)"
 mkdir -p "$MLX_SERVE_HOME"
-# Models and builds are large and can be made again: keep them out of Time Machine.
-tmutil addexclusion "$LLM_HOME/.mlx-serve" 2>/dev/null || true
-
-step "mlx-serve"
-if [ "$(mlx_serve_version)" = "$MLX_SERVE_BUILD" ]; then
-	ok "mlx-serve $MLX_SERVE_BUILD ($MLX_SERVE_BIN)"
-else
-	info "building $MLX_SERVE_TAG with patches/inkling2-m1.patch and inkling2-m1-speed.patch: about 10 minutes the first time"
-	S=$MLX_SERVE_SRC
-	if [ ! -d "$S/.git" ]; then
-		git -c advice.detachedHead=false clone -q --depth 1 --branch "$MLX_SERVE_TAG" "$MLX_SERVE_GIT" "$S" || die "could not clone $MLX_SERVE_GIT"
-	else
-		# --force: a tag upstream moved replaces the local one, so the commit
-		# check below reports the move instead of the fetch failing.
-		git -C "$S" fetch -q --force --depth 1 origin tag "$MLX_SERVE_TAG" || die "could not fetch $MLX_SERVE_TAG"
-	fi
-	# Back to the tag as committed: drops last build's patch, keeps the build
-	# outputs, which git ignores.
-	{ git -C "$S" checkout -q -f "$MLX_SERVE_TAG" && git -C "$S" clean -q -f -d; } || die "could not check out $MLX_SERVE_TAG in $S"
-	[ "$(git -C "$S" rev-parse HEAD)" = "$MLX_SERVE_COMMIT" ] \
-		|| die "$MLX_SERVE_TAG is commit $(git -C "$S" rev-parse HEAD), not the pinned $MLX_SERVE_COMMIT. Upstream moved the tag: read what changed before you bump the pin in scripts/pins.sh"
-	# The submodules too: last build's patches edit files in them (mlx-c's
-	# fast.cpp and ops.cpp), and a dirty submodule stops the update when the
-	# new tag moves it.
-	git -C "$S" submodule foreach -q 'git checkout -q -f . && git clean -q -f -d' \
-		|| die "could not reset mlx-serve's submodules in $S"
-	git -C "$S" submodule update -q --init --depth 1 --jobs 8 || die "could not fetch mlx-serve's submodules"
-
-	# Zig, checked, where upstream's fetch-zig.sh would stage it.
-	if [ "$(cat "$S/.zig-toolchain/.version" 2>/dev/null)" != "$ZIG_VERSION" ]; then
-		tmp=$(mktemp -d)
-		trap 'rm -rf "$tmp"' EXIT
-		curl -fsSL --retry 3 -o "$tmp/zig.tar.xz" "https://ziglang.org/download/$ZIG_VERSION/zig-aarch64-macos-$ZIG_VERSION.tar.xz" \
-			|| die "could not download Zig $ZIG_VERSION"
-		got=$(shasum -a 256 "$tmp/zig.tar.xz" | awk '{print $1}')
-		[ "$got" = "$ZIG_SHA256" ] || die "the Zig $ZIG_VERSION tarball has SHA-256 $got, not the pinned $ZIG_SHA256"
-		tar -xf "$tmp/zig.tar.xz" -C "$tmp" || die "could not unpack Zig"
-		rm -rf "$S/.zig-toolchain" "$S/.zig-cache"
-		mv "$tmp/zig-aarch64-macos-$ZIG_VERSION" "$S/.zig-toolchain"
-		echo "$ZIG_VERSION" > "$S/.zig-toolchain/.version"
-	fi
-	( cd "$S" && bash scripts/build-mlx.sh ) >"$MLX_SERVE_HOME/build.log" 2>&1 \
-		|| die "building MLX failed: see $MLX_SERVE_HOME/build.log"
-	( cd "$S" && bash scripts/fetch-llama.sh ) >>"$MLX_SERVE_HOME/build.log" 2>&1 \
-		|| die "fetching libllama failed: see $MLX_SERVE_HOME/build.log"
-	got=$(shasum -a 256 "$S/lib/llama/lib/libllama.dylib" | awk '{print $1}')
-	[ "$got" = "$LLAMA_DYLIB_SHA256" ] || die "the staged libllama.dylib has SHA-256 $got, not the pinned $LLAMA_DYLIB_SHA256"
-	git -C "$S" apply "$PATCH" || die "patches/inkling2-m1.patch does not apply to $MLX_SERVE_TAG"
-	git -C "$S" apply "$SPEED_PATCH" || die "patches/inkling2-m1-speed.patch does not apply on top of patches/inkling2-m1.patch"
-	( cd "$S" && PATH="$S/.zig-toolchain:$PATH" zig build -Doptimize=ReleaseFast -Dstrip \
-		-Dversion="$MLX_SERVE_BUILD" -Dgit-sha="$MLX_SERVE_COMMIT" ) >>"$MLX_SERVE_HOME/build.log" 2>&1 \
-		|| die "building mlx-serve failed: see $MLX_SERVE_HOME/build.log"
-
-	# Laid out and signed as upstream's release workflow packages the command
-	# line build: the binary, with its libraries in lib/ beside it.
-	rm -rf "$MLX_SERVE_HOME"/.staging.*
-	out=$MLX_SERVE_HOME/.staging.$$
-	trap 'rm -rf "${tmp:-}" "$out"' EXIT
-	lay_out_build "$S" "$out" "$MLX_SERVE_BUILD" "$MLX_SERVE_HOME/build.log"
-	rm -rf "${MLX_SERVE_HOME:?}/$MLX_SERVE_BUILD"
-	mv "$out" "$MLX_SERVE_HOME/$MLX_SERVE_BUILD"
-	trap - EXIT
-	ok "mlx-serve $MLX_SERVE_BUILD built ($MLX_SERVE_BIN)"
-fi
 
 step "Model download"
 # The release format, at the pinned revision. A Hugging Face token, if there is
@@ -233,6 +150,11 @@ step "Model conversion"
 if [ -f "$converted" ]; then
 	ok "$LLM_MODEL_ID ($LLM_MODEL_DIR)"
 else
+	# The converter is upstream's, at the pinned commit, which
+	# deep-mountain/bench/build.sh checks out to build the engine.
+	[ "$(git -C "$MLX_SERVE_SRC" rev-parse HEAD 2>/dev/null)" = "$MLX_SERVE_COMMIT" ] \
+		&& [ -f "$MLX_SERVE_SRC/tests/convert_inkling2.py" ] \
+		|| die "$MLX_SERVE_SRC is not mlx-serve $MLX_SERVE_TAG: run sh deep-mountain/bench/build.sh first, then this again"
 	venv=$MLX_SERVE_HOME/venv
 	if [ ! -x "$venv/bin/python" ]; then
 		"$(brew --prefix python@3.12)/bin/python3.12" -m venv "$venv" || die "could not make a Python environment at $venv"
@@ -269,4 +191,4 @@ fi
 [ -f "$link/model.safetensors" ] && [ -f "$link/config.json" ] || die "$link does not hold the drafter's model.safetensors and config.json"
 ok "$link -> $LLM_DRAFT_DIR"
 
-printf '\nNext: apply the tailnet policy (README step 2), then\n    sudo sh deep-mountain/serve/tailscale.sh\n'
+printf '\nNext, to serve it:\n    sh deep-mountain/serve/install.sh\n'

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """This repo's own consistency, which deep-mountain's bench harness takes as given: the harness reads recipe.json
-and the bench settings and noise without a problem, and they agree with scripts/pins.sh, scripts/lib.sh, the
-LaunchAgent template and the tracked configs, and the control serves what production serves. No server, no GPU,
+and the bench settings and noise without a problem, and they agree with scripts/pins.sh, scripts/lib.sh and the
+tracked configs, and the control serves the recipe's launch. No server, no GPU,
 standard library only. Run from the repo's top level, deep-mountain at deep-mountain/:
 
   python3 bench/test_recipe.py
 """
-import hashlib, json, os, plistlib, re, subprocess, sys, tempfile, unittest
+import hashlib, json, os, re, subprocess, sys, tempfile, unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -22,8 +22,7 @@ import bench as b  # noqa: E402
 b.use(REPO)
 RECIPE = json.loads((REPO / "recipe.json").read_text())
 SETTINGS = json.loads((REPO / RECIPE["bench"]["settings"]).read_text())
-PLIST = REPO / "config" / "com.llmserver.mlx-serve.plist"
-# What the harness adds before the recipe's flags (deep-mountain's production argv), as the LaunchAgent has them.
+# What the harness adds before the recipe's flags (deep-mountain's production argv).
 KEYED = ["--api-key-env", "MLX_SERVE_API_KEY", "--api-key-strict"]
 
 
@@ -46,13 +45,6 @@ def argv_of(flags):
 # The harness reads its settings only from model files it finds no problem in: with one, the tests that go through
 # it would fail on that alone, so they skip, and test_the_harness_reads_the_model names the problem.
 needs_harness = unittest.skipIf(b.PROBLEMS, "the harness found a problem in the model's files")
-
-
-def body(script, function):
-    """A shell function's body in a script of this repo, each line's leading whitespace stripped."""
-    lines = (REPO / script).read_text().splitlines()
-    start = lines.index(f"{function}() {{") + 1
-    return [line.lstrip() for line in lines[start:lines.index("}", start)]]
 
 
 class Recipe(unittest.TestCase):
@@ -90,23 +82,6 @@ class Recipe(unittest.TestCase):
             "efforts": {"greedy": "minimal", "t1": "minimal", "edit": "minimal", "think": "medium", "thinkdef": None,
                         "conc": "minimal", "prefill": None, "follow": "minimal", "depth": "minimal"}})
 
-    def test_production_lays_out_its_build_as_the_harness_does(self):
-        """1-install.sh lays out production with lib.sh's lay_out_build, and deep-mountain's build.sh lays out
-        candidates with its own copy: the two bodies match, so production is built as its candidate was."""
-        ours, theirs = body("scripts/lib.sh", "lay_out_build"), body("deep-mountain/bench/build.sh", "lay_out_build")
-        self.assertEqual(ours, theirs, "lay_out_build in scripts/lib.sh differs from deep-mountain/bench/build.sh: "
-                         "change it in the deep-mountain repo first, then copy its body into this repo's lib.sh")
-
-    def test_the_launch_agent_serves_the_recipe(self):
-        """Production, the LaunchAgent 3-services.sh installs from this template, runs the recipe's launch: the
-        binary, its model, host and port, the key from the environment, then the recipe's flags in order, with the
-        recipe's environment."""
-        pl = plistlib.loads(PLIST.read_bytes())
-        self.assertEqual(pl["ProgramArguments"][4:], ["@MLX_SERVE_BIN@", "--model", "@LLM_MODEL_DIR@", "--host",
-                                                      "127.0.0.1", "--port", "@LLM_PORT@", *KEYED,
-                                                      *argv_of(RECIPE["launch"]["args"])])
-        self.assertEqual(pl["EnvironmentVariables"], RECIPE["launch"]["env"])
-
     @needs_harness
     def test_control_is_production(self):
         """The tracked control serves the recipe's launch on 127.0.0.1:8001, its log file off."""
@@ -123,8 +98,8 @@ class Recipe(unittest.TestCase):
                 self.assertEqual(b.check_config(f), [])
 
     def test_production_runs_the_pinned_build(self):
-        """The production binary is the folder 1-install.sh builds the recipe's tag and patches in: the tag, then the
-        first 8 hex of the patches' sha256 in order. The pack is the one the recipe names."""
+        """The production binary is the folder deep-mountain/bench/build.sh builds the recipe's tag and patches in:
+        the tag, then the first 8 hex of the patches' sha256 in order. The pack is the one the recipe names."""
         e = RECIPE["engine"]
         build = f"{e['tag'][1:]}-inkling2-m1-{sha256(*(p['path'] for p in e['patches']))[:8]}"
         self.assertEqual(SETTINGS["bin"], f"~/.mlx-serve/builds/{build}/mlx-serve")
@@ -152,15 +127,10 @@ class Recipe(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "darwin", "lib.sh reads the home folder with dscl")
     def test_paths_agree_with_lib(self):
-        """The production binary and pack, the patches in the order they apply, the corpus's source tree and the lock
-        are the ones lib.sh's scripts use."""
-        v = sh_vars("scripts/lib.sh", "MLX_SERVE_BIN", "LLM_MODEL_DIR", "PATCH", "SPEED_PATCH", "MLX_SERVE_SRC",
-                    "GPU_LOCK")
-        self.assertEqual(v["MLX_SERVE_BIN"], os.path.expanduser(SETTINGS["bin"]))
+        """The pack and the source tree, whose converter makes it, are the ones 1-install.sh uses."""
+        v = sh_vars("scripts/lib.sh", "LLM_MODEL_DIR", "MLX_SERVE_SRC")
         self.assertEqual(v["LLM_MODEL_DIR"], os.path.expanduser(SETTINGS["pack"]))
-        self.assertEqual([v["PATCH"], v["SPEED_PATCH"]], [str(REPO / p["path"]) for p in RECIPE["engine"]["patches"]])
         self.assertEqual(v["MLX_SERVE_SRC"], os.path.expanduser(SETTINGS["src"]))
-        self.assertEqual(v["GPU_LOCK"], str(b.LOCK))
 
     @needs_harness
     def test_edit_targets(self):

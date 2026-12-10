@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """check-rules.sh's scope rule: a branch that moves the deep-mountain pointer (the harness) does not also change what
 the harness measures. Each case commits a branch in a scratch repo that holds the rule's script, a recipe.json, its
-settings and noise files, a config and a LaunchAgent template, and runs the script against its base. Standard library
+settings and noise files and a config, and runs the script against its base. Standard library
 and git only:
 
   python3 scripts/test_check_rules.py
@@ -29,8 +29,8 @@ class Scope(unittest.TestCase):
         self.fresh()
 
     def fresh(self, gitmodules=""):
-        """A new scratch repo, uncommitted: the rule's script, the control, a recipe with its settings and noise, the
-        LaunchAgent template, and .gitmodules with the given lines added to its entry."""
+        """A new scratch repo, uncommitted: the rule's script, the control, a recipe with its settings and noise, and
+        .gitmodules with the given lines added to its entry."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.repo = Path(tmp.name)
@@ -39,7 +39,6 @@ class Scope(unittest.TestCase):
         self.write(".gitmodules", '[submodule "deep-mountain"]\n\tpath = deep-mountain\n'
                                   f"\turl = https://example.invalid/dm.git\n{gitmodules}")
         self.write("bench/configs/control.json", "{}\n")
-        self.write("config/com.llmserver.mlx-serve.plist", "<plist/>\n")
         for path, obj in (("recipe.json", RECIPE), ("bench/settings.json", SETTINGS), ("bench/noise.json", NOISE)):
             self.json(path, obj)
 
@@ -111,10 +110,6 @@ class Scope(unittest.TestCase):
                 self.fresh()
                 self.assertMeasured(self.moved_with(lambda: self.write(path, '{"set": {"--kv-quant": "8"}}\n')),
                                     path.rsplit("/", 1)[0] + "/")
-
-    def test_a_pointer_move_with_the_launch_agent_template_fails(self):
-        self.assertMeasured(self.moved_with(lambda: self.write("config/com.llmserver.mlx-serve.plist", "<x/>\n")),
-                            "config/com.llmserver.mlx-serve.plist")
 
     def test_a_pointer_move_with_a_new_engine_weights_or_launch_fails(self):
         """By value, with launch_sha256 left as it was."""

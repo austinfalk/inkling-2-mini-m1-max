@@ -47,10 +47,10 @@ Stop at the first step a candidate fails.
    gates and KLD, any accepted trade, and the date of the upstream check.
 5. **Install it.** The user merges on GitHub. If another PR that changes the
    install is open, ask whether to wait for it, so one `verify.sh` covers both.
-   Then run
-   `sh scripts/1-install.sh` and `sh scripts/3-services.sh`. Give the user
-   `sudo sh scripts/verify.sh` and its expected `0 failure(s)`. Run a
-   production panel and record it in `NEXT.md` as the new baseline.
+   Then run `sh deep-mountain/bench/build.sh`, `sh scripts/1-install.sh` and
+   `sh deep-mountain/serve/install.sh`. Give the user
+   `sudo sh deep-mountain/serve/verify.sh` and its expected `0 failure(s)`.
+   Run a production panel and record it in `NEXT.md` as the new baseline.
 6. **Cut the release** by [cutting a release](#cutting-a-release).
 
 A harness change lands in deep-mountain. Moving the `deep-mountain` pointer
@@ -125,8 +125,8 @@ especially anything about Inkling, M1 and M2, or the LaunchAgent's flags.
    namp's last rebase is onto 26.11.4, so this repo carries his patch onto
    each newer tag itself ([namp's patch](findings.md#namps-patch)). When
    namp publishes a newer rebase, compare it with the carried one.
-4. Build it beside production with `sh scripts/1-install.sh`. Do not run
-   `3-services.sh` yet, because the candidate goes through a window first.
+4. Build it beside production with `sh deep-mountain/bench/build.sh NAME`.
+   Do not install it yet, because the candidate goes through a window first.
 5. Bisect any slowdown with `decode-fwd-ubench` before you reject a bump.
    Upstream can override the LaunchAgent's environment, as 26.11.4 did with
    [the command-buffer split](findings.md#this-repos-patch).
@@ -137,10 +137,10 @@ If the bump is rejected, put the old values back in `scripts/pins.sh`.
 ## Cutting a release
 
 A release is a merge to `main` that changes what production runs:
-`scripts/pins.sh`, `patches/`, an installed `config/` template, or a script's
-installed state. A docs-only merge is not a release. The user decides when to
-cut one. The agent writes the notes and proposes the release after the user
-reports that `sudo sh scripts/verify.sh` passed, and creates it only when the
+`scripts/pins.sh`, `patches/`, `recipe.json`'s launch, or the pack. A
+docs-only merge is not a release. The user decides when to cut one. The
+agent writes the notes and proposes the release after the user reports that
+`sudo sh deep-mountain/serve/verify.sh` passed, and creates it only when the
 user says to. Tags are `rN`, so they do not look like upstream's `v26.12.2`.
 
 The notes are the release's `CHANGELOG.md` entry, shaped like r1's: the build,
