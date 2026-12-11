@@ -298,7 +298,7 @@ a note:
 - In window pe-1 the settings file named the plain pack alone; in qi-1 and
   qi-2 it named both Inkling packs, at the same values. The harness appends
   each config's server log, so the logs hold every start: 14 of `inkpmenv`
-  (pe-1, qi-1, qi-2 and a later instrument window under the same file) and 7
+  (pe-1, qi-1, qi-2, and instrument window ins-1 with the same settings file) and 7
   of `inksbpmenv`. Inkling read 100/1000000 from its setting at 28 of 28
   plain loads and 14 of 14 Spellbreaker loads, and Qwen4 read its defaults
   (50/50) at all 21 of its loads. Neither the key nor a row records the
