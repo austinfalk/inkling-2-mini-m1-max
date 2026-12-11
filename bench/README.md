@@ -231,4 +231,81 @@ a note:
   Spellbreaker rows and the harness's 50 MB/s bar.
 - `inkpmenv`, the per-model environment check in window pe-1, runs another
   build (`dev-inkling-pmenv`), so its rows fall outside every series here.
-  That check reads `inkshared`'s figures by hand.
+  That check reads `inkshared`'s figures by hand. Its own series is below.
+
+## Both packs on the per-model environment build, 2026-12-10 and 2026-12-11
+
+Two more series, one a config, each the entry `bench.py noise` printed over
+that config's clean runs, unedited. Both run the build `dev-inkling-pmenv`,
+which carries the per-model buffer-limit patch: the server reads each pack's
+buffer limits from `~/.mlx-serve/model-settings.json`, and the launch sets no
+`MLX_MAX_*` environment. The file gave each Inkling pack 100 operations and
+1000000 MB a buffer, and Qwen4 no entry. Both run at shared launch S after a
+switch to Qwen4 and back, as `inkshared` does. The key names the build, so
+neither series takes in the rows of the series above.
+
+| Config | What it serves |
+|---|---|
+| `inkpmenv` | `Inkling-2-Mini-8bit` on `dev-inkling-pmenv` at S after a switch to Qwen4 and back, its buffer limits from the settings file |
+| `inksbpmenv` | `Inkling-2-Mini-Spellbreaker-8bit`, otherwise as `inkpmenv` |
+
+Each figure is the noise in percent. A `-` marks a metric that read exactly
+the same value in all five runs.
+
+| Metric | `inkpmenv` | `inksbpmenv` |
+|---|---|---|
+| `greedy_med` | 0.9% | 3.4% |
+| `t1_med`, `t1_tot` | 1.2%, 1.7% | 0.5%, 0.5% |
+| `edit_chars_med` | 0.7% | 0.6% |
+| `think_med`, `think_tot` | 3.4%, 3.8% | 4.6%, 3.1% |
+| `thinkdef_med`, `thinkdef_tot` | 1.9%, 1.5% | 1.2%, 1.6% |
+| `c2_aggregate`, `c4_aggregate` | 1.7%, 2.8% | 2.1%, 1.3% |
+| `p3k_med`, `p10k_med`, `p30k_med` | 0.1%, 0.1%, 0.1% | 0.3%, 0.1%, 0.1% |
+| `follow_p3k_s` | - | - |
+| `follow_p10k_s`, `follow_p30k_s` | 1.3%, 5.0% | 4.0%, 0.9% |
+| `startup_s` | 3.9% | 3.9% |
+| `depth_0`, `depth_1` | 5.2%, 1.8% | 9.1%, 3.0% |
+| `plain_step_ms` | 0.6% | 1.1% |
+| `drafted_per_round`, `copy_per_round` | 4.3%, 1.1% | 2.9%, 0.4% |
+| `plain_share` | 6.3% | 4.3% |
+
+- `inkpmenv`: 258 in window pe-1; 272, 274 in window qi-1; 276, 279 in window qi-2
+- `inksbpmenv`: 271, 273, 275 in window qi-1; 277, 278 in window qi-2
+
+Five runs give each figure a standard error of about 35%. These figures need
+a note:
+
+- A clean row has no void flag, no CPU job beside it and no backup during
+  it. Rows 260 and 262 (`inkpmenv`, pe-1) lie inside the key but stay out of
+  the figures: other agents' CPU jobs ran during both, before the CPU slot
+  paused its jobs during scored steps. The same holds for `inkshared`'s row
+  261 in pe-1. All three are recorded as excluded outside the repo. At this
+  submodule commit `compare` by config name still takes them in, so compare
+  these arms by row number.
+- Two kept rows had something beside them. Row 272 ran beside two Python
+  starts of about 30 ms each. Row 276's run step began 4 s before a CPU build
+  was paused; its `startup_s` read 13.3 s, inside the others' 13.3-14.3. The
+  build stayed paused through qi-2's runs and resumed after them.
+- In window pe-1 the settings file named the plain pack alone; in qi-1 and
+  qi-2 it named both Inkling packs, at the same values. The harness keeps
+  each config's last server log, and those agree. In pe-1, Inkling read
+  100/1000000 from its setting at each of 10 loads and Qwen4 its defaults
+  (50/50) at each of 5. In row 278, Spellbreaker read them at 14 of 14
+  loads. The plain pack's qi-2 log was overwritten by a later window under
+  the same file, which read them at 28 of 28.
+- `follow_p3k_s` read 0.28 s in all ten runs, so `bench.py noise` leaves it
+  out of both entries, since `check` refuses a noise of 0. No series holds it
+  for these rows, so `compare` reads `NOISE OUT OF SERIES` for it and does
+  not judge it. No arm borrows another arm's figure.
+- One run moves some figures a lot:
+  - `inksbpmenv`'s `greedy_med` (3.4%) is mostly row 275's 58.5 tok/s against
+    54.1-56.7. Without it the figure is 2.2%.
+  - Its `think_med` (4.6%) is mostly row 273's 64.1 against 57.4-59.7.
+    Without it the figure is 1.8%.
+  - Its `depth_0` (9.1%) spreads over every run, 42.5-52.7 tok/s. Leaving
+    out the highest run, row 271, gives 6.3%.
+  - Its `follow_p10k_s` (4.0%) is row 273's 0.36 s against 0.33 s.
+  - `inkpmenv`'s `follow_p30k_s` (5.0%) is rows 274 and 276 at 0.53 and
+    0.52 s against 0.48 s.
+  - Its `depth_0` (5.2%) is mostly row 274's 42.0 tok/s against 45.0-48.0.
+- No row carries a flag.
