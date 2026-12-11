@@ -454,6 +454,135 @@
       ],
       "source": "bench.py noise over config inksharedne's own runs, ledger rows 245, 247, 251 in window si-1; 252, 256 in window si-2; p10k_med and p30k_med set to 0.001, the 3-decimal floor, because the runs varied by under 0.05%, which bench.py noise rounds to 0 and leaves out",
       "confound": null
+    },
+    {
+      "key": {
+        "model": [
+          "Inkling-2-Mini-8bit"
+        ],
+        "release": [
+          "26.12.2"
+        ],
+        "build": [
+          "dev-inkling-pmenv"
+        ],
+        "launch": [
+          "--ctx-size 262144 --kv-quant 8 --max-resident-models 3 --model-dir ~/.mlx-serve/models --prefill-chunk 4096 --prefix-cache-mem 8GB --warmup-full"
+        ],
+        "env": [
+          "none"
+        ],
+        "panel": [
+          "inkling-1"
+        ],
+        "workloads": [
+          "all"
+        ],
+        "switch": [
+          "ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit"
+        ],
+        "effort": [
+          "conc=minimal depth=minimal edit=minimal follow=minimal greedy=minimal prefill=default t1=minimal think=medium thinkdef=default"
+        ],
+        "harness": [
+          "98d760b53518"
+        ]
+      },
+      "noise": {
+        "greedy_med": 0.009,
+        "t1_med": 0.012,
+        "t1_tot": 0.017,
+        "edit_chars_med": 0.007,
+        "think_med": 0.034,
+        "think_tot": 0.038,
+        "thinkdef_med": 0.019,
+        "thinkdef_tot": 0.015,
+        "c2_aggregate": 0.017,
+        "c4_aggregate": 0.028,
+        "p3k_med": 0.001,
+        "p10k_med": 0.001,
+        "p30k_med": 0.001,
+        "follow_p10k_s": 0.013,
+        "follow_p30k_s": 0.05,
+        "startup_s": 0.039,
+        "depth_0": 0.052,
+        "depth_1": 0.018,
+        "plain_step_ms": 0.006,
+        "drafted_per_round": 0.043,
+        "copy_per_round": 0.011,
+        "plain_share": 0.063
+      },
+      "windows": [
+        "pe-1",
+        "qi-1",
+        "qi-2"
+      ],
+      "source": "bench.py noise over config inkpmenv's own runs, ledger rows 258 in window pe-1; 272, 274 in window qi-1; 276, 279 in window qi-2",
+      "confound": null
+    },
+    {
+      "key": {
+        "model": [
+          "Inkling-2-Mini-Spellbreaker-8bit"
+        ],
+        "release": [
+          "26.12.2"
+        ],
+        "build": [
+          "dev-inkling-pmenv"
+        ],
+        "launch": [
+          "--ctx-size 262144 --kv-quant 8 --max-resident-models 3 --model-dir ~/.mlx-serve/models --prefill-chunk 4096 --prefix-cache-mem 8GB --warmup-full"
+        ],
+        "env": [
+          "none"
+        ],
+        "panel": [
+          "inkling-1"
+        ],
+        "workloads": [
+          "all"
+        ],
+        "switch": [
+          "ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit"
+        ],
+        "effort": [
+          "conc=minimal depth=minimal edit=minimal follow=minimal greedy=minimal prefill=default t1=minimal think=medium thinkdef=default"
+        ],
+        "harness": [
+          "98d760b53518"
+        ]
+      },
+      "noise": {
+        "greedy_med": 0.034,
+        "t1_med": 0.005,
+        "t1_tot": 0.005,
+        "edit_chars_med": 0.006,
+        "think_med": 0.046,
+        "think_tot": 0.031,
+        "thinkdef_med": 0.012,
+        "thinkdef_tot": 0.016,
+        "c2_aggregate": 0.021,
+        "c4_aggregate": 0.013,
+        "p3k_med": 0.003,
+        "p10k_med": 0.001,
+        "p30k_med": 0.001,
+        "follow_p10k_s": 0.04,
+        "follow_p30k_s": 0.009,
+        "startup_s": 0.039,
+        "depth_0": 0.091,
+        "depth_1": 0.03,
+        "plain_step_ms": 0.011,
+        "drafted_per_round": 0.029,
+        "copy_per_round": 0.004,
+        "plain_share": 0.043
+      },
+      "windows": [
+        "qi-1",
+        "qi-2"
+      ],
+      "source": "bench.py noise over config inksbpmenv's own runs, ledger rows 271, 273, 275 in window qi-1; 277, 278 in window qi-2",
+      "confound": null
     }
   ]
 }
