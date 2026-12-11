@@ -41,7 +41,7 @@ pack `Inkling-2-Mini-Uncensored-8bit`, release 26.12.2, panel `inkling-1`
 at its efforts, and a harness that descends from 0015267, where the rows
 were measured. The recipe now serves the plain pack `Inkling-2-Mini-8bit`,
 which this series does not hold. Its rows at the recipe's launch, build and
-environment read `ink8`'s series instead (see the last section). r6's key
+environment read `ink8`'s series instead (see "Each arm's own series" below). r6's key
 also names 815e8a8 and 98d760b because the pointer
 did and does, though `descends()` would admit them in any case. Its key leaves out the
 build, so a candidate build of 26.12.2 reads r6's figures unmeasured. It
@@ -275,24 +275,36 @@ the same value in all five runs.
 Five runs give each figure a standard error of about 35%. These figures need
 a note:
 
-- A clean row has no void flag, no CPU job beside it and no backup during
-  it. Rows 260 and 262 (`inkpmenv`, pe-1) lie inside the key but stay out of
-  the figures: other agents' CPU jobs ran during both, before the CPU slot
-  paused its jobs during scored steps. The same holds for `inkshared`'s row
-  261 in pe-1. All three are recorded as excluded outside the repo. At this
-  submodule commit `compare` by config name still takes them in, so compare
-  these arms by row number.
-- Two kept rows had something beside them. Row 272 ran beside two Python
-  starts of about 30 ms each. Row 276's run step began 4 s before a CPU build
-  was paused; its `startup_s` read 13.3 s, inside the others' 13.3-14.3. The
-  build stayed paused through qi-2's runs and resumed after them.
+- A row is kept when it has no void flag, no backup during it, and no CPU
+  job running while it was timed. Two kept rows bend that rule, as the next
+  note says. Rows 260 and 262 (`inkpmenv`, pe-1) lie inside the key but stay
+  out of the figures: other agents' CPU jobs ran during both, before the CPU
+  slot paused its jobs during scored steps. The same holds for `inkshared`'s
+  row 261 in pe-1. All three are recorded as excluded outside the repo. At
+  this submodule commit, any selection by config name still takes them in:
+  `compare`, and the rows `manifest` counts and pools. So compare these
+  arms by row number.
+- Two kept rows had something beside them:
+  - Row 272 ran beside two Python starts of about 30 ms each.
+  - Row 276's run step began 4 s before a CPU build was paused. The harness
+    then waited out a load of 4.6 against its 4.0 guard, and the row started
+    at a load of 3.87, the highest of the ten. Its `startup_s` read 13.3 s,
+    inside the others' 13.3-14.3. The build stayed paused, still resident,
+    beside all four of qi-2's runs, and resumed after them.
+
+  Both entries leave `confound` null, as `bench.py noise` printed them. A
+  value there would make the harness refuse the series, so these notes stand
+  in for it.
 - In window pe-1 the settings file named the plain pack alone; in qi-1 and
-  qi-2 it named both Inkling packs, at the same values. The harness keeps
-  each config's last server log, and those agree. In pe-1, Inkling read
-  100/1000000 from its setting at each of 10 loads and Qwen4 its defaults
-  (50/50) at each of 5. In row 278, Spellbreaker read them at 14 of 14
-  loads. The plain pack's qi-2 log was overwritten by a later window under
-  the same file, which read them at 28 of 28.
+  qi-2 it named both Inkling packs, at the same values. The harness appends
+  each config's server log, so the logs hold every start: 14 of `inkpmenv`
+  (pe-1, qi-1, qi-2 and a later instrument window under the same file) and 7
+  of `inksbpmenv`. Inkling read 100/1000000 from its setting at 28 of 28
+  plain loads and 14 of 14 Spellbreaker loads, and Qwen4 read its defaults
+  (50/50) at all 21 of its loads. Neither the key nor a row records the
+  settings file. A run of these configs without it would serve the defaults
+  and still fall inside these keys; only the log's `[buffer-limits]` lines
+  would show it.
 - `follow_p3k_s` read 0.28 s in all ten runs, so `bench.py noise` leaves it
   out of both entries, since `check` refuses a noise of 0. No series holds it
   for these rows, so `compare` reads `NOISE OUT OF SERIES` for it and does
@@ -302,10 +314,16 @@ a note:
     54.1-56.7. Without it the figure is 2.2%.
   - Its `think_med` (4.6%) is mostly row 273's 64.1 against 57.4-59.7.
     Without it the figure is 1.8%.
+  - Its `c2_aggregate` (2.1%) is mostly row 277's 78.2 against 74.0-76.1.
+    Without it the figure is 1.2%.
   - Its `depth_0` (9.1%) spreads over every run, 42.5-52.7 tok/s. Leaving
     out the highest run, row 271, gives 6.3%.
   - Its `follow_p10k_s` (4.0%) is row 273's 0.36 s against 0.33 s.
   - `inkpmenv`'s `follow_p30k_s` (5.0%) is rows 274 and 276 at 0.53 and
     0.52 s against 0.48 s.
   - Its `depth_0` (5.2%) is mostly row 274's 42.0 tok/s against 45.0-48.0.
+  - Its `think_med` (3.4%) is mostly row 274's 55.4 against 57.6-60.4.
+    Without it the figure is 2.0%.
+  - Its `c4_aggregate` (2.8%) is mostly row 276's 94.4 against 88.8-91.8.
+    Without it the figure is 1.6%.
 - No row carries a flag.
