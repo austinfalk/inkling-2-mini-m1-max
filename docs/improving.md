@@ -50,10 +50,12 @@ Stop at the first step a candidate fails.
    gates and KLD, any accepted trade, and the date of the upstream check.
 5. **Install it.** The user merges on GitHub. If another PR that changes the
    install is open, ask whether to wait for it, so one `verify.sh` covers both.
-   Then run `sh deep-mountain/bench/build.sh`, `sh scripts/1-install.sh` and
-   `sh deep-mountain/serve/install.sh`. Give the user
-   `sudo sh deep-mountain/serve/verify.sh` and its expected `0 failure(s)`.
-   Run a production panel and record it in `NEXT.md` as the new baseline.
+   Pin the merge commit in deep-mountain's `recipes.json` first, so the
+   install reads the pin. Then run `sh deep-mountain/bench/build.sh`,
+   `sh scripts/1-install.sh` and `sh deep-mountain/serve/install.sh`. Give
+   the user `sudo sh deep-mountain/serve/verify.sh` and its expected
+   `0 failure(s)`. Run a production panel and record it in `NEXT.md` as the
+   new baseline.
 6. **Record it in deep-mountain's release**, by
    [releases live in deep-mountain](#releases-live-in-deep-mountain).
 
@@ -154,12 +156,16 @@ all three. Its process is
 A change here reaches production as a new commit in `recipes.json`, not as
 a tag here:
 
-1. Merge the change, then install it as [the candidate loop](#the-candidate-loop)
-   step 5 says, and give the user `sudo sh deep-mountain/serve/verify.sh`
-   and its expected `0 failure(s)`.
-2. In deep-mountain, pin this repo's merge commit in `recipes.json` and
-   record the combination in `releases/`. The user decides when to publish
-   the release and makes the final call; agents only draft the notes.
+1. Merge the change, then pin its merge commit in deep-mountain's
+   `recipes.json`. A tag's own sha is not a commit, so it is not a pin:
+   `recipes.json` takes the 40-hex commit.
+2. Install from that pin, as [the candidate loop](#the-candidate-loop) step 5
+   says, so the installed plan reads the pin rather than resolving HEAD to
+   it. Give the user `sudo sh deep-mountain/serve/verify.sh` and its expected
+   `0 failure(s)`.
+3. In deep-mountain, record the combination in `releases/`. The user decides
+   when to publish the release and makes the final call; agents only draft
+   the notes.
 
 The `r0`-`r5` git tags stay, so `git diff r1 r5 -- scripts/pins.sh patches
 config` still works, and `CHANGELOG.md` keeps their entries. Their GitHub
