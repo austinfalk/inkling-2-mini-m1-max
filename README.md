@@ -45,19 +45,15 @@ setup's noise. The bench judges nothing on noise from fewer than 2 windows.
 
 | Part | Now | Files |
 |---|---|---|
-| Engine | mlx-serve `v26.12.2` at `c05df81c`, built from source | `recipe.json` `engine`, `scripts/pins.sh` |
-| r6 patches | [namp's](https://github.com/namp/mlx-serve-inkling2-m1) M1 and M2 patch, carried onto 26.12.2, and this repo's speed patch on top | `patches/inkling2-m1.patch`, `patches/inkling2-m1-speed.patch` |
-| Per-model buffer limits | Each model's own MLX command-buffer limits in one process. A candidate that `recipe.json` does not build yet | `patches/per-model-buffer-limits.patch` |
+| Engine | mlx-serve `main` at `b0e52437`, built from source. No tag names that commit | `recipe.json` `engine`, `scripts/pins.sh` |
+| Patches | Five, applied in `recipe.json`'s order: [namp's](https://github.com/namp/mlx-serve-inkling2-m1) M1 and M2 patch carried onto that commit, this repo's speed patch, each model's own MLX command-buffer limits, the prefill-chunk ladder, and a hot-cache restore handed back when the prefill does not fit | `patches/` |
 | Pack | The plain MLX pack converted from the release at `c9d02830`, with no uncensoring. The routed experts keep the release's NVFP4 and MXFP8 bytes, and the rest is 8-bit | `recipe.json` `weights`, `config/model-source.sha256`, `config/model-pack.sha256` |
 | Drafter | Inco's [DFlash 2](https://huggingface.co/incoai/Inkling-2-Mini-DFlash2) at `4f9088ea` | `config/draft-source.sha256` |
-| Launch | `--ctx-size 262144`, an 8-bit KV cache, a 16 GB prefix cache, 4,096-token prefill chunks, `--warmup-full`, and raised MLX command-buffer limits | `recipe.json` `launch` |
-| Noise and evidence | The plain pack's noise is `ink8`'s series in `noise.json`: five runs over four windows, 2026-12-09 and 10. Series 0 and 1 hold r6's, measured on the uncensored pack. Its evidence is windows ink1, ink1b, ink2 and si-1, with the gates in ink2 | `bench/noise.json`, `recipe.json` `evidence`, [`docs/findings.md`](docs/findings.md) |
+| Launch | `--ctx-size 262144`, an 8-bit KV cache, an 8 GB prefix cache, 4,096-token prefill chunks, `--warmup-full`, three resident models, and raised MLX command-buffer limits, which the shared server applies to Inkling alone | `recipe.json` `launch` |
+| Noise and evidence | No series in `bench/noise.json` holds this build and launch yet, so `compare` reads `NOISE OUT OF SERIES` for a control row on it. Its series hold earlier builds and launches, `ink8`'s the plain pack on r6. The speed rows for this engine are 281 and 282 in window r2i-s | `bench/noise.json`, `recipe.json` `evidence`, [`docs/findings.md`](docs/findings.md) |
 
-Two choices wait on a measured decision:
-
-- Whether the pack carries Spellbreaker's uncensoring or stays plain 8-bit.
-- How the shared server sets the MLX command-buffer limits that
-  `recipe.json` raises for Inkling.
+One choice waits on a measured decision: whether the pack carries
+Spellbreaker's uncensoring or stays plain 8-bit.
 
 ## Set up the Mac
 

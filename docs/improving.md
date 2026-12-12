@@ -19,7 +19,10 @@ Stop at the first step a candidate fails.
    `sh deep-mountain/bench/build.sh NAME change.diff`, and a new tag with
    `sh deep-mountain/bench/build.sh --tag TAG COMMIT NAME [DIFF...]` (`--stock` for
    upstream as released) before [a pin bump](#a-pin-bump). Put a new pack
-   under `~/.mlx-serve/models/local/`. Write a config that names what
+   in its own folder under `~/.mlx-serve/models/`, beside the served packs;
+   downloads that are not packs go under `~/.mlx-serve/sources/` or
+   `~/.mlx-serve/drafters/`, because the server lists what it finds in the
+   model folder. Write a config that names what
    changes. Never download while a window runs; `build.sh` holds the GPU
    lock and refuses while one runs. Evidence: the config in `configs/` in
    the results home.

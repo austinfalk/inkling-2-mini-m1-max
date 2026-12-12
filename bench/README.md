@@ -40,9 +40,9 @@ deep-mountain's harness 0015267: ledger rows 220-222 in window base6a and
 pack `Inkling-2-Mini-Uncensored-8bit`, release 26.12.2, panel `inkling-1`
 at its efforts, and a harness that descends from 0015267, where the rows
 were measured. The recipe now serves the plain pack `Inkling-2-Mini-8bit`,
-which this series does not hold. Its rows at the recipe's launch, build and
-environment read `ink8`'s series instead (see "Each arm's own series" below). r6's key
-also names 815e8a8 and 98d760b because the pointer
+which this series does not hold, on a build and launch that no series below
+holds either (see "The recipe's build and launch have no series" at the
+end). r6's key also names 815e8a8 and 98d760b because the pointer
 did and does, though `descends()` would admit them in any case. Its key leaves out the
 build, so a candidate build of 26.12.2 reads r6's figures unmeasured. It
 also leaves out the launch and the environment, which a key may name from
@@ -327,3 +327,30 @@ a note:
   - Its `c4_aggregate` (2.8%) is mostly row 276's 94.4 against 88.8-91.8.
     Without it the figure is 1.6%.
 - No row carries a flag.
+
+## The recipe's build and launch have no series
+
+`recipe.json` now pins `main` at `b0e52437` and serves launch S
+(`--prefix-cache-mem 8GB`, `--max-resident-models 3`), built as
+`main-b0e52437-r7-pmenvladpin`. A series key names the build and the
+launch, so every series above falls outside a row of that setup, and
+`compare` reads `NOISE OUT OF SERIES` for it. This file adds no series for
+it, because the ledger holds two rows of that build (281 and 282, config
+`inkr7n2`, window r2i-s) and none of a control, and the rule above is five
+clean runs over two windows of the arm's own setup. Re-keying a series
+above onto this build and launch would hand `compare` a spread it never
+measured, which is worse than no verdict. Five control runs over two
+windows, then `bench.py noise` over them, in a PR of its own, is what gives
+this setup a series.
+
+Two things did **not** change a key:
+
+- **The pack moved** on 2026-12-12, from `~/.mlx-serve/models/local/`
+  to `~/.mlx-serve/models/`, flat beside the other served packs. The
+  harness keys the pack by its folder's name, not its path
+  (`pack_of` in `bench.py`), and only the parent changed, so every series'
+  `model` value still selects the same rows.
+- **The pack's bytes** are the same across the move. Every entry of
+  `config/model-pack.sha256` verifies against the pack at its new path
+  (five of five: the four shards and `mtp.safetensors`), and the pack's
+  `drafter` link now resolves to `~/.mlx-serve/drafters/Inkling-2-Mini-DFlash2`.

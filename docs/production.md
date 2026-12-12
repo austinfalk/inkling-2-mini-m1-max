@@ -17,8 +17,16 @@ A request at effort `none` that declares no tools now answers without
 reasoning (upstream's #1400), so such turns start sooner and hold less
 memory. What each release changed is in [CHANGELOG.md](../CHANGELOG.md).
 
-`recipe.json` is ahead of r6: it serves the plain 8-bit pack, not r6's
-uncensored one, and no release ships it yet.
+`recipe.json` is ahead of r6, and no release ships it yet. It serves the
+plain 8-bit pack, not r6's uncensored one, and it pins upstream `main` at
+`b0e52437` under five patches, built as
+`~/.mlx-serve/builds/main-b0e52437-r7-pmenvladpin`. No tag names that
+commit, so the folder names the branch and the commit instead of a tag and
+a patch hash. `build.sh` compiles the folder's name in as the binary's
+version (`-Dversion`) and checks `--version` against it, so the name is the
+build's identity: renaming the folder changes the binary's bytes. Building
+that commit needs the deep-mountain change that fetches a commit no tag
+names.
 
 ## Pins
 
@@ -29,12 +37,16 @@ compares each source with its pin.
 
 | Part | Pin | Checked by | Watch |
 |---|---|---|---|
-| mlx-serve | `v26.12.2`, `c05df81c` | the commit, after the fetch | [releases](https://github.com/ddalcu/mlx-serve/releases) and commits to `main` |
-| [namp's patch](findings.md#namps-patch), carried onto 26.12.2 | `de6fddb2`, SHA-256 `e891ecdf` | `scripts/check-patch.sh` applies it to `src/` | [namp/mlx-serve-inkling2-m1](https://github.com/namp/mlx-serve-inkling2-m1) |
-| [This repo's patch](findings.md#this-repos-patch), seven parts | SHA-256 `ef22582b` | `scripts/check-patch.sh` applies it on top | upstream fixes it carries |
-| Zig | 0.17.0 | `ZIG_SHA256` | the version upstream's `fetch-zig.sh` names |
+| mlx-serve | `main`, `b0e52437`; no tag names it | the commit, after the fetch | [releases](https://github.com/ddalcu/mlx-serve/releases) and commits to `main` |
+| [namp's patch](findings.md#namps-patch), carried onto `b0e52437` | `de6fddb2`, SHA-256 `c23f2972` | `scripts/check-patch.sh` applies all five in `recipe.json`'s order | [namp/mlx-serve-inkling2-m1](https://github.com/namp/mlx-serve-inkling2-m1) |
+| [This repo's patch](findings.md#this-repos-patch) | SHA-256 `e8aae731` | the same | upstream fixes it carries |
+| Per-model buffer limits ([Command buffers](findings.md#command-buffers)) | SHA-256 `cffebc96` | the same | |
+| The prefill-chunk ladder | SHA-256 `0ac0a861` | the same | |
+| The hot-cache restore hand-back | SHA-256 `971cc9d9` | the same | |
+| Zig | 0.17.1 | `ZIG_SHA256`, against ziglang.org's `index.json` | the version upstream's `fetch-zig.sh` names |
 | libllama | b12774 | `LLAMA_DYLIB_SHA256` | the tag upstream's `fetch-llama.sh` names |
 | The release | `thinkingmachines/Inkling-2-Mini` at `c9d02830` | `config/model-source.sha256` | the Hugging Face repo |
+| The accuracy reference (`bench.py kldref`) | the archived release at `fcd43a42`, settings' `reference`, read-only | its own `SHA256SUMS`. All 10 files `config/model-source.sha256` lists hash the same there as at `c9d02830`, so it is the pinned revision's weights and configs | |
 | The drafter | `incoai/Inkling-2-Mini-DFlash2` at `4f9088ea` | `config/draft-source.sha256` | the Hugging Face repo, and other Inco drafters for Inkling |
 | The converter's packages | `config/convert-requirements.txt` | pip | upstream's converter at the tag |
 | The pack | 8-bit, plain: the converter's output as it is. r6 served it with AtomicChat's uncensoring merged, now dropped; Spellbreaker's pack is the pending alternative | `config/model-pack.sha256` | |
@@ -49,12 +61,20 @@ owns (the model folder, host, port, key and log), and settles in its
 ([The server](../deep-mountain/serve/README.md#the-server)).
 
 - `--ctx-size 262144`, a fixed window that clients can configure.
-- `--prefix-cache-mem 16GB`, enough for two long conversations and a 242K one.
+- `--prefix-cache-mem 8GB`, what `serve.json` settles for both served
+  recipes and what every window of this engine ran.
 - `--prefill-chunk 4096`, as fast as 8192 without running out of GPU memory.
 - `--kv-quant 8`, 0.001 KLD where 4-bit costs 0.02.
 - `--warmup-full`, which times the drafter's rounds before ready.
+- `--max-resident-models 3`, mlx-serve's own default, written down so the
+  recipe's command line is the one the windows measured and an upstream
+  change of that default does not move it.
 - `MLX_MAX_MB_PER_BUFFER=1000000` and `MLX_MAX_OPS_PER_BUFFER=100`, fewer
   Metal command buffers a step ([Command buffers](findings.md#command-buffers)).
+  Under `serve.json`'s `env` mode `per-model` these do not reach the
+  process: each recipe's pair becomes its own model's entry in
+  `~/.mlx-serve/model-settings.json`, so Inkling gets them and Qwen4 does
+  not.
 - No generation rules, so a request that names no effort reasons at the
   template's default, `high`, as mlx-serve renders it from 26.12.1
   ([Reasoning effort](findings.md#reasoning-effort)).

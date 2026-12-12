@@ -755,16 +755,22 @@ The uncensored pack passes when all of these hold:
   each start, 130K to 500K tokens here, which breaks a client's configured
   limit. For larger windows see
   [Long context: not adopted](#long-context-not-adopted).
-- `--prefix-cache-mem 16GB`. The default granted 0 to 2.3 GB. 16 GB keeps two
-  long conversations (129K and 111K) and a 242K one cached in 8-bit KV. At
-  24 GB the admission check saw 11.2 GB free for a 10.6 GB need, and ran out
-  of GPU memory (2026-11-26, raw data not kept).
+- `--prefix-cache-mem 8GB`, settled in `serve.json` for both served recipes,
+  because the one process holds one cache. The default granted 0 to 2.3 GB.
+  16 GB, which r1 to r6 ran, keeps two long conversations (129K and 111K)
+  and a 242K one cached in 8-bit KV. At 24 GB the admission check saw
+  11.2 GB free for a 10.6 GB need, and ran out of GPU memory (2026-11-26,
+  raw data not kept). 8 GB against 16 GB is not measured on one build.
 - `--prefill-chunk 4096`. Unset, mlx-serve shrinks the chunk to as little as
   512 to pay for a larger cache. 8192 is in [Tried and
   rejected](#tried-and-rejected).
 - `--kv-quant 8`: [The pack](#the-pack). `--warmup-full`:
   [mlx-serve 26.11.4](#mlx-serve-26114-with-namps-rebase). No generation
   rules: [Reasoning effort](#reasoning-effort).
+- `--max-resident-models 3`. This is mlx-serve's own default, so writing it
+  changes no behaviour. It is in the recipe so that the command line the
+  recipe describes is the one the windows measured, and so that an upstream
+  change of that default cannot move production without a pin bump.
 - `--api-key-strict`. Without it mlx-serve asks no key of a loopback client
   *(source: `apiKeyGateApplies` in `src/host/http/auth.zig`)*, and `tailscale
   serve` connects from 127.0.0.1.
@@ -800,13 +806,15 @@ overlap with the CPU's encoding. Setting wired memory to fit moved nothing
 (22.44).
 
 The two caps are one setting for the whole process, and Qwen4-35B-A3B ran out
-of GPU memory in a 110K-token prefill with them raised (2026-12-09). A
-candidate, `patches/per-model-buffer-limits.patch`, sets them per model
-instead, from `max_ops_per_buffer` and `max_mb_per_buffer` in the model's
-entry in `~/.mlx-serve/model-settings.json`, so one server can serve both.
-`recipe.json` does not list it; `build.sh` builds it as a candidate on top of
-both patches. Its header says where it sets the caps and what it cannot do:
-two models' requests in flight at once share one pair. Not measured yet.
+of GPU memory in a 110K-token prefill with them raised (2026-12-09).
+`patches/per-model-buffer-limits.patch` sets them per model instead, from
+`max_ops_per_buffer` and `max_mb_per_buffer` in the model's entry in
+`~/.mlx-serve/model-settings.json`, so one server can serve both.
+`recipe.json` now lists it, and deep-mountain's `serve.json` `env` mode
+`per-model` writes each recipe's `launch.env` into that file as its model's
+entry. Its header says what it cannot do: two models' requests in flight at
+once share one pair. Measured in windows pe-1, qi-1 and qi-2 (`bench/README.md`,
+"Both packs on the per-model environment build").
 
 ### Reasoning effort
 
