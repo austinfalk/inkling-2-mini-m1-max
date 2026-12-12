@@ -1,22 +1,44 @@
 #!/bin/sh
-# Check that patches/inkling2-m1.patch applies to the mlx-serve commit
-# scripts/pins.sh pins, and patches/inkling2-m1-speed.patch on top of it, as
-# scripts/1-install.sh applies them. Downloads that one
-# commit's tree, without submodules, into a temporary folder.
+# Check that every patch recipe.json's engine names applies to the mlx-serve
+# commit it pins, in the recipe's order, as deep-mountain/bench/build.sh
+# applies them. Downloads that one commit's tree, without submodules, into a
+# temporary folder.
 #
 #     sh scripts/check-patch.sh
 #
-# POSIX sh, and it sources only pins.sh, so it also runs on Linux.
+# The pin need not be a tag: this fetches the commit itself, so it holds for a
+# commit on a branch that no tag names. deep-mountain/scripts/check-recipe.py
+# checks each patch against its SHA-256, so this checks only that they apply,
+# and that they apply in that order.
+#
+# POSIX sh, and it sources nothing, so it also runs on Linux. It reads
+# recipe.json with python3, which is the one source of the list and its order.
 set -eu
 cd "$(dirname "$0")/.."
-# shellcheck source=scripts/pins.sh
-. scripts/pins.sh
+command -v python3 >/dev/null 2>&1 ||
+	{ echo 'FAIL: python3 is missing, and this check reads recipe.json with it'; exit 1; }
+
+engine=$(python3 -I -c 'import json
+e = json.load(open("recipe.json"))["engine"]
+print(e["git"])
+print(e["commit"])
+print(" ".join(p["path"] for p in e["patches"]))')
+git_url=$(printf '%s\n' "$engine" | sed -n 1p)
+commit=$(printf '%s\n' "$engine" | sed -n 2p)
+# shellcheck disable=SC2046 # one path a word: the recipe's paths have no spaces
+set -- $(printf '%s\n' "$engine" | sed -n 3p)
+[ $# -gt 0 ] || { echo 'FAIL: recipe.json engine.patches names no patch'; exit 1; }
+
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 git -C "$tmp" init -q
-git -C "$tmp" fetch -q --depth 1 "$MLX_SERVE_GIT" "$MLX_SERVE_COMMIT"
+git -C "$tmp" fetch -q --depth 1 "$git_url" "$commit"
 git -C "$tmp" checkout -q FETCH_HEAD
-git -C "$tmp" apply "$PWD/patches/inkling2-m1.patch"
-printf 'ok   patches/inkling2-m1.patch applies to %s (%s)\n' "$MLX_SERVE_TAG" "$MLX_SERVE_COMMIT"
-git -C "$tmp" apply --check "$PWD/patches/inkling2-m1-speed.patch"
-printf 'ok   patches/inkling2-m1-speed.patch applies on top of it\n'
+n=0
+for p in "$@"; do
+	n=$((n + 1))
+	git -C "$tmp" apply "$PWD/$p" ||
+		{ printf 'FAIL: %s does not apply as patch %d of %d\n' "$p" "$n" "$#"; exit 1; }
+	printf 'ok   %s applies (%d of %d)\n' "$p" "$n" "$#"
+done
+printf 'ok   recipe.json: all %d patches apply to %s in order\n' "$#" "$commit"

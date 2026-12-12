@@ -31,10 +31,9 @@ admitted request's, or inkling2's split once its forwards move it. A cache
 export or import runs under whatever pair holds. Served one model at a time,
 or once an overlap ends, each model's work runs under its own pair.
 diff --git a/src/engines/mlx/decode.zig b/src/engines/mlx/decode.zig
-index c5d4085..7f3021b 100644
 --- a/src/engines/mlx/decode.zig
 +++ b/src/engines/mlx/decode.zig
-@@ -51,8 +51,15 @@ fn guardSpentTick(sch: *Scheduler, s: *Slot) !bool {
+@@ -52,9 +52,16 @@ fn guardSpentTick(sch: *Scheduler, s: *Slot) !bool {
      };
  }
  
@@ -45,13 +44,13 @@ index c5d4085..7f3021b 100644
 +}
 +
  pub fn runDecodeTick(sch: *Scheduler, active: []*Slot) !void {
+     keep_awake.tick(sch.io, active.len);
      if (active.len == 0) return;
 +    sch.buffer_limits.work(oneModel(active));
  
      // Publish the in-flight generated-token aggregate for the gauge sampler.
      // Runs after the whole tick (all decode work + any finishSlot calls) on
 diff --git a/src/engines/mlx/load.zig b/src/engines/mlx/load.zig
-index e0ba530..bf1bf7b 100644
 --- a/src/engines/mlx/load.zig
 +++ b/src/engines/mlx/load.zig
 @@ -86,6 +86,8 @@ pub fn doLoadOnInferenceThread(sch: *Scheduler, params: anytype) !void {
@@ -64,7 +63,6 @@ index e0ba530..bf1bf7b 100644
      if (@import("../../host/plugins/loader.zig").engineFor(std.fs.path.basename(params.model_dir))) |p| return engines_load.loadOutside(sch, params, p);
      const ane_declined = if (@hasField(Inner, "ane_declined")) params.ane_declined else false;
 diff --git a/src/engines/mlx/prefill_interleave.zig b/src/engines/mlx/prefill_interleave.zig
-index 6d99c6c..d72f8e8 100644
 --- a/src/engines/mlx/prefill_interleave.zig
 +++ b/src/engines/mlx/prefill_interleave.zig
 @@ -555,6 +555,8 @@ pub fn interleaveDecodeTickCb(opaque_ctx: *anyopaque) void {
@@ -77,27 +75,25 @@ index 6d99c6c..d72f8e8 100644
      const share = prefillDecodeShare();
      // Small pending requests first, so the ticks below include them; their time is hosted time. A
 diff --git a/src/engines/mlx/runtime/load_requests.zig b/src/engines/mlx/runtime/load_requests.zig
-index 353372c..7f82b3d 100644
 --- a/src/engines/mlx/runtime/load_requests.zig
 +++ b/src/engines/mlx/runtime/load_requests.zig
-@@ -51,6 +51,7 @@ fn evictResident(sch: *Scheduler, victims: []const *LoadedModel) void {
-         moveHotCacheViewOff(sch, victim);
+@@ -35,6 +35,7 @@ fn evictResident(sch: *Scheduler, victims: []const *LoadedModel) void {
          warm_requests.forget(sch, victim);
+         cache_budget.persistForUnload(sch, victim, deadline_ms);
          victim.unloadResident();
 +        sch.buffer_limits.unloaded(victim);
          sch.registry.mutex.lockUncancelable(sch.io);
          sch.registry.accountEvictedLocked(victim_bytes);
          sch.registry.finalizeEvictionLocked(victim);
-@@ -208,6 +209,7 @@ pub fn unloadEntry(sch: *Scheduler, entry: *LoadedModel) void {
-     moveHotCacheViewOff(sch, entry);
+@@ -204,6 +205,7 @@ pub fn unloadEntry(sch: *Scheduler, entry: *LoadedModel) void {
      warm_requests.forget(sch, entry);
+     cache_budget.persistForUnload(sch, entry, cache_budget.unloadPersistDeadline(sch.io));
      entry.unloadResident();
 +    sch.buffer_limits.unloaded(entry);
      // unloadResident freed the arrays into MLX's allocator cache — clear it
      // so the unload actually returns the memory to the OS (the whole point
      // of the load→generate→unload flow).
 diff --git a/src/engines/mlx/runtime/loop.zig b/src/engines/mlx/runtime/loop.zig
-index 7cf6b69..a87c3cf 100644
 --- a/src/engines/mlx/runtime/loop.zig
 +++ b/src/engines/mlx/runtime/loop.zig
 @@ -223,8 +223,14 @@ pub fn drainSideQueues(sch: *Scheduler) bool {
@@ -118,7 +114,6 @@ index 7cf6b69..a87c3cf 100644
      for (import_batch[0..import_n]) |req| peer_transfer.runCacheImportRequest(sch, req);
      return cleanup_n + vision_n + embed_n + export_n + import_n > 0;
 diff --git a/src/engines/mlx/runtime/media_runner.zig b/src/engines/mlx/runtime/media_runner.zig
-index 5f7c991..82d5632 100644
 --- a/src/engines/mlx/runtime/media_runner.zig
 +++ b/src/engines/mlx/runtime/media_runner.zig
 @@ -30,6 +30,8 @@ const GenYield = struct {
@@ -157,7 +152,6 @@ index 5f7c991..82d5632 100644
      if (scheduler_mod.gen_yield_enabled) media_progress.genYield().* = &hook;
      // The whole estimated peak, though live memory already holds part of it: the side that
 diff --git a/src/engines/mlx/step.zig b/src/engines/mlx/step.zig
-index 774b0c8..bb116d0 100644
 --- a/src/engines/mlx/step.zig
 +++ b/src/engines/mlx/step.zig
 @@ -113,6 +113,7 @@ fn admitAndPrefill(sch: *Scheduler, slot: *Slot) AdmitOutcome {
@@ -169,7 +163,6 @@ index 774b0c8..bb116d0 100644
      var qsa_gap_retried = false;
      prefill: while (true) {
 diff --git a/src/engines/mlx/warm_requests.zig b/src/engines/mlx/warm_requests.zig
-index 22aaba2..5074c38 100644
 --- a/src/engines/mlx/warm_requests.zig
 +++ b/src/engines/mlx/warm_requests.zig
 @@ -418,6 +418,7 @@ fn start(sch: *Scheduler, w: *Idle) void {
@@ -182,7 +175,6 @@ index 22aaba2..5074c38 100644
              w.spent_ns += sw.read();
 diff --git a/src/host/gpu_thread/buffer_limits.zig b/src/host/gpu_thread/buffer_limits.zig
 new file mode 100644
-index 0000000..467e54c
 --- /dev/null
 +++ b/src/host/gpu_thread/buffer_limits.zig
 @@ -0,0 +1,287 @@
@@ -205,7 +197,7 @@ index 0000000..467e54c
 +const std = @import("std");
 +const abi = @import("../../abi/host.zig");
 +const sdk_host = @import("../../sdk/host.zig");
-+const host_table = @import("../host_table.zig");
++const host_process = @import("../../sdk/host_process.zig");
 +const log = @import("../../sdk/util/log.zig");
 +const LoadedModel = @import("../registry/registry.zig").LoadedModel;
 +const ModelConfig = @import("../../sdk/config/model.zig").ModelConfig;
@@ -231,7 +223,7 @@ index 0000000..467e54c
 +
 +    /// The process's; null outside a server or on a host without the member.
 +    fn host() ?Setter {
-+        const h = sdk_host.Host.of(host_table.get()) catch return null;
++        const h = sdk_host.Host.of(host_process.published.get().host) catch return null;
 +        return .{ .f = h.commandBufferLimits() orelse return null, .ctx = h.gpu().ctx };
 +    }
 +
@@ -474,7 +466,6 @@ index 0000000..467e54c
 +    try testing.expectEqual(Limits{ .ops = 50, .mb = 40 }, mlx.now);
 +}
 diff --git a/src/host/gpu_thread/scheduler.zig b/src/host/gpu_thread/scheduler.zig
-index 29703e0..6bd1a5d 100644
 --- a/src/host/gpu_thread/scheduler.zig
 +++ b/src/host/gpu_thread/scheduler.zig
 @@ -170,6 +170,8 @@ pub const Scheduler = struct {
@@ -487,7 +478,6 @@ index 29703e0..6bd1a5d 100644
      /// (`ensureLoaded` → /v1/load-model, model switches) get the same
      /// prefix-cache behavior as the `--model` primary. Pre-plumbing these
 diff --git a/src/host/registry/model_settings.zig b/src/host/registry/model_settings.zig
-index bb0c947..15d5d03 100644
 --- a/src/host/registry/model_settings.zig
 +++ b/src/host/registry/model_settings.zig
 @@ -45,10 +45,15 @@ pub const Override = struct {
@@ -630,7 +620,6 @@ index bb0c947..15d5d03 100644
      var s = try parse(std.testing.allocator,
          \\{"/m/a": {"ctx_size": 0, "kv_quant": "16", "mtp": "yes", "future": 1}}
 diff --git a/src/host/registry/model_settings_apply.zig b/src/host/registry/model_settings_apply.zig
-index 972619e..3190968 100644
 --- a/src/host/registry/model_settings_apply.zig
 +++ b/src/host/registry/model_settings_apply.zig
 @@ -23,6 +23,8 @@ pub fn applyModelSettings(config: *ModelConfig, chat_config: *ChatConfig, o: *mo
@@ -643,7 +632,6 @@ index 972619e..3190968 100644
      o.drafter = null;
      chat_config.chat_template_kwargs = o.chat_template_kwargs;
 diff --git a/src/sdk/config/model.zig b/src/sdk/config/model.zig
-index 799092a..f08d4bf 100644
 --- a/src/sdk/config/model.zig
 +++ b/src/sdk/config/model.zig
 @@ -541,6 +541,10 @@ pub const ModelConfig = struct {
@@ -658,7 +646,6 @@ index 799092a..f08d4bf 100644
      drafter_ctx_bytes_per_token: u64 = 0,
      /// `drafter` setting: null or "auto" = the in-dir probe, "off", or a path. Owned.
 diff --git a/src/tests.zig b/src/tests.zig
-index e1df9a8..6e66e28 100644
 --- a/src/tests.zig
 +++ b/src/tests.zig
 @@ -157,6 +157,7 @@ test {
@@ -670,7 +657,6 @@ index e1df9a8..6e66e28 100644
      _ = @import("host/api/request_options.zig");
      _ = @import("host/api/schema_check.zig");
 diff --git a/src/tests_core.zig b/src/tests_core.zig
-index 7b00006..64914ae 100644
 --- a/src/tests_core.zig
 +++ b/src/tests_core.zig
 @@ -54,6 +54,7 @@ test {

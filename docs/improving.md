@@ -19,7 +19,10 @@ Stop at the first step a candidate fails.
    `sh deep-mountain/bench/build.sh NAME change.diff`, and a new tag with
    `sh deep-mountain/bench/build.sh --tag TAG COMMIT NAME [DIFF...]` (`--stock` for
    upstream as released) before [a pin bump](#a-pin-bump). Put a new pack
-   under `~/.mlx-serve/models/local/`. Write a config that names what
+   in its own folder under `~/.mlx-serve/models/`, beside the served packs;
+   downloads that are not packs go under `~/.mlx-serve/sources/` or
+   `~/.mlx-serve/drafters/`, because the server lists what it finds in the
+   model folder. Write a config that names what
    changes. Never download while a window runs; `build.sh` holds the GPU
    lock and refuses while one runs. Evidence: the config in `configs/` in
    the results home.
@@ -110,15 +113,22 @@ release and compare.
 Read the [release notes](https://github.com/ddalcu/mlx-serve/releases) first,
 especially anything about Inkling, M1 and M2, or the LaunchAgent's flags.
 
-1. In `scripts/pins.sh`, set `MLX_SERVE_TAG` to the new tag and
-   `MLX_SERVE_COMMIT` to its commit. Get the commit with
-   `git ls-remote https://github.com/ddalcu/mlx-serve.git refs/tags/<tag>`.
+1. In `scripts/pins.sh`, set `MLX_SERVE_COMMIT` to the commit to build and
+   `MLX_SERVE_TAG` to the ref it is on. For a release that is the tag, and
+   `git ls-remote https://github.com/ddalcu/mlx-serve.git refs/tags/<tag>`
+   gives the commit. For a commit no tag names, as the current pin is,
+   `MLX_SERVE_TAG` is the branch; the build folder has to start with it, and
+   the convention puts the commit's first 8 hex in the next field
+   (`bench/test_recipe.py`).
 2. If upstream's `fetch-zig.sh` changed version, set `ZIG_VERSION` and
    `ZIG_SHA256` from [ziglang.org](https://ziglang.org/download/). If
    `fetch-llama.sh` changed, `1-install.sh` stops at the new libllama's
    checksum. Check its release, then set `LLAMA_DYLIB_SHA256` to it.
 3. Run `sh scripts/check-patch.sh`. If a patch no longer applies, rebase it on
-   the new tag, namp's patch first. Drop each part that upstream now ships.
+   the new commit, namp's patch first. Drop each part that upstream now ships.
+   Rebasing one changes the patch set, so set `MLX_SERVE_PATCHSET` to the joint
+   hash `bench/test_recipe.py` then reports, and treat that as the decision to
+   build the engine again.
    namp's last rebase is onto 26.11.4, so this repo carries his patch onto
    each newer tag itself ([namp's patch](findings.md#namps-patch)). When
    namp publishes a newer rebase, compare it with the carried one.

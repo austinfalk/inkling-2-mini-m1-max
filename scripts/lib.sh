@@ -25,11 +25,15 @@ SERVE=$LLM_REPO/deep-mountain/serve
 MLX_SERVE_HOME=$LLM_HOME/.mlx-serve/builds
 MLX_SERVE_SRC=$MLX_SERVE_HOME/src
 # The release as downloaded, and the plain 8-bit pack 1-install.sh converts
-# from it.
-LLM_SOURCE_DIR=$LLM_HOME/.mlx-serve/models/$LLM_SOURCE_REPO
+# from it. Only a pack belongs under ~/.mlx-serve/models: production serves
+# with --model-dir ~/.mlx-serve/served, serve/'s folder of links, but a bench
+# launch points --model-dir at the pack folder itself, and then anything in it
+# lists as a model. So the release and the drafter live in sibling folders,
+# named for their repo.
+LLM_SOURCE_DIR=$LLM_HOME/.mlx-serve/sources/${LLM_SOURCE_REPO#*/}
 LLM_MODEL_ID=Inkling-2-Mini-8bit
-LLM_MODEL_DIR=$LLM_HOME/.mlx-serve/models/local/$LLM_MODEL_ID
+LLM_MODEL_DIR=$LLM_HOME/.mlx-serve/models/$LLM_MODEL_ID
 # The DFlash 2 draft model, as released; the pack links to it.
-LLM_DRAFT_DIR=$LLM_HOME/.mlx-serve/models/$LLM_DRAFT_REPO
+LLM_DRAFT_DIR=$LLM_HOME/.mlx-serve/drafters/${LLM_DRAFT_REPO#*/}
 # What the pack was converted from and with: a change converts it again.
 LLM_MODEL_PIN=$LLM_SOURCE_REVISION-$MLX_SERVE_COMMIT
