@@ -1,32 +1,36 @@
 # Production
 
-What Inkling's release runs now, and how it measures. Each release rewrites this
-page. The evidence is in [findings](findings.md).
+What production runs now, and how it measures. This page is rewritten when
+production changes. The evidence is in [findings](findings.md).
 
-## Release
+## What production runs
 
-r6: mlx-serve 26.12.2, with namp's patch carried onto it by this repo and
-this repo's patch on top. The build folder is
-`~/.mlx-serve/builds/26.12.2-inkling2-m1-f41f9a73`: the tag, then the first
-8 hex digits of the SHA-256 of both patches joined. At a matched effort it
-showed no change against r5 in decode, edits, reasoning or prompt
-reading at three runs a side (pre-fix tools): what it brings is 26.12.2's
-upstream fixes, not speed
-([mlx-serve 26.12.2](findings.md#mlx-serve-26122-with-namps-patch-carried)).
-A request at effort `none` that declares no tools now answers without
-reasoning (upstream's #1400), so such turns start sooner and hold less
-memory. What each release changed is in [CHANGELOG.md](../CHANGELOG.md).
+The server's build, launch and pinned recipes are recorded in
+deep-mountain's release for the installed combination
+([releases live in deep-mountain](improving.md#releases-live-in-deep-mountain)).
+This repo's own releases ended at `r5`.
 
-`recipe.json` is ahead of r6, and no release ships it yet. It serves the
-plain 8-bit pack, not r6's uncensored one, and it pins upstream `main` at
+`recipe.json` serves the plain 8-bit pack and pins upstream `main` at
 `b0e52437` under five patches, built as
 `~/.mlx-serve/builds/main-b0e52437-r7-pmenvladpin`. No tag names that
 commit, so the folder names the branch and the commit instead of a tag and
 a patch hash. `build.sh` compiles the folder's name in as the binary's
 version (`-Dversion`) and checks `--version` against it, so the name is the
-build's identity: renaming the folder changes the binary's bytes. Building
-that commit needs the deep-mountain change that fetches a commit no tag
-names.
+build's identity: renaming the folder changes the binary's bytes.
+
+The pack is the plain 8-bit one, not the uncensored pack `r6` drafted.
+`r6` was drafted and never shipped: mlx-serve 26.12.2, with namp's patch
+carried onto it by this repo and this repo's patch on top, built as
+`~/.mlx-serve/builds/26.12.2-inkling2-m1-f41f9a73` (the tag, then the first
+8 hex digits of the SHA-256 of both patches joined). At a matched effort it
+showed no change against r5 in decode, edits, reasoning or prompt
+reading at three runs a side (pre-fix tools): what it brought is 26.12.2's
+upstream fixes, not speed
+([mlx-serve 26.12.2](findings.md#mlx-serve-26122-with-namps-patch-carried)).
+A request at effort `none` that declares no tools now answers without
+reasoning (upstream's #1400), so such turns start sooner and hold less
+memory. What each change to production changed is in
+[CHANGELOG.md](../CHANGELOG.md).
 
 ## Pins
 
@@ -89,7 +93,7 @@ owns (the model folder, host, port, key and log), and settles in its
 Mac: stock is upstream mlx-serve `v26.11.4` built from the tag with no
 patches, upstream's default flags and MLX's own command-buffer caps, serving
 the release as Thinking Machines ships it (`c9d02830`). The r5 arm was
-production as installed. This table is r5's; the release's docs PR measures
+production as installed. This table is r5's; r6's docs PR measures
 r6 as installed. Three scored runs of stock alternate with three of r5 after an
 unscored warm-up; r5's ranges also hold its three production runs of window
 r5base (13:46-14:42). Ranges over each arm's runs; the change is between medians:
@@ -301,7 +305,7 @@ matches r0's 18.6-18.8), a one-row trunk kernel and fewer command buffers
 7. **Upstream since the pin.** `main` after 26.12.2 fixes the sampled
    DFlash 2 tree kernels (#1503), which an M1 runs when a round batches
    several conversations, and stops a tree walk at an end token (#1500).
-   Both change the output, so they come with the next release.
+   Both change the output, so they come with the next pin bump.
 8. **megakernel-zoo's engine**, ported to groups of at most 512 threads.
 9. **A 6-bit head.** It reads 0.13 GB less a step but changes the output.
 

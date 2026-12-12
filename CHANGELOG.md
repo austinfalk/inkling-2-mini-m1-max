@@ -1,11 +1,17 @@
 # Changelog
 
-One entry for each [release](docs/improving.md#cutting-a-release), newest
-first. Each entry is the release's notes on GitHub.
+One entry for each change to what production runs, newest first.
 
-## r6, draft
+This repo stopped releasing on 2026-12-12:
+[releases live in deep-mountain](docs/improving.md#releases-live-in-deep-mountain).
+The `r0`-`r5` entries below were the notes of this repo's GitHub releases,
+which were deleted that day; the `r0`-`r5` git tags stay. `r6` was drafted
+and never shipped, so no tag names it.
 
-Code from PRs #82 and this entry's PR, tagged on its docs merge. mlx-serve
+## r6, drafted, never released
+
+Code from PRs #82 and this entry's PR. No tag was ever cut for it, and
+production moved past it. mlx-serve
 26.12.2 with namp's patch carried onto it by this repo, since namp's last
 rebase is onto 26.11.4, and this repo's patch on top in seven parts. At a
 matched effort no speed change against r5 resolved at three runs a side
