@@ -14,6 +14,20 @@ This folder holds what the harness needs to know of Inkling 2 Mini:
 | `configs/` | Candidate configs. `control.json`, `{}`, is production |
 | `test_recipe.py` | Checks that `../recipe.json` and these files agree with `scripts/pins.sh` and `scripts/lib.sh` |
 
+Two of `test_recipe.py`'s checks look at this machine rather than at the
+repo, so what they do depends on where you run them:
+
+- `test_paths_agree_with_lib` runs on macOS only, because `lib.sh` reads the
+  home folder with `dscl`.
+- `test_the_reference_holds_the_pinned_release` runs only where
+  `settings.json`'s `pack` is installed. The reference weights are a 20 GB
+  download that only the Mac that serves keeps, and nothing here installs
+  them, so on a machine doing repo text work the whole check skips and
+  `check.sh` passes. Where the pack *is* installed it fails on a `reference`
+  that is absent or is not the pinned revision, which is deliberate: that
+  machine is the one that runs `bench.py kldref`. Setting `reference` to null
+  is the one-line way to say a machine has no reference.
+
 Run the harness from the repository's folder. `check` refuses a config
 whose build does not exist, and `control.json` runs production's build,
 the folder settings' `bin` names. Build that folder first, with
@@ -342,6 +356,12 @@ above onto this build and launch would hand `compare` a spread it never
 measured, which is worse than no verdict. Five control runs over two
 windows, then `bench.py noise` over them, in a PR of its own, is what gives
 this setup a series.
+
+One thing to expect when those rows arrive: the harness reads a row's
+`release` from its binary, and it recognises a release only by a tag, so a
+row measured on a `main-...` build records `engine: null`. That is not a
+fault in the row. It does mean a series key that names `release` will not
+hold such a row, so a key written for this build should leave `release` out.
 
 Two things did **not** change a key:
 

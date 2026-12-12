@@ -41,8 +41,9 @@ compares each source with its pin.
 | [namp's patch](findings.md#namps-patch), carried onto `b0e52437` | `de6fddb2`, SHA-256 `c23f2972` | `scripts/check-patch.sh` applies all five in `recipe.json`'s order | [namp/mlx-serve-inkling2-m1](https://github.com/namp/mlx-serve-inkling2-m1) |
 | [This repo's patch](findings.md#this-repos-patch) | SHA-256 `e8aae731` | the same | upstream fixes it carries |
 | Per-model buffer limits ([Command buffers](findings.md#command-buffers)) | SHA-256 `cffebc96` | the same | |
-| The prefill-chunk ladder | SHA-256 `0ac0a861` | the same | |
-| The hot-cache restore hand-back | SHA-256 `971cc9d9` | the same | |
+| [The prefill-chunk ladder](findings.md#the-prefill-chunk-ladder) | SHA-256 `0ac0a861` | the same | |
+| [The hot-cache restore hand-back](findings.md#the-hot-cache-restore-hand-back) | SHA-256 `971cc9d9` | the same | |
+| The patch set as a whole | joint SHA-256 `98b110a9` | `MLX_SERVE_PATCHSET`, against `engine.patches` joined in order | |
 | Zig | 0.17.1 | `ZIG_SHA256`, against ziglang.org's `index.json` | the version upstream's `fetch-zig.sh` names |
 | libllama | b12774 | `LLAMA_DYLIB_SHA256` | the tag upstream's `fetch-llama.sh` names |
 | The release | `thinkingmachines/Inkling-2-Mini` at `c9d02830` | `config/model-source.sha256` | the Hugging Face repo |
@@ -64,6 +65,9 @@ owns (the model folder, host, port, key and log), and settles in its
 - `--prefix-cache-mem 8GB`, what `serve.json` settles for both served
   recipes and what every window of this engine ran.
 - `--prefill-chunk 4096`, as fast as 8192 without running out of GPU memory.
+  From this pin it is a ceiling, not a width: a prompt that does not fit at
+  4096 is billed narrower rather than refused
+  ([the prefill-chunk ladder](findings.md#the-prefill-chunk-ladder)).
 - `--kv-quant 8`, 0.001 KLD where 4-bit costs 0.02.
 - `--warmup-full`, which times the drafter's rounds before ready.
 - `--max-resident-models 3`, mlx-serve's own default, written down so the

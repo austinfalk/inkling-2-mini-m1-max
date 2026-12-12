@@ -9,9 +9,11 @@
 # workflow builds it (.github/workflows/release.yml), with the recipe's five
 # patches applied to src/ in recipe.json's order. MLX_SERVE_TAG is the branch
 # the commit is on, not a tag: no tag names this commit, and the build folder
-# must start with it (deep-mountain/bench/build.sh). The commit is checked
-# after the fetch, so a moved ref fails the install instead of building
-# something else.
+# must start with it (deep-mountain/bench/build.sh). MLX_SERVE_COMMIT is what
+# is built: a branch pin is fetched by its commit, so the branch moving under
+# it builds nothing else. Building this pin needs the deep-mountain change that
+# fetches a commit no tag names; build.sh at the recorded pointer checks out
+# refs/tags/$MLX_SERVE_TAG.
 MLX_SERVE_GIT=https://github.com/ddalcu/mlx-serve.git
 MLX_SERVE_TAG=main
 MLX_SERVE_COMMIT=b0e52437536096902a49df6864194af9d32dd31f
@@ -26,6 +28,15 @@ MLX_SERVE_COMMIT=b0e52437536096902a49df6864194af9d32dd31f
 # patches/restore-lien.patch, which hands a shared hot-cache restore back when
 # the prefill does not fit, so the entry its prefix pinned can be evicted.
 # scripts/check-patch.sh applies all five to the pinned commit in order.
+# The first 8 hex of the SHA-256 of the five patch files joined in that order,
+# which is the joint hash a decision card records. The build folder's name no
+# longer carries it, because build.sh compiles that name in as the binary's
+# version, so it lives here: add, remove, reorder or edit a patch and
+# bench/test_recipe.py fails until this line is changed, which is the moment to
+# decide whether the engine must be built again. It does not force the build:
+# build.sh records no joint hash in a build folder, so its "already built" path
+# cannot see one change.
+MLX_SERVE_PATCHSET=98b110a9
 # deep-mountain/bench/watch.sh compares namp's newest commit with
 # NAMP_PATCH_COMMIT, which bench/settings.json's watch.commits repeats
 # (bench/test_recipe.py).

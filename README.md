@@ -79,6 +79,19 @@ is safe to run again.
    `sh scripts/1-install.sh`. Make Qwen4-35B-A3B's pack too, as
    [its repo](https://github.com/austinfalk/qwen4-35b-a3b-m1-max) says,
    because the server serves both.
+
+   **On a machine that already serves, read this first.** The script is not
+   read-only and it is not cheap. It downloads about 20 GB of the release
+   whenever `~/.mlx-serve/sources/` does not already hold it checked, which a
+   pin bump or a move of that folder is enough to cause. It then needs
+   `~/.mlx-serve/builds/src` at `MLX_SERVE_COMMIT` for upstream's converter,
+   and stops there if the tree is at another commit, *after* the download;
+   `build.sh` does not move that tree once production's binary already
+   reports the version its folder names, so "run `build.sh` first" does not
+   always end the loop. Once the converter does run, the last step is
+   `rm -rf` on the pack folder the server is serving, then a move of the new
+   conversion into its place. Stop the server before you run it, and do not
+   run it during a bench window.
 7. Start the server with `sh deep-mountain/serve/install.sh` again. It
    writes the API key to `~/.config/llm-server/api-key`. Save the key in
    your password manager. To copy it over SSH instead, turn on Remote Login

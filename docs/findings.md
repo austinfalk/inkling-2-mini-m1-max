@@ -65,15 +65,44 @@ does *(sourced: namp's README)*:
   draft and the model share one random draw a position, so the output
   distribution stays exact.
 
-The build follows upstream's release recipe at the tag: Zig 0.17.0, MLX and
-mlx-c from the tag's submodules, the libllama the tag names (b12774 at
-26.12.2, b12110 at 26.11.4), `zig build
+Through 26.12.2 the build followed upstream's release recipe at the tag: Zig
+0.17.0, MLX and mlx-c from the tag's submodules, the libllama the tag names
+(b12774 at 26.12.2, b12110 at 26.11.4), `zig build
 -Doptimize=ReleaseFast -Dstrip`, signed ad hoc. Against the stock build, the
 patch's first version decoded 9% faster and reached a follow-up's first
 token 40% sooner, at 0.0035 KLD from the stock build's output. DFlash 2
 (`ab16dcb3`) then raised greedy decode from 55.0-55.8 to 56.8-57.7 tok/s over
 the pack's draft head (2026-11-23 and 11-25, raw data not kept). **Kept**
 (every release).
+
+The current pin is a commit on `main`, not a tag, and Zig 0.17.1, the version
+that commit's `fetch-zig.sh` names. The libllama is still b12774.
+
+### The prefill-chunk ladder
+
+`patches/prefill-chunk-ceiling.patch`. mlx-serve prices a prefill before it
+admits it, and walks a ladder of chunk widths to find one the request can
+afford. An explicit `--prefill-chunk` used to win that walk outright, which
+snapped the ladder's width back to the flag and left the bill, and so the
+refusal, where it was. The patch makes the flag the ceiling the ladder starts
+from and narrows under, which is what `--help` has always called it, so a
+prompt that does not fit at the set width is billed narrower instead of
+refused.
+
+### The hot-cache restore hand-back
+
+`patches/restore-lien.patch`. A prefix-cache restore that the slot *shares*
+is a lien on the whole entry, because `KVCache.restore` shares its entire
+allocation, and `protect_restored` then will not evict it while the slot
+holds it. So a 17-token chat-template match delivered 5 tokens of a
+205,856-token prompt and held all 2,250 MB of a 110K entry: 6,879 MB
+available plus 2,250 MB pinned against a 7,150 MB bill. The patch lets the
+admission pass hand such a restore back, after which the request fits by
+1,979 MB. It re-prices nothing, because without a donation the warm bill is
+byte for byte the cold bill; it only lets the eviction pass reclaim the
+entry, and an entry the request turns out not to need survives. Only a shared
+RAM entry qualifies: a disk restore and a plugin resume own their buffers and
+have no lien to give back.
 
 ### mlx-serve 26.11.4 with namp's rebase
 
@@ -763,7 +792,11 @@ The uncensored pack passes when all of these hold:
   raw data not kept). 8 GB against 16 GB is not measured on one build.
 - `--prefill-chunk 4096`. Unset, mlx-serve shrinks the chunk to as little as
   512 to pay for a larger cache. 8192 is in [Tried and
-  rejected](#tried-and-rejected).
+  rejected](#tried-and-rejected). From this pin the flag is a ceiling, not a
+  width: under [the prefill-chunk ladder](#the-prefill-chunk-ladder) a prompt
+  that does not fit at 4096 is billed narrower rather than refused, so a set
+  4096 can descend too and the old unset-against-set contrast no longer
+  holds.
 - `--kv-quant 8`: [The pack](#the-pack). `--warmup-full`:
   [mlx-serve 26.11.4](#mlx-serve-26114-with-namps-rebase). No generation
   rules: [Reasoning effort](#reasoning-effort).

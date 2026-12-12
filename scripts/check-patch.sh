@@ -14,7 +14,7 @@
 # POSIX sh, and it sources nothing, so it also runs on Linux. It reads
 # recipe.json with python3, which is the one source of the list and its order.
 set -eu
-cd "$(git rev-parse --show-toplevel)"
+cd "$(dirname "$0")/.."
 command -v python3 >/dev/null 2>&1 ||
 	{ echo 'FAIL: python3 is missing, and this check reads recipe.json with it'; exit 1; }
 

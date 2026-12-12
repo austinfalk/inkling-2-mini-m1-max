@@ -24,6 +24,8 @@ RECIPE = json.loads((REPO / "recipe.json").read_text())
 SETTINGS = json.loads((REPO / RECIPE["bench"]["settings"]).read_text())
 # What the harness adds before the recipe's flags (deep-mountain's production argv).
 KEYED = ["--api-key-env", "MLX_SERVE_API_KEY", "--api-key-strict"]
+# A file this big or smaller is checked by its SHA-256, a larger one by its size (see the reference test).
+BIG = 64 * 1024 * 1024
 
 
 def sh_vars(script, *names):
@@ -103,23 +105,50 @@ class Recipe(unittest.TestCase):
         against, so it is the build's identity, not a label: renaming it would change the binary's bytes.
 
         build.sh's production path takes any folder under ~/.mlx-serve/builds whose name starts with the recipe's
-        tag less a leading `v`, so the rest of the name is free. This asserts that prefix, and that the name carries
-        the first 8 hex of the pinned commit, which is how a reader ties the binary to the pin now that the tag is a
-        branch and the name holds no patch hash. The patches are tied to the pin elsewhere: check-recipe.py hashes
-        each one, and scripts/check-patch.sh applies all of them to the pinned commit in order.
+        tag less a leading `v`, so the rest of the name is free. By the convention both model repos follow, the
+        field after the tag is the pinned commit's first 8 hex, which is how a reader ties the binary to the pin now
+        that the tag is a branch and the name holds no patch hash. The patches are tied to the pin elsewhere:
+        check-recipe.py hashes each one, scripts/check-patch.sh applies all of them to the pinned commit in order,
+        and test_the_patch_set_is_pinned holds their joint hash.
 
-        So a bin left on an older build fails here when the pin moves, and a bin pointed at a build of another
-        tag or commit fails too. The pack is the one the recipe names, flat under the model folder the server lists."""
+        So a bin left on an older build fails here when the pin moves, and a bin pointed at a build of another tag
+        or commit fails too. It does not catch a bin pointed at another build of the same commit, such as one of a
+        different patch set: nothing in a build folder records which patches went into it. The pack is the one the
+        recipe names, flat in the folder the packs live in."""
         e = RECIPE["engine"]
-        prefix, folder = "~/.mlx-serve/builds/", SETTINGS["bin"]
-        self.assertTrue(folder.startswith(prefix) and folder.endswith("/mlx-serve"),
-                        f"bin {folder} is not {prefix}BUILD/mlx-serve, as build.sh lays a build out")
-        folder = folder[len(prefix):-len("/mlx-serve")]
+        prefix, bin_path = "~/.mlx-serve/builds/", SETTINGS["bin"]
+        self.assertTrue(bin_path.startswith(prefix) and bin_path.endswith("/mlx-serve"),
+                        f"bin {bin_path} is not {prefix}BUILD/mlx-serve, as build.sh lays a build out")
+        folder = bin_path[len(prefix):-len("/mlx-serve")]
         self.assertNotIn("/", folder, f"bin names {folder}, not one folder under {prefix}")
-        self.assertTrue(folder.startswith(f"{e['tag'].removeprefix('v')}-"),
+        tag = e["tag"].removeprefix("v")
+        self.assertTrue(folder.startswith(f"{tag}-"),
                         f"build {folder} is not the recipe's {e['tag']}: build.sh refuses to build production there")
-        self.assertIn(e["commit"][:8], folder, f"build {folder} does not name the pinned commit {e['commit'][:8]}")
+        self.assertEqual(folder[len(tag) + 1:].split("-")[0], e["commit"][:8],
+                         f"the build folder {folder} does not name the pinned commit {e['commit'][:8]} after its tag")
         self.assertEqual(SETTINGS["pack"], f"~/.mlx-serve/models/{RECIPE['weights']['pack']['id']}")
+
+    def test_the_patch_set_is_pinned(self):
+        """engine.patches is every patch the repo tracks, in an order whose joint hash scripts/pins.sh pins.
+
+        The build folder's name used to carry that joint hash, so changing the patch set changed the name settings'
+        bin had to have, which made build.sh build again. The name cannot carry it now: build.sh compiles the name
+        in as the binary's version (-Dversion), so renaming the folder would change the binary's bytes. Holding it
+        in pins.sh keeps the forcing function one step back: add, remove, reorder or edit a patch and this fails
+        until someone edits MLX_SERVE_PATCHSET, which is where the decision to build again gets made.
+
+        It does not make the build happen. build.sh writes no joint hash into a build folder, so its "already
+        built" path cannot notice that the patches moved under one commit."""
+        e = RECIPE["engine"]
+        tracked = subprocess.run(["git", "-C", str(REPO), "ls-files", "patches/"], capture_output=True, text=True,
+                                 check=True).stdout.split()
+        self.assertTrue(tracked, "production runs the patched build, so the repo tracks the patches it pins")
+        self.assertEqual(sorted(p["path"] for p in e["patches"]), sorted(tracked),
+                         "engine.patches and the tracked patches/ files are not the same set")
+        joint = sha256(*(p["path"] for p in e["patches"]))
+        self.assertEqual(joint[:8], sh_vars("scripts/pins.sh", "MLX_SERVE_PATCHSET")["MLX_SERVE_PATCHSET"],
+                         f"the patches joined in the recipe's order hash to {joint[:8]}, which is not the pinned "
+                         "MLX_SERVE_PATCHSET: the patch set moved, so decide whether to build the engine again")
 
     def test_recipe_agrees_with_the_pins(self):
         """Every pin the recipe carries is scripts/pins.sh's: the engine, its downloads, the release and the drafter;
@@ -139,10 +168,11 @@ class Recipe(unittest.TestCase):
         self.assertEqual(convert["requirements_sha256"], sha256(convert["requirements"]))
         self.assertEqual(SETTINGS["watch"]["commits"], {"namp/mlx-serve-inkling2-m1": p["NAMP_PATCH_COMMIT"]})
 
-    @unittest.skipUnless(sys.platform == "darwin", "the reference weights are on the Mac that serves")
     def test_the_reference_holds_the_pinned_release(self):
         """Settings' `reference`, the weights `bench.py kldref` scores against, is a folder that holds the release
-        at the pinned revision: every file config/model-source.sha256 names, at the size it names.
+        at the pinned revision: every file config/model-source.sha256 names, each by its SHA-256 up to BIG bytes
+        and by its size above that. The two files over BIG are the weights themselves, 20 GB together, and hashing
+        them on every commit would cost more than the check is worth; `bench.py kldref` records what it read.
 
         Nothing else in the repo reads that path. `kldref_missing` checks only that the folder is there, and only
         inside a window step that needs a GPU and an mlx-lm python, so until this test a typo in it, or a folder
@@ -150,20 +180,32 @@ class Recipe(unittest.TestCase):
         check in the harness (`missing`, which refuses a config whose bin or pack is absent); this is the
         reference's.
 
+        **This runs only on a machine that has the pack**, because the reference weights are a 20 GB download that
+        only the Mac that serves keeps, and nothing in this repo installs them. On a machine doing repo text work
+        the pack is absent, so the whole check skips and `check.sh` passes. Where the pack IS installed, a
+        `reference` that is absent or wrong is a misconfiguration and fails here: that machine is the one that will
+        run `bench.py kldref`, and a one-line fix (set `reference` to null) says so on purpose. A null reference
+        skips, as the settings schema allows.
+
         It reads the path through the harness's own expansion, so a `~` the harness would resolve differently
-        fails here too. A null reference is allowed by the settings schema and skips."""
+        fails here too."""
         if SETTINGS["reference"] is None:
             self.skipTest("settings reference is null: kldref has no reference weights")
+        if not Path(os.path.expanduser(SETTINGS["pack"])).is_dir():
+            self.skipTest("this machine does not hold the pack, so it holds no reference weights either")
         ref = b.REFERENCE
         self.assertTrue(ref.is_dir(), f"settings reference {SETTINGS['reference']} is not a folder: {ref}")
         for line in (REPO / "config" / "model-source.sha256").read_text().splitlines():
             if line.startswith("#") or not line.strip():
                 continue
-            _sha, size, name = line.split(None, 2)
+            sha, size, name = line.split(None, 2)
             with self.subTest(file=name):
                 f = ref / name
                 self.assertTrue(f.is_file(), f"the reference {ref} does not hold {name}")
                 self.assertEqual(f.stat().st_size, int(size), f"the reference's {name} is another size")
+                if int(size) <= BIG:
+                    self.assertEqual(hashlib.sha256(f.read_bytes()).hexdigest(), sha,
+                                     f"the reference's {name} is not the pinned revision's")
 
     @unittest.skipUnless(sys.platform == "darwin", "lib.sh reads the home folder with dscl")
     def test_paths_agree_with_lib(self):
