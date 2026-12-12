@@ -1,7 +1,7 @@
 # Improving the setup
 
-How a candidate goes from an idea to a release: a new mlx-serve tag, a patch
-change, a flag, a pack or a draft model. The harness is deep-mountain's,
+How a candidate goes from an idea into production: a new mlx-serve tag, a
+patch change, a flag, a pack or a draft model. The harness is deep-mountain's,
 the submodule at `deep-mountain/`, and its guide is
 [deep-mountain/bench/README.md](../deep-mountain/bench/README.md). Run its
 commands from the repository's folder. Do a step marked *(not yet)* by hand.
@@ -54,7 +54,8 @@ Stop at the first step a candidate fails.
    `sh deep-mountain/serve/install.sh`. Give the user
    `sudo sh deep-mountain/serve/verify.sh` and its expected `0 failure(s)`.
    Run a production panel and record it in `NEXT.md` as the new baseline.
-6. **Cut the release** by [cutting a release](#cutting-a-release).
+6. **Record it in deep-mountain's release**, by
+   [releases live in deep-mountain](#releases-live-in-deep-mountain).
 
 A harness change lands in deep-mountain. Moving the `deep-mountain` pointer
 here is its own PR: `scripts/check-rules.sh` fails one that also changes
@@ -74,8 +75,8 @@ repo (`python3 deep-mountain/bench/bench.py where`;
 | `PLAN.md` in the results home | A timestamped log: each window, its steps, each gate's result, and why | No |
 | `NEXT.md` | This machine's state, the baseline panel and the queue | No |
 | `docs/findings.md` | Each decision with ranges, run counts and a verdict | Yes |
-| `docs/production.md` | What production runs now. Rewritten in place each release | Yes |
-| `CHANGELOG.md` | One entry for each release | Yes |
+| `docs/production.md` | What production runs now. Rewritten in place when production changes | Yes |
+| `CHANGELOG.md` | One entry for each change to what production runs | Yes |
 
 A result enters the repo only through a findings PR. A claim that rests on one
 run says so. Never paste raw ledger rows into a tracked file or a PR, because
@@ -141,36 +142,26 @@ especially anything about Inkling, M1 and M2, or the LaunchAgent's flags.
 
 If the bump is rejected, put the old values back in `scripts/pins.sh`.
 
-## Cutting a release
+## Releases live in deep-mountain
 
-A release is a merge to `main` that changes what production runs:
-`scripts/pins.sh`, `patches/`, `recipe.json`'s launch, or the pack. A
-docs-only merge is not a release. The user decides when to cut one. The
-agent writes the notes and proposes the release after the user reports that
-`sudo sh deep-mountain/serve/verify.sh` passed, and creates it only when the
-user says to. Tags are `rN`, so they do not look like upstream's `v26.12.2`.
+This repo no longer releases. Since 2026-12-12 the server repo,
+[deep-mountain](https://github.com/austinfalk/deep-mountain), is the only
+one that does, because a release has to name one tested combination of the
+engine, both models' recipes and the launch, and only deep-mountain holds
+all three. Its process is
+[deep-mountain/docs/releases.md](../deep-mountain/docs/releases.md).
 
-The notes are the release's `CHANGELOG.md` entry, shaped like r1's: the build,
-the patches and their SHA-256, the model, the flags, the speed ranges with a
-findings link, the quality checks, the accepted trades and the known issues.
+A change here reaches production as a new commit in `recipes.json`, not as
+a tag here:
 
-1. Rewrite `docs/production.md` for the release (its build, speed panels on
-   the installed build, gates, plain step) and date its `CHANGELOG.md` entry,
-   in one docs PR. The release is tagged on that PR's merge commit, so the
-   tagged tree describes itself. r2's tag predates this step: its tree's
-   `production.md` still describes r1.
-2. Write the entry to a file outside the repository, such as
-   `~/release-notes/rN.md`.
-3. Check it. `sh deep-mountain/scripts/check-public.sh --stdin < ~/release-notes/rN.md`
-   catches `/Users/` paths, `.ts.net` names, tailnet and LAN addresses and
-   email addresses. It cannot know a bare username or machine name (`.local`,
-   `.home.arpa`, `user@host` in an ssh line), so read the notes for those.
-4. Ask the user. Create the release only when they say to:
+1. Merge the change, then install it as [the candidate loop](#the-candidate-loop)
+   step 5 says, and give the user `sudo sh deep-mountain/serve/verify.sh`
+   and its expected `0 failure(s)`.
+2. In deep-mountain, pin this repo's merge commit in `recipes.json` and
+   record the combination in `releases/`. The user decides when to publish
+   the release and makes the final call; agents only draft the notes.
 
-   ```sh
-   gh release create rN --target <merge-commit-sha> --title "rN, <date>: <one-line summary>" --notes-file ~/release-notes/rN.md --latest
-   gh release view rN
-   ```
-
-Compare two releases with `git diff r1 r2 -- scripts/pins.sh patches config`.
-`release-notes.sh`, to write the entry from the pins, is *(not yet)*.
+The `r0`-`r5` git tags stay, so `git diff r1 r5 -- scripts/pins.sh patches
+config` still works, and `CHANGELOG.md` keeps their entries. Their GitHub
+releases were deleted on 2026-12-12; the notes they held are the changelog
+entries. There is no `r6`: it was drafted and never shipped.
