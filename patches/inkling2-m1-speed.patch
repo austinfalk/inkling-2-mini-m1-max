@@ -1,32 +1,15 @@
-diff --git a/src/kernels/digests.txt b/src/kernels/digests.txt
-index f7e72b1..98df455 100644
---- a/src/kernels/digests.txt
-+++ b/src/kernels/digests.txt
-@@ -107,7 +107,7 @@ c6b95bfd6b133eae7064dc5ddd0163dbc3a358d168220890463c2ce005d51509  kernels/moe/mo
- d4ceb2dab23351cf378608dcb0184904a849cf3d95ff94854fe77a927ab610b6  kernels/moe/moe_fp4_dot16.metal
- bd197892b48dc29fe2e35791c98ce546f83fc14d629cb080a4c9a5cd351ec1c8  kernels/moe/moe_fp4_downred.metal
- 127181a878777b98afa331ec8ed8b793d2f44fb6fc9d0d5226f109998b7324ad  kernels/moe/moe_fp4_e2m1_header.metal
--2fa67b39b19601aa07c1028859734baa239367cce065216ede42d5022b2a5b7f  kernels/moe/moe_fp4_e2m1x2_header.metal
-+2a6a890f4743bd6a1bec0864e09a08c98e5a41c9348432f6d929a87ba3e64756  kernels/moe/moe_fp4_e2m1x2_header.metal
- 990c9d4fa54ac8f55737f644fb2a8e0395de2582a8cf80d4eca6ab03497a342f  kernels/moe/moe_fp4_gateup.metal
- ef10abb92cd2bbefd97cd06ac0e78f059fd9a3ac14ab3bab49d9c66558f4a9ca  kernels/moe/moe_fp4_mx_scale.metal
- 2d6fa671f5bc73f6bf8b6440cee9492d1f759f3fe11e1fba8c2ffe3f64c26d38  kernels/moe/moe_fp4_nv_scale.metal
-@@ -472,7 +472,7 @@ f30720dc9d360357d41ad8a231ff997e1b38b00ef69abd2009879354e48c64ab  plugins/inklin
- daf24737c9afd550e108119e946cd15df7182adfa7d858cd267eace4cd510624  plugins/inkling2/kernels/prep.metal
- df9489535f617dd857ff5efd7d334dda208544dc5b00d50688f9dfa0296b1d1c  plugins/inkling2/kernels/qkv_ink2.metal
- 06c2c69d0485a2663b1b9830ed6633463c185cedda8c30d2b62adbaa8019444b  plugins/inkling2/kernels/qkv_ink2_merge.metal
--15f01ef95b06dc8f9e2d49f5d031ae1736c9676d5219106ba50b689c6a998458  plugins/inkling2/kernels/qkv_ink2_verify.metal
-+2db4d20d1ccb3ae1a4289fe9fafa68f504ee94306e5e9d006edfccb802ee91ce  plugins/inkling2/kernels/qkv_ink2_verify.metal
- a6d70e00bdc218f9a20b8fd9e410f079b84d9c07c27ccbf51fc51e95ca5002f3  plugins/inkling2/kernels/qkv_ink2_verify_merge.metal
- 58257acc71f070a5c08eadac15135e438cc26f0a3ebc35ce56c859e2895c6a9b  plugins/inkling2/kernels/relattn.metal
- 392e291b02a3abd9a85d9bee531d702c980662c1317ff0650b997d644f96026d  plugins/inkling2/kernels/relattn_nax.metal
-diff --git a/src/kernels/moe/moe_fp4_e2m1x2_header.metal b/src/kernels/moe/moe_fp4_e2m1x2_header.metal
-index 8e9f7e5..6520599 100644
---- a/src/kernels/moe/moe_fp4_e2m1x2_header.metal
-+++ b/src/kernels/moe/moe_fp4_e2m1x2_header.metal
-@@ -1,4 +1,10 @@
-+// Nibble pair j of w (two e2m1 values, one per half word) as half2 with 2^14 left out. Each field takes one shift of
-+// w and a mask, the same bits as shifting w by 4j first.
+diff --git a/src/kernels/common/fp4_scale.metal b/src/kernels/common/fp4_scale.metal
+index ed40a6e4..17b4c85f 100644
+--- a/src/kernels/common/fp4_scale.metal
++++ b/src/kernels/common/fp4_scale.metal
+@@ -42,11 +42,15 @@ inline float mlxserve_fp4_e2m1_value(uint c) {
+   return (c & 0x8u) ? -v : v;
+ }
+ 
+-// Nibbles j and j+4 of `w` as their e2m1 values times 2^-14: one shift puts them in a half2's two halves, then the
+-// same bit placement serves both lanes, the sign bit with it.
++// Nibbles j and j+4 of `w` (j 0-3) as their e2m1 values times 2^-14, one in each of a half2's two halves, the sign
++// bit with it. Each field takes one shift of `w` and a mask: the same bits as shifting `w` by 4j first.
  inline float2 mlxserve_e2m1x2(uint w, int j) {
 -  const uint v = w >> (4 * j);
 -  return float2(as_type<half2>(((v & 0x70007u) << 9) | ((v & 0x80008u) << 12)));
@@ -37,11 +20,35 @@ index 8e9f7e5..6520599 100644
 +  else { m = w >> 3; s = w; }
 +  return float2(as_type<half2>((m & 0x0E000E00u) | (s & 0x80008000u)));
  }
+ 
+ // Two e4m3 bytes (bits 0-7 and 16-23) as MLX reads them, each times 2^-8, as a half2: the same bit placement,
+diff --git a/src/kernels/digests.txt b/src/kernels/digests.txt
+index 917a60d6..2d6544a8 100644
+--- a/src/kernels/digests.txt
++++ b/src/kernels/digests.txt
+@@ -442,7 +442,7 @@ a78b0ab6ca1cc578336942f7ea240da7fd68ccba180c4ba27bc4037c07ada912  plugins/inklin
+ 4f5c54daefdac43ccdf99ba77524b02123d2f0828144e0295d69a033144e4a1a  plugins/inkling2/kernels/prep.metal
+ df9489535f617dd857ff5efd7d334dda208544dc5b00d50688f9dfa0296b1d1c  plugins/inkling2/kernels/qkv_ink2.metal
+ 06c2c69d0485a2663b1b9830ed6633463c185cedda8c30d2b62adbaa8019444b  plugins/inkling2/kernels/qkv_ink2_merge.metal
+-15f01ef95b06dc8f9e2d49f5d031ae1736c9676d5219106ba50b689c6a998458  plugins/inkling2/kernels/qkv_ink2_verify.metal
++2db4d20d1ccb3ae1a4289fe9fafa68f504ee94306e5e9d006edfccb802ee91ce  plugins/inkling2/kernels/qkv_ink2_verify.metal
+ a6d70e00bdc218f9a20b8fd9e410f079b84d9c07c27ccbf51fc51e95ca5002f3  plugins/inkling2/kernels/qkv_ink2_verify_merge.metal
+ 58257acc71f070a5c08eadac15135e438cc26f0a3ebc35ce56c859e2895c6a9b  plugins/inkling2/kernels/relattn.metal
+ ee0ed684754a3cebe23368b8d1a7c6064c849f6c57f17e46b337e77d90596612  plugins/inkling2/kernels/relattn_nax.metal
+@@ -501,7 +501,7 @@ eedd842de3209d30187ed6fccb91121efe9f7f520e101f8fa822ecb6a2f37ccc  plugins/ming_t
+ f0f4b2f656fd31477dcaf6cbf7a191fbf1cf63356834c10138998342bdfb2a3b  plugins/acestep/kernels/sliding_attn.metal
+ 971b4b83fe167c172f4bc5eb02ccc90297680aaa7002419caccb5bc75c20905a  plugins/acestep/kernels/snake_beta_log.metal
+ b870f9a298cd6f1fe832216feb58cb05a1554e4d021c6e9b95fa24fc150d58bc  plugins/acestep/kernels/snake_res_beta_log.metal
+-47b7312d892f23a05c0d5856f036c9dc34600225af96b58172b8fb88444180da  kernels/common/fp4_scale.metal
++4526fc076e2fb1aa1ac5dc86a13641c477afc6a13d360c7cfb02cb5a0d0d714c  kernels/common/fp4_scale.metal
+ 2bfd401b12f75ec29aff0fc3da0a2ba3d8da7e845faf8b49b5ffa905b9fec180  kernels/moe/gqmv_body_fp4.metal
+ ab767ca0b8e05a2778d6bb3d89f9f82562233b54d853084680ca6148fc1f4d97  kernels/moe/gqmv_gateup_body_fp4.metal
+ 01bee8104d40acd6ec5040419b594e27cc8a266449d3b9138386e1aa024d769c  kernels/moe/gqmv_fp4_header.metal
 diff --git a/src/plugins/inkling2/kernels.zig b/src/plugins/inkling2/kernels.zig
-index 99e7389..66acf3f 100644
+index 933ab4b1..fe89eb77 100644
 --- a/src/plugins/inkling2/kernels.zig
 +++ b/src/plugins/inkling2/kernels.zig
-@@ -1434,6 +1434,12 @@ fn qkvServes(dv: anytype, dt: Dtype, hd: c_int) bool {
+@@ -1735,6 +1735,12 @@ fn qkvServes(dv: anytype, dt: Dtype, hd: c_int) bool {
          (dt == .float16 or dt == .bfloat16) and @rem(hd, 32) == 0 and hd <= 256;
  }
  
@@ -54,7 +61,7 @@ index 99e7389..66acf3f 100644
  /// namp's fused one-row read of a Q4/Q8 KV cache in place (no dequantized copy), optionally under the fused sigmoid
  /// output gate: `q` `[1, H, 1, hd]`, the relative bias `[1, H, 1, keys]`, the sinks `[H]`-sized.
  pub fn qkvInk2(g: *Graph, q: Array, dv: anytype, scale: f32, c_attn_scale: Array, bias: Array, sinks: Array, out_gate: ?Array) !Array {
-@@ -1445,7 +1451,7 @@ pub fn qkvInk2(g: *Graph, q: Array, dv: anytype, scale: f32, c_attn_scale: Array
+@@ -1746,7 +1752,7 @@ pub fn qkvInk2(g: *Graph, q: Array, dv: anytype, scale: f32, c_attn_scale: Array
      const t_k = ksh[2];
      const gqa = @divExact(h_q, h_kv);
      const dt = ops.dtype(q);
@@ -63,7 +70,7 @@ index 99e7389..66acf3f 100644
      const scl = if (c_attn_scale.ctx != null and ops.shape(c_attn_scale).len >= 1) c_attn_scale else try g.fromSlice(f32, &.{scale}, &.{1});
      const tk = try g.fromSlice(i32, &.{t_k}, &.{1});
      const parts = try launchGrid(
-@@ -1486,7 +1492,11 @@ pub fn qkvInk2(g: *Graph, q: Array, dv: anytype, scale: f32, c_attn_scale: Array
+@@ -1787,7 +1793,11 @@ pub fn qkvInk2(g: *Graph, q: Array, dv: anytype, scale: f32, c_attn_scale: Array
      return g.reshape(merged[0], &.{ 1, h_q, 1, hd });
  }
  
@@ -76,7 +83,7 @@ index 99e7389..66acf3f 100644
  /// `from`..`rows`, the block's own `p.k` and `p.v` behind them, under the relative bias, the sinks and the output gate.
  pub fn qkvInk2Verify(g: *Graph, L: *const Layer, cfg: *const Config, consts: ?*const layers.Consts, p: *const Prep, sinks: Array, dv: anytype, from: c_int, rows: c_int, offset: c_int, s: c_int, tree_meta: ?Array) !Array {
      const dt = ops.dtype(p.q);
-@@ -1500,10 +1510,11 @@ pub fn qkvInk2Verify(g: *Graph, L: *const Layer, cfg: *const Config, consts: ?*c
+@@ -1801,10 +1811,11 @@ pub fn qkvInk2Verify(g: *Graph, L: *const Layer, cfg: *const Config, consts: ?*c
      if (from > 0) for (&cached) |*a| {
          a.* = try g.sliceAxis(a.*, 2, from, rows);
      };
@@ -89,7 +96,7 @@ index 99e7389..66acf3f 100644
      const parts = try launchGrid(
          g,
          &qkv_ink2_verify_kernel,
-@@ -1514,7 +1525,7 @@ pub fn qkvInk2Verify(g: *Graph, L: *const Layer, cfg: *const Config, consts: ?*c
+@@ -1815,7 +1826,7 @@ pub fn qkvInk2Verify(g: *Graph, L: *const Layer, cfg: *const Config, consts: ?*c
              .{ .shape = &.{ s * h_q, nsplit }, .dtype = .float32 },
              .{ .shape = &.{ s * h_q, nsplit, hd }, .dtype = .float32 },
          },
@@ -98,7 +105,7 @@ index 99e7389..66acf3f 100644
          .{ 128, 1, 1 },
          &.{
              .{ "T", .{ .dtype = dt } },
-@@ -1527,6 +1538,7 @@ pub fn qkvInk2Verify(g: *Graph, L: *const Layer, cfg: *const Config, consts: ?*c
+@@ -1828,6 +1839,7 @@ pub fn qkvInk2Verify(g: *Graph, L: *const Layer, cfg: *const Config, consts: ?*c
              .{ "R", .{ .int = ops.shape(rel_c)[3] } },
              .{ "WINDOW", .{ .int = if (L.global) 0 else @as(c_int, @intCast(cfg.sliding_window)) } },
              .{ "SROWS", .{ .int = s } },
@@ -106,17 +113,17 @@ index 99e7389..66acf3f 100644
              .{ "GLOBAL", .{ .int = @intFromBool(L.global) } },
              .{ "TREE", .{ .int = @intFromBool(tree_meta != null) } },
          },
-@@ -1561,7 +1573,7 @@ fn attendOpen(c: *block.Ctx, L: *const Layer, cfg: *const Config, consts: ?*cons
-     }
-     // One conversation's verify over a Q4/Q8 cache: namp's read in place, r5's numerics. Upstream's lanes read costs
-     // 2-4 ms more a round of 2-3 drafts on an M1 Max.
--    if (n == 1 and s <= 8) {
-+    if (n == 1 and s <= 16) {
-         const dv = kv.dense(views[0]);
-         if (qkvServes(&dv, ops.dtype(p.q), hd)) {
-             const rows = ops.shape(dv.k_triple_q)[2];
+@@ -1866,7 +1878,7 @@ fn attendOpen(c: *block.Ctx, L: *const Layer, cfg: *const Config, consts: ?*cons
+     } else {
+         // One conversation's verify over a Q4/Q8 cache: namp's read in place, r5's numerics. Upstream's lanes read
+         // costs 2-4 ms more a round of 2-3 drafts on an M1 Max.
+-        if (n == 1 and s <= 8) {
++        if (n == 1 and s <= 16) {
+             const dv = kv.dense(views[0]);
+             if (qkvServes(&dv, ops.dtype(p.q), hd)) {
+                 const rows = ops.shape(dv.k_triple_q)[2];
 diff --git a/src/plugins/inkling2/kernels/qkv_ink2_verify.metal b/src/plugins/inkling2/kernels/qkv_ink2_verify.metal
-index 9bcedc4..7fdd551 100644
+index 9bcedc44..7fdd551c 100644
 --- a/src/plugins/inkling2/kernels/qkv_ink2_verify.metal
 +++ b/src/plugins/inkling2/kernels/qkv_ink2_verify.metal
 @@ -1,12 +1,23 @@
@@ -253,10 +260,10 @@ index 9bcedc4..7fdd551 100644
        const long out_row = (long)r * HQ + (long)hkv * GQA + gi;
        const long slot = out_row * (long)nsplit + (long)split;
 diff --git a/src/plugins/inkling2/plugin.zig b/src/plugins/inkling2/plugin.zig
-index f3a7122..5183fe1 100644
+index 08ac99f6..956103d8 100644
 --- a/src/plugins/inkling2/plugin.zig
 +++ b/src/plugins/inkling2/plugin.zig
-@@ -1275,6 +1275,10 @@ fn stepGroup(m: *Loaded, fs: []const abi.Forward, outs: []abi.ForwardOut) !abi.V
+@@ -1446,6 +1446,10 @@ fn stepGroup(m: *Loaded, fs: []const abi.Forward, outs: []abi.ForwardOut) !abi.V
      const d2 = m.drafter2 orelse return stepGroupBundled(m, fs, outs);
      if (!env.notOff(.MLX_SERVE_INKLING2_TREE) or !mlx.streamIsGpu(m.base.s) or !kernels.enabled())
          return abi.Verdict.refuse(.unsupported, "tree verify disabled");
@@ -267,7 +274,7 @@ index f3a7122..5183fe1 100644
      const w = &m.base.weights;
      const cfg = &w.body.cfg;
      const sp = w.spec orelse return abi.Verdict.refuse(.unsupported, "no spec state");
-@@ -2203,7 +2207,8 @@ fn loadModel(ctx: *const abi.LoadCtx) !*Loaded {
+@@ -2384,7 +2388,8 @@ fn loadModel(ctx: *const abi.LoadCtx) !*Loaded {
  const draft_bits = 8;
  
  /// MLX's command-buffer MB split for a one-row forward: an expert launch binds its whole bank, so at the device's split
@@ -277,7 +284,7 @@ index f3a7122..5183fe1 100644
  pub const command_buffer_mb: i32 = 200;
  
  /// The host's MB split as the load found it, which the plugin moves per forward (`follow`) and puts back at unload;
-@@ -2229,7 +2234,7 @@ const BufferSplit = struct {
+@@ -2410,7 +2415,7 @@ const BufferSplit = struct {
          if (step == sp.lifted) return;
          var ops_now: i32 = 0;
          var mb_now: i32 = 0;
@@ -287,7 +294,7 @@ index f3a7122..5183fe1 100644
  };
  
 diff --git a/src/plugins/inkling2/proof_test.zig b/src/plugins/inkling2/proof_test.zig
-index bd1f832..8fb8d91 100644
+index 8eca4579..03fb9ae0 100644
 --- a/src/plugins/inkling2/proof_test.zig
 +++ b/src/plugins/inkling2/proof_test.zig
 @@ -1952,6 +1952,33 @@ test "inkling2 kernels: both expert kernel arms before Apple9 serve the chain th
@@ -314,7 +321,7 @@ index bd1f832..8fb8d91 100644
 +        \\}
 +        \\BAD[x] = bad;
 +    ;
-+    var k: kernels.Kernel = .{ .name = "msv_inkling2_test_e2m1x2", .ins = &.{"W"}, .outs = &.{"BAD"}, .source = src, .header = moe_fp4.E2M1X2_HEADER };
++    var k: kernels.Kernel = .{ .name = "msv_inkling2_test_e2m1x2", .ins = &.{"W"}, .outs = &.{"BAD"}, .source = src, .header = moe_fp4.SCALE };
 +    const n: c_int = 1 << 16;
 +    const bad = (try kernels.launch(&g, &k, &.{try g.zeros(&.{1}, .uint32)}, 1, .{.{ .shape = &.{n}, .dtype = .uint32 }}, n, 256, &.{}))[0];
 +    try ops.eval(bad);
@@ -324,7 +331,7 @@ index bd1f832..8fb8d91 100644
  // Bar: the gate_up launch that ranks the router's logits itself writes the top-k kernel's picks and weights bit for
  // bit (a tied pair and a NaN logit among them), and the launch given those picks the same rows, on every packed
  // layout, one row and a few, with and without scales.
-@@ -4745,7 +4772,7 @@ test "inkling2 kernels: the one-row quantized read serves the dense read over 4-
+@@ -5051,7 +5078,7 @@ test "inkling2 kernels: the one-row quantized read serves the dense read over 4-
  
  // Bar: a verify's read of a quantized cache in place (`qkvInk2Verify`: `qkv_ink2_verify.metal` and its gated merge)
  // serves upstream's verify read of the dequantized cache (`relsplit_nax` on NAX, the M4 lanes kernel elsewhere): 8-
@@ -333,7 +340,7 @@ index bd1f832..8fb8d91 100644
  // tree, one split (24 cached keys) and many (1200).
  test "inkling2 kernels: the fused verify read serves upstream's verify read over 4-bit and 8-bit KVCache" {
      if (mlx.noGpuBackend() or mlx.virtualGpu() or !mlx.metalKernelsAvailable()) return error.SkipZigTest;
-@@ -4784,7 +4811,7 @@ test "inkling2 kernels: the fused verify read serves upstream's verify read over
+@@ -5090,7 +5117,7 @@ test "inkling2 kernels: the fused verify read serves upstream's verify read over
      }
      var seed: u64 = 98000;
      var label: [96]u8 = undefined;
@@ -342,7 +349,7 @@ index bd1f832..8fb8d91 100644
          var g = ops.Graph.init(a, s);
          defer g.deinit();
          seed += 25;
-@@ -4825,6 +4852,7 @@ test "inkling2 kernels: the fused verify read serves upstream's verify read over
+@@ -5131,6 +5158,7 @@ test "inkling2 kernels: the fused verify read serves upstream's verify read over
  // ── the launch's PEFT adapters (`--lora` folded at load, `--lora-module` at runtime) ──
  
  const lora_stack = @import("../../sdk/weights/lora.zig");
@@ -351,10 +358,10 @@ index bd1f832..8fb8d91 100644
  /// The fixture's attention projections' shapes, in canonical-slot order (q, gate, r, sink, k, v, o).
  const slot_shapes = [_][2]usize{
 diff --git a/src/sdk/spec/rounds.zig b/src/sdk/spec/rounds.zig
-index 0c0ce96..d9e26ba 100644
+index 295a64b1..49055f60 100644
 --- a/src/sdk/spec/rounds.zig
 +++ b/src/sdk/spec/rounds.zig
-@@ -139,7 +139,9 @@ pub const Acceptance = struct {
+@@ -140,7 +140,9 @@ pub const Acceptance = struct {
      /// The share of its history a place keeps per observation, the overall rate per round, every count per plain step.
      const KEEP: f32 = 0.95;
      const ROUND_KEEP: f32 = 0.9;
@@ -365,7 +372,7 @@ index 0c0ce96..d9e26ba 100644
  
      prior: f32,
      hit: [MAX_DRAFTS]f32 = @splat(0),
-@@ -356,8 +358,8 @@ test "Acceptance: plain steps fade a losing stretch back to the prior" {
+@@ -357,8 +359,8 @@ test "Acceptance: plain steps fade a losing stretch back to the prior" {
          a.idle();
          a.fill(&p);
      }

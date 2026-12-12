@@ -98,12 +98,28 @@ class Recipe(unittest.TestCase):
                 self.assertEqual(b.check_config(f), [])
 
     def test_production_runs_the_pinned_build(self):
-        """The production binary is the folder deep-mountain/bench/build.sh builds the recipe's tag and patches in:
-        the tag, then the first 8 hex of the patches' sha256 in order. The pack is the one the recipe names."""
+        """Settings' bin is a build of the recipe's pin, as deep-mountain/bench/build.sh lays one out and names it.
+        The folder's name is what build.sh compiles in as the binary's version (-Dversion) and checks --version
+        against, so it is the build's identity, not a label: renaming it would change the binary's bytes.
+
+        build.sh's production path takes any folder under ~/.mlx-serve/builds whose name starts with the recipe's
+        tag less a leading `v`, so the rest of the name is free. This asserts that prefix, and that the name carries
+        the first 8 hex of the pinned commit, which is how a reader ties the binary to the pin now that the tag is a
+        branch and the name holds no patch hash. The patches are tied to the pin elsewhere: check-recipe.py hashes
+        each one, and scripts/check-patch.sh applies all of them to the pinned commit in order.
+
+        So a bin left on an older build fails here when the pin moves, and a bin pointed at a build of another
+        tag or commit fails too. The pack is the one the recipe names, flat under the model folder the server lists."""
         e = RECIPE["engine"]
-        build = f"{e['tag'][1:]}-inkling2-m1-{sha256(*(p['path'] for p in e['patches']))[:8]}"
-        self.assertEqual(SETTINGS["bin"], f"~/.mlx-serve/builds/{build}/mlx-serve")
-        self.assertEqual(SETTINGS["pack"], f"~/.mlx-serve/models/local/{RECIPE['weights']['pack']['id']}")
+        prefix, folder = "~/.mlx-serve/builds/", SETTINGS["bin"]
+        self.assertTrue(folder.startswith(prefix) and folder.endswith("/mlx-serve"),
+                        f"bin {folder} is not {prefix}BUILD/mlx-serve, as build.sh lays a build out")
+        folder = folder[len(prefix):-len("/mlx-serve")]
+        self.assertNotIn("/", folder, f"bin names {folder}, not one folder under {prefix}")
+        self.assertTrue(folder.startswith(f"{e['tag'].removeprefix('v')}-"),
+                        f"build {folder} is not the recipe's {e['tag']}: build.sh refuses to build production there")
+        self.assertIn(e["commit"][:8], folder, f"build {folder} does not name the pinned commit {e['commit'][:8]}")
+        self.assertEqual(SETTINGS["pack"], f"~/.mlx-serve/models/{RECIPE['weights']['pack']['id']}")
 
     def test_recipe_agrees_with_the_pins(self):
         """Every pin the recipe carries is scripts/pins.sh's: the engine, its downloads, the release and the drafter;
@@ -122,6 +138,32 @@ class Recipe(unittest.TestCase):
         convert = w["pack"]["convert"]
         self.assertEqual(convert["requirements_sha256"], sha256(convert["requirements"]))
         self.assertEqual(SETTINGS["watch"]["commits"], {"namp/mlx-serve-inkling2-m1": p["NAMP_PATCH_COMMIT"]})
+
+    @unittest.skipUnless(sys.platform == "darwin", "the reference weights are on the Mac that serves")
+    def test_the_reference_holds_the_pinned_release(self):
+        """Settings' `reference`, the weights `bench.py kldref` scores against, is a folder that holds the release
+        at the pinned revision: every file config/model-source.sha256 names, at the size it names.
+
+        Nothing else in the repo reads that path. `kldref_missing` checks only that the folder is there, and only
+        inside a window step that needs a GPU and an mlx-lm python, so until this test a typo in it, or a folder
+        emptied or replaced, was first seen by the next KLD run. The pack and the binary have the same kind of
+        check in the harness (`missing`, which refuses a config whose bin or pack is absent); this is the
+        reference's.
+
+        It reads the path through the harness's own expansion, so a `~` the harness would resolve differently
+        fails here too. A null reference is allowed by the settings schema and skips."""
+        if SETTINGS["reference"] is None:
+            self.skipTest("settings reference is null: kldref has no reference weights")
+        ref = b.REFERENCE
+        self.assertTrue(ref.is_dir(), f"settings reference {SETTINGS['reference']} is not a folder: {ref}")
+        for line in (REPO / "config" / "model-source.sha256").read_text().splitlines():
+            if line.startswith("#") or not line.strip():
+                continue
+            _sha, size, name = line.split(None, 2)
+            with self.subTest(file=name):
+                f = ref / name
+                self.assertTrue(f.is_file(), f"the reference {ref} does not hold {name}")
+                self.assertEqual(f.stat().st_size, int(size), f"the reference's {name} is another size")
 
     @unittest.skipUnless(sys.platform == "darwin", "lib.sh reads the home folder with dscl")
     def test_paths_agree_with_lib(self):

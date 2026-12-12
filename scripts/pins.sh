@@ -5,26 +5,36 @@
 # which rebuilds or reconverts only what the change touches.
 
 # --- mlx-serve ----------------------------------------------------------------
-# Built from upstream's source at this tag, the way upstream's release workflow
-# builds it (.github/workflows/release.yml), with patches/inkling2-m1.patch
-# and then patches/inkling2-m1-speed.patch applied to src/. The commit is checked after the fetch, so a moved tag fails
-# the install instead of building something else.
+# Built from upstream's source at this commit, the way upstream's release
+# workflow builds it (.github/workflows/release.yml), with the recipe's five
+# patches applied to src/ in recipe.json's order. MLX_SERVE_TAG is the branch
+# the commit is on, not a tag: no tag names this commit, and the build folder
+# must start with it (deep-mountain/bench/build.sh). The commit is checked
+# after the fetch, so a moved ref fails the install instead of building
+# something else.
 MLX_SERVE_GIT=https://github.com/ddalcu/mlx-serve.git
-MLX_SERVE_TAG=v26.12.2
-MLX_SERVE_COMMIT=c05df81c58d671a718e067b63ebba7e2d2f86f6d
+MLX_SERVE_TAG=main
+MLX_SERVE_COMMIT=b0e52437536096902a49df6864194af9d32dd31f
 # patches/inkling2-m1.patch is part of namp/mlx-serve-inkling2-m1's change
 # to src/ at NAMP_PATCH_COMMIT below, his rebase onto 26.11.4, which this repo
-# carried onto this tag (docs/findings.md, "namp's patch").
+# carried onto this commit (docs/findings.md, "namp's patch").
 # patches/inkling2-m1-speed.patch is this repo's change on top of it
-# (docs/findings.md, "This repo's patch"). deep-mountain/bench/watch.sh
-# compares namp's newest commit with NAMP_PATCH_COMMIT, which
-# bench/settings.json's watch.commits repeats (bench/test_recipe.py).
+# (docs/findings.md, "This repo's patch"). Then
+# patches/per-model-buffer-limits.patch, each model's own MLX command-buffer
+# limits from ~/.mlx-serve/model-settings.json;
+# patches/prefill-chunk-ceiling.patch, the prefill-chunk ladder; and
+# patches/restore-lien.patch, which hands a shared hot-cache restore back when
+# the prefill does not fit, so the entry its prefix pinned can be evicted.
+# scripts/check-patch.sh applies all five to the pinned commit in order.
+# deep-mountain/bench/watch.sh compares namp's newest commit with
+# NAMP_PATCH_COMMIT, which bench/settings.json's watch.commits repeats
+# (bench/test_recipe.py).
 NAMP_PATCH_COMMIT=de6fddb2671458a8818fb4ae3b4862e08b4ad9d0
 
 # Zig, which upstream's scripts/fetch-zig.sh downloads without a checksum.
 # 1-install.sh downloads and checks it first, so fetch-zig.sh finds it staged.
-ZIG_VERSION=0.17.0
-ZIG_SHA256=b607e9b9234790a008116ae5bdb71c6243b84b9fb42a53a9e70fde41c06c536a
+ZIG_VERSION=0.17.1
+ZIG_SHA256=75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d
 # llama.cpp's prebuilt libllama, which upstream's scripts/fetch-llama.sh
 # downloads (tag b12774) and thins without a checksum. This is the SHA-256 of
 # the library it stages, checked after it runs.

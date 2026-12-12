@@ -130,7 +130,7 @@ else
 	# deep-mountain/bench/build.sh checks out to build the engine.
 	[ "$(git -C "$MLX_SERVE_SRC" rev-parse HEAD 2>/dev/null)" = "$MLX_SERVE_COMMIT" ] \
 		&& [ -f "$MLX_SERVE_SRC/tests/convert_inkling2.py" ] \
-		|| die "$MLX_SERVE_SRC is not mlx-serve $MLX_SERVE_TAG: run sh deep-mountain/bench/build.sh first, then this again"
+		|| die "$MLX_SERVE_SRC is not mlx-serve at $MLX_SERVE_COMMIT: run sh deep-mountain/bench/build.sh first, then this again"
 	venv=$MLX_SERVE_HOME/venv
 	if [ ! -x "$venv/bin/python" ]; then
 		"$(brew --prefix python@3.12)/bin/python3.12" -m venv "$venv" || die "could not make a Python environment at $venv"
